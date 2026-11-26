@@ -1,0 +1,305 @@
+// Exact real algebraic numbers on FLINT.
+//
+// RealRoot: a real algebraic number (FLINT qqbar: minimal polynomial and an enclosure),
+//   with exact comparison. Event angles of the rotating sweep are such roots of the
+//   tan-substituted event equations.
+// FieldValue: an element of Q(r) for one real root r, kept as a rational polynomial
+//   reduced modulo r's minimal polynomial. Ring operations are exact polynomial
+//   arithmetic; the sign of a nonzero element is found by evaluating it on ever finer
+//   ball enclosures of r (it cannot be zero: the minimal polynomial is irreducible and
+//   the reduced polynomial has lower degree). This avoids qqbar arithmetic, which
+//   recomputes minimal polynomials and is expensive. Values over different roots are
+//   compared through qqbar, which is exact but slower, and only needed across events.
+//
+// FieldValue meets the number requirements of prs::MeshWalker (construction from a
+// rational, +, -, *, unary -, and sgn), so rays can be shot at algebraic angles.
+#pragma once
+
+#include <flint/arb.h>
+#include <flint/arb_fmpz_poly.h>
+#include <flint/fmpq.h>
+#include <flint/fmpq_poly.h>
+#include <flint/fmpz_poly.h>
+#include <flint/qqbar.h>
+#include <gmpxx.h>
+
+#include <algorithm>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace choi {
+
+using Rational = mpq_class;
+
+namespace detail {
+inline void to_fmpq(fmpq_t out, const Rational& q) { fmpq_set_mpq(out, q.get_mpq_t()); }
+inline Rational from_fmpq(const fmpq_t q) {
+    Rational r;
+    fmpq_get_mpq(r.get_mpq_t(), q);
+    return r;
+}
+}  // namespace detail
+
+class RealRoot {
+   public:
+    RealRoot() { qqbar_init(x_); }
+    explicit RealRoot(const Rational& q) {
+        qqbar_init(x_);
+        fmpq_t f;
+        fmpq_init(f);
+        detail::to_fmpq(f, q);
+        qqbar_set_fmpq(x_, f);
+        fmpq_clear(f);
+    }
+    RealRoot(const RealRoot& o) {
+        qqbar_init(x_);
+        qqbar_set(x_, o.x_);
+    }
+    RealRoot(RealRoot&& o) noexcept {
+        qqbar_init(x_);
+        qqbar_swap(x_, o.x_);
+    }
+    RealRoot& operator=(RealRoot o) noexcept {
+        qqbar_swap(x_, o.x_);
+        return *this;
+    }
+    ~RealRoot() { qqbar_clear(x_); }
+
+    // Distinct real roots of the polynomial with rational coefficients c[0] + c[1] x + ...,
+    // in increasing order. The polynomial must be nonzero.
+    static std::vector<RealRoot> real_roots(const std::vector<Rational>& c) {
+        fmpq_poly_t q;
+        fmpq_poly_init(q);
+        fmpq_t f;
+        fmpq_init(f);
+        for (size_t i = 0; i < c.size(); ++i) {
+            detail::to_fmpq(f, c[i]);
+            fmpq_poly_set_coeff_fmpq(q, static_cast<slong>(i), f);
+        }
+        fmpq_clear(f);
+        if (fmpq_poly_is_zero(q)) {
+            fmpq_poly_clear(q);
+            throw std::invalid_argument("choi: roots of the zero polynomial");
+        }
+        fmpz_poly_t z;
+        fmpz_poly_init(z);
+        fmpq_poly_get_numerator(z, q);
+        fmpq_poly_clear(q);
+        std::vector<RealRoot> out;
+        const slong d = fmpz_poly_degree(z);
+        if (d > 0) {
+            qqbar_ptr r = _qqbar_vec_init(d);
+            qqbar_roots_fmpz_poly(r, z, 0);
+            for (slong i = 0; i < d; ++i) {
+                if (!qqbar_is_real(r + i)) continue;
+                RealRoot x;
+                qqbar_set(x.x_, r + i);
+                out.push_back(std::move(x));
+            }
+            _qqbar_vec_clear(r, d);
+        }
+        fmpz_poly_clear(z);
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    }
+
+    int degree() const { return static_cast<int>(qqbar_degree(x_)); }
+    bool is_rational() const { return degree() == 1; }
+    Rational rational_value() const {
+        if (!is_rational()) throw std::logic_error("choi: root is irrational");
+        fmpq_t f;
+        fmpq_init(f);
+        qqbar_get_fmpq(f, x_);
+        Rational r = detail::from_fmpq(f);
+        fmpq_clear(f);
+        return r;
+    }
+    double approx() const {
+        arb_t a;
+        arb_init(a);
+        qqbar_get_arb(a, x_, 64);
+        const double d = arf_get_d(arb_midref(a), ARF_RND_NEAR);
+        arb_clear(a);
+        return d;
+    }
+    // Enclosure of the root at `prec` bits.
+    void enclosure(arb_t out, slong prec) const { qqbar_get_arb(out, x_, prec); }
+    const qqbar_struct* raw() const { return x_; }
+    qqbar_struct* raw() { return x_; }
+
+    friend int compare(const RealRoot& a, const RealRoot& b) { return qqbar_cmp_re(a.x_, b.x_); }
+    friend bool operator<(const RealRoot& a, const RealRoot& b) { return compare(a, b) < 0; }
+    friend bool operator>(const RealRoot& a, const RealRoot& b) { return compare(a, b) > 0; }
+    friend bool operator<=(const RealRoot& a, const RealRoot& b) { return compare(a, b) <= 0; }
+    friend bool operator>=(const RealRoot& a, const RealRoot& b) { return compare(a, b) >= 0; }
+    friend bool operator==(const RealRoot& a, const RealRoot& b) { return qqbar_equal(a.x_, b.x_); }
+    friend bool operator!=(const RealRoot& a, const RealRoot& b) { return !qqbar_equal(a.x_, b.x_); }
+
+   private:
+    qqbar_t x_;
+};
+
+class FieldValue {
+   public:
+    FieldValue() { fmpq_poly_init(v_); }
+    FieldValue(int k) : FieldValue(Rational(k)) {}
+    FieldValue(const Rational& q) {
+        fmpq_poly_init(v_);
+        fmpq_t f;
+        fmpq_init(f);
+        detail::to_fmpq(f, q);
+        fmpq_poly_set_fmpq(v_, f);
+        fmpq_clear(f);
+    }
+    FieldValue(const FieldValue& o) : K_(o.K_) {
+        fmpq_poly_init(v_);
+        fmpq_poly_set(v_, o.v_);
+    }
+    FieldValue(FieldValue&& o) noexcept : K_(std::move(o.K_)) {
+        fmpq_poly_init(v_);
+        fmpq_poly_swap(v_, o.v_);
+    }
+    FieldValue& operator=(FieldValue o) noexcept {
+        K_ = std::move(o.K_);
+        fmpq_poly_swap(v_, o.v_);
+        return *this;
+    }
+    ~FieldValue() { fmpq_poly_clear(v_); }
+
+    // The root r itself, as an element of Q(r).
+    static FieldValue generator(const RealRoot& r) {
+        if (r.is_rational()) return FieldValue(r.rational_value());
+        FieldValue g;
+        g.K_ = std::make_shared<Field>(r);
+        fmpq_poly_set_coeff_si(g.v_, 1, 1);
+        return g;
+    }
+    // p(r) for the polynomial c[0] + c[1] r + ... .
+    static FieldValue polynomial(const std::vector<Rational>& c, const RealRoot& r) {
+        const FieldValue x = generator(r);
+        FieldValue acc(0);
+        for (auto it = c.rbegin(); it != c.rend(); ++it) acc = acc * x + FieldValue(*it);
+        return acc;
+    }
+
+    bool is_rational() const { return !K_ || fmpq_poly_degree(v_) <= 0; }
+    Rational rational_value() const {
+        if (!is_rational()) throw std::logic_error("choi: value is irrational");
+        fmpq_t f;
+        fmpq_init(f);
+        fmpq_poly_get_coeff_fmpq(f, v_, 0);
+        Rational r = detail::from_fmpq(f);
+        fmpq_clear(f);
+        return r;
+    }
+
+    friend int sgn(const FieldValue& a) {
+        if (fmpq_poly_is_zero(a.v_)) return 0;
+        if (a.is_rational()) return sgn(a.rational_value());
+        // Nonzero element of Q(r): refine until the enclosure excludes 0.
+        fmpz_poly_t num;
+        fmpz_poly_init(num);
+        fmpq_poly_get_numerator(num, a.v_);  // the denominator is positive
+        arb_t x, y;
+        arb_init(x);
+        arb_init(y);
+        int s = 0;
+        for (slong prec = 64; prec <= (1L << 20) && s == 0; prec *= 2) {
+            a.K_->root.enclosure(x, prec);
+            arb_fmpz_poly_evaluate_arb(y, num, x, prec);
+            if (arb_is_positive(y)) s = 1;
+            else if (arb_is_negative(y)) s = -1;
+        }
+        arb_clear(x);
+        arb_clear(y);
+        fmpz_poly_clear(num);
+        if (s == 0) throw std::runtime_error("choi: sign of a nonzero algebraic value not resolved");
+        return s;
+    }
+
+    // The value as a real algebraic number (exact; slower than sgn).
+    RealRoot to_root() const {
+        if (is_rational()) return RealRoot(rational_value());
+        RealRoot out;
+        qqbar_evaluate_fmpq_poly(out.raw(), v_, K_->root.raw());
+        return out;
+    }
+    // Exact comparison, also between values over different roots.
+    friend int compare(const FieldValue& a, const FieldValue& b) {
+        if (compatible(a, b)) return sgn(a - b);
+        return compare(a.to_root(), b.to_root());
+    }
+    double approx() const {
+        if (is_rational()) return rational_value().get_d();
+        return to_root().approx();
+    }
+
+    friend FieldValue operator+(const FieldValue& a, const FieldValue& b) {
+        FieldValue r;
+        r.K_ = common(a, b);
+        fmpq_poly_add(r.v_, a.v_, b.v_);
+        return r;
+    }
+    friend FieldValue operator-(const FieldValue& a, const FieldValue& b) {
+        FieldValue r;
+        r.K_ = common(a, b);
+        fmpq_poly_sub(r.v_, a.v_, b.v_);
+        return r;
+    }
+    friend FieldValue operator*(const FieldValue& a, const FieldValue& b) {
+        FieldValue r;
+        r.K_ = common(a, b);
+        fmpq_poly_mul(r.v_, a.v_, b.v_);
+        if (r.K_) fmpq_poly_rem(r.v_, r.v_, r.K_->modulus);
+        return r;
+    }
+    friend FieldValue operator-(const FieldValue& a) {
+        FieldValue r;
+        r.K_ = a.K_;
+        fmpq_poly_neg(r.v_, a.v_);
+        return r;
+    }
+    FieldValue& operator+=(const FieldValue& b) { return *this = *this + b; }
+    FieldValue& operator-=(const FieldValue& b) { return *this = *this - b; }
+    FieldValue& operator*=(const FieldValue& b) { return *this = *this * b; }
+    friend bool operator<(const FieldValue& a, const FieldValue& b) { return compare(a, b) < 0; }
+    friend bool operator>(const FieldValue& a, const FieldValue& b) { return compare(a, b) > 0; }
+    friend bool operator<=(const FieldValue& a, const FieldValue& b) { return compare(a, b) <= 0; }
+    friend bool operator>=(const FieldValue& a, const FieldValue& b) { return compare(a, b) >= 0; }
+    friend bool operator==(const FieldValue& a, const FieldValue& b) { return compare(a, b) == 0; }
+    friend bool operator!=(const FieldValue& a, const FieldValue& b) { return compare(a, b) != 0; }
+
+   private:
+    struct Field {
+        RealRoot root;
+        fmpq_poly_t modulus;  // minimal polynomial of root
+        explicit Field(const RealRoot& r) : root(r) {
+            fmpq_poly_init(modulus);
+            fmpq_poly_set_fmpz_poly(modulus, QQBAR_POLY(root.raw()));
+        }
+        ~Field() { fmpq_poly_clear(modulus); }
+        Field(const Field&) = delete;
+        Field& operator=(const Field&) = delete;
+    };
+    static bool same_field(const std::shared_ptr<Field>& a, const std::shared_ptr<Field>& b) {
+        return a == b || (a && b && a->root == b->root);
+    }
+    // Both values lie in a common field (one may be rational).
+    static bool compatible(const FieldValue& a, const FieldValue& b) {
+        return a.is_rational() || b.is_rational() || same_field(a.K_, b.K_);
+    }
+    static std::shared_ptr<Field> common(const FieldValue& a, const FieldValue& b) {
+        if (a.is_rational()) return b.K_ ? b.K_ : a.K_;
+        if (b.is_rational()) return a.K_;
+        if (!same_field(a.K_, b.K_)) throw std::logic_error("choi: arithmetic between different algebraic fields");
+        return a.K_;
+    }
+
+    std::shared_ptr<Field> K_;
+    fmpq_poly_t v_;
+};
+
+}  // namespace choi

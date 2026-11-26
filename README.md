@@ -1,0 +1,21 @@
+# ChoiExact
+
+An exact implementation of Choi, Lee and Ahn's algorithm for the largest rectangle in a
+simple polygon (*Maximum-area and maximum-perimeter rectangles in polygons*,
+Comput. Geom. 94:101710, 2021; arXiv:1910.08686), built as the paper describes:
+- staircases maintained with the event map and event queues;
+- rectangles detected at the paper's events;
+- feasibility checked by ray shooting.
+
+Work in progress; see `spec/` for the plan, the paper inventory and the open questions.
+
+| Layer | Status |
+|---|---|
+| Ray shooting and visibility polygons | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) |
+| Exact algebraic numbers (`include/choi/algebraic.hpp`, on FLINT) | done; cross-checked against ProjectMIR |
+| Staircase at a fixed angle (§4.1) | in progress |
+| Event map, event queue, maintained staircase (§4.2) | planned |
+| Double staircase (§4.3) | planned |
+
+Dependencies: GMP, FLINT 3, a C++17 compiler, CMake. pedestrian-ray-shooting is taken
+from `../pedestrian-ray-shooting` if present, otherwise fetched from GitHub.
