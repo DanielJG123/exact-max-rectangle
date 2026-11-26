@@ -49,22 +49,31 @@ Under D1(a) each of these becomes a run-time check that fails loudly.
   so the comparison set shrinks. Count how many cases are affected before
   deciding D1 for good.
 
-## 3.5 Findings while implementing (2026-11-27)
+## 3.5 Findings while implementing (2026-11-27, re-checked)
 
-- **G13: the staircase's validity condition is easy to state too weakly.** §4.1 defines
-  S(u) for any point. It is meaningful only when the closed lower-left quadrant at u
-  lies in P near u: for the double staircase this is θ ∈ I (§4.3).
-  - Requiring only that the leftward and downward rays enter P is not enough. An edge
-    at u can enter the quadrant between the two rays.
-  - In that case the counterclockwise chain from η̄(u) passes through u itself.
-  - `staircase.hpp` checks the correct condition.
-- **G14: the O(n) construction in §4.1 is a sketch.**
-  - The rules "append / ignore / remove the violated portion" do not address hidden
-    stretches of the chain. Those are exactly the cases that broke Lee's visibility
-    algorithm (Joe and Simpson 1987).
-  - `staircase.hpp` builds the same staircase from the same chain with an exact slab
-    sweep, O(n²) worst case, which is within the O(kn² log n) budget.
-  - The tests confirm the paper's premise that only the chain from η̄(u) to δ̄(u)
-    matters: every staircase equals the definition evaluated over the whole boundary.
+- **The staircase's validity condition is not a gap.** The paper uses S_θ(u) only for
+  θ ∈ I (§4.3, both versions), where u's horizontal line is locally tangent to the
+  boundary. That puts the closed lower-left quadrant at u inside P.
+  - An early test of ours requested staircases outside I. With an edge at u entering
+    the quadrant, the chain from η̄(u) then passes through u.
+  - `staircase.hpp` rejects such θ explicitly.
+- **The O(n) construction in §4.1 is under-specified, not shown wrong.** Read literally
+  at the level of vertices ("if v_x < t_x, ignore v"), it would drop staircase vertices.
+  - Example: the chain enters the band to the right of and below a vertex v0 that is on
+    the final staircase, then climbs to v0. 401 such points arose in the corpus.
+  - The paper's companion rules repair this: append the incident edge's oblique part
+    together with v, and remove the portion violated by v. Traced by hand on two of
+    these cases, they give the correct staircase.
+  - The sketch is plausibly correct under the reading "merge each chain edge at the end
+    of the staircase: remove the dominated suffix, then append the edge's visible part".
+    It does not say how to clip the chain to the band between the feet; points below
+    δ̄(u) must not enter the staircase.
+  - It has no proof. We have not implemented this reading yet.
+- **Current implementation.** `staircase.hpp` uses an exact slab sweep over the same
+  chain, O(n²) worst case, within the O(kn² log n) budget.
+  - Every staircase equals the definition evaluated over the whole boundary. This
+    confirms the premise that only the chain from η̄(u) to δ̄(u) matters.
+  - Next: implement the edge-merge reading of the O(n) traversal and compare it with the
+    definition on the same corpus. If it always agrees, switch to it.
 - **Visibility regions (Lemma 11)** are computed with Joe and Simpson's Algorithm 1
   (pedestrian-ray-shooting `visibility.hpp`). This closes G2.
