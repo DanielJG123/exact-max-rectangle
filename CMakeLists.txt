@@ -42,6 +42,11 @@ if(CHOI_BUILD_TESTS)
         endif()
         add_test(NAME ${t} COMMAND ${t})
     endforeach()
+    # Experiment, not part of the suite: the paper's O(n) traversal (Section 4.1) read with
+    # end-only updates differs from the definition in one recorded configuration (spec/).
+    add_executable(experiment_staircase_traversal tests/test_staircase_traversal.cpp)
+    target_link_libraries(experiment_staircase_traversal PRIVATE choi::choi)
+    target_include_directories(experiment_staircase_traversal PRIVATE ${PRS_SOURCE_DIR}/tests)
     if(EXISTS "${PROJECTMIR_SRC}/event_angle.hpp")
         find_package(Boost 1.70 REQUIRED)
         target_include_directories(test_algebraic PRIVATE ${PROJECTMIR_SRC})

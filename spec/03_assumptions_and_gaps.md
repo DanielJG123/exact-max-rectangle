@@ -57,18 +57,34 @@ Under D1(a) each of these becomes a run-time check that fails loudly.
   - An early test of ours requested staircases outside I. With an edge at u entering
     the quadrant, the chain from η̄(u) then passes through u.
   - `staircase.hpp` rejects such θ explicitly.
-- **The O(n) construction in §4.1 is under-specified, not shown wrong.** Read literally
-  at the level of vertices ("if v_x < t_x, ignore v"), it would drop staircase vertices.
-  - Example: the chain enters the band to the right of and below a vertex v0 that is on
-    the final staircase, then climbs to v0. 401 such points arose in the corpus.
-  - The paper's companion rules repair this: append the incident edge's oblique part
-    together with v, and remove the portion violated by v. Traced by hand on two of
-    these cases, they give the correct staircase.
-  - The sketch is plausibly correct under the reading "merge each chain edge at the end
-    of the staircase: remove the dominated suffix, then append the edge's visible part".
-    It does not say how to clip the chain to the band between the feet; points below
-    δ̄(u) must not enter the staircase.
-  - It has no proof. We have not implemented this reading yet.
+- **The O(n) construction in §4.1, tested (2026-11-27).** We implemented the paper's
+  rules (`staircase_traversal.hpp`) with two readings of points the text leaves open:
+  - R1: only the chain inside the quadrant band counts (δ̄_y ≤ y ≤ u_y, x ≤ u_x);
+  - R2: rules are applied per edge at its end vertex. "Remove the portion violated"
+    uses the whole edge, and "append it with v" appends the edge's visible part
+    including its first point.
+
+  Every change is at the staircase's end, which is what makes the construction O(n).
+  Compared with the definition on 6,516 staircases (stars, combs and spirals; rational
+  and algebraic angles; all quadrants), 6,507 agree.
+- **The 9 disagreements are a single configuration:**
+  1. The walk reaches a vertex c (a spike tip, convex or reflex) from below-right along
+     a steep edge.
+  2. That edge's lower end becomes the staircase's last point t.
+  3. It then leaves c along a shallower edge descending to the right. That edge lies
+     above the steep one near c, so the true staircase follows it.
+  4. All of it is left of t, so "v_x < t_x: ignore v" discards it.
+  5. A later vertex removes the steep edge's lower end. Nothing restores the shallow
+     edge, because it should have replaced the *middle* of the staircase, not its end.
+
+  Example: star(44, seed 96), quadrant 1, t = 0, u = 10: tip v6, steep edge from v5
+  below the band, shallow edge v6→v7.
+
+  So the sketch, read with end-only updates, is not correct in general. A repair would
+  merge the edge leaving c with the staircase pieces after c. That is no longer an
+  end-only operation, and its linear bound would need a proof. The paper gives none.
+  (An earlier run showed 180 disagreements. Those came from our reading of R1 omitting
+  the x ≤ u_x clip; that is fixed.)
 - **Current implementation.** `staircase.hpp` uses an exact slab sweep over the same
   chain, O(n²) worst case, within the O(kn² log n) budget.
   - Every staircase equals the definition evaluated over the whole boundary. This
