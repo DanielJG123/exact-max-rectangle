@@ -256,6 +256,24 @@ class FieldValue {
         if (r.K_) fmpq_poly_rem(r.v_, r.v_, r.K_->modulus);
         return r;
     }
+    // Division by a nonzero value: b is inverted modulo the minimal polynomial (extended gcd).
+    friend FieldValue operator/(const FieldValue& a, const FieldValue& b) {
+        if (fmpq_poly_is_zero(b.v_)) throw std::domain_error("choi: division by zero");
+        FieldValue inv;
+        inv.K_ = b.K_;
+        if (b.is_rational() || !b.K_) {
+            fmpq_poly_inv(inv.v_, b.v_);  // constant
+        } else {
+            fmpq_poly_t g, s;
+            fmpq_poly_init(g);
+            fmpq_poly_init(s);
+            fmpq_poly_xgcd(g, inv.v_, s, b.v_, b.K_->modulus);  // g = 1 = inv*b + s*m
+            fmpq_poly_clear(g);
+            fmpq_poly_clear(s);
+        }
+        return a * inv;
+    }
+    FieldValue& operator/=(const FieldValue& b) { return *this = *this / b; }
     friend FieldValue operator-(const FieldValue& a) {
         FieldValue r;
         r.K_ = a.K_;

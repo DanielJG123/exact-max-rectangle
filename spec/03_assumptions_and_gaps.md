@@ -48,3 +48,23 @@ Under D1(a) each of these becomes a run-time check that fails loudly.
   hand-made polygons often produce them. Under D1(a) those inputs fail loudly,
   so the comparison set shrinks. Count how many cases are affected before
   deciding D1 for good.
+
+## 3.5 Findings while implementing (2026-11-27)
+
+- **G13: the staircase's validity condition is easy to state too weakly.** §4.1 defines
+  S(u) for any point. It is meaningful only when the closed lower-left quadrant at u
+  lies in P near u: for the double staircase this is θ ∈ I (§4.3).
+  - Requiring only that the leftward and downward rays enter P is not enough. An edge
+    at u can enter the quadrant between the two rays.
+  - In that case the counterclockwise chain from η̄(u) passes through u itself.
+  - `staircase.hpp` checks the correct condition.
+- **G14: the O(n) construction in §4.1 is a sketch.**
+  - The rules "append / ignore / remove the violated portion" do not address hidden
+    stretches of the chain. Those are exactly the cases that broke Lee's visibility
+    algorithm (Joe and Simpson 1987).
+  - `staircase.hpp` builds the same staircase from the same chain with an exact slab
+    sweep, O(n²) worst case, which is within the O(kn² log n) budget.
+  - The tests confirm the paper's premise that only the chain from η̄(u) to δ̄(u)
+    matters: every staircase equals the definition evaluated over the whole boundary.
+- **Visibility regions (Lemma 11)** are computed with Joe and Simpson's Algorithm 1
+  (pedestrian-ray-shooting `visibility.hpp`). This closes G2.

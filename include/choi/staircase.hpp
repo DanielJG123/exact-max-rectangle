@@ -1,0 +1,246 @@
+// The staircase S_theta(u) of a reflex vertex u (Choi, Lee and Ahn, Section 4.1) at a
+// fixed orientation theta, exactly.
+//
+// Coordinates are those of the axes C_theta, rotated by theta counterclockwise. With
+// theta = q*pi/2 + phi, 0 <= phi < pi/2 and t = tan(phi), a world point (x, y) is first
+// turned by q quarter turns and then mapped to (x + t y, y - t x). This is the rotation
+// scaled by 1/cos(phi) > 0, so every order and incidence is preserved; FT is Rational
+// for rational t or choi::FieldValue for algebraic t.
+//
+// Definition (Section 4.1). S(u) is the set of points p in P with p_x <= u_x and
+// p_y <= u_y such that the axis-aligned rectangle with diagonal up lies in P but no
+// rectangle with diagonal uq does for q with q_x < p_x, q_y < p_y. It runs from the foot
+// of the leftward ray, eta-bar(u), to the foot of the downward ray, delta-bar(u).
+//
+// Construction. The rectangle with diagonal u p lies in P exactly when no boundary
+// point is in its interior. The segment from u down to delta-bar(u) lies in P, so no
+// edge crosses the line x = u_x at heights between delta-bar(u) and u, and only the
+// boundary chain from eta-bar(u) counterclockwise to delta-bar(u) can bound the
+// rectangles (the paper constructs S(u) by traversing exactly this chain). At height h
+// the staircase is at L(h) = sup{ b_x : b on the chain, h < b_y < u_y }. L changes only
+// at chain-vertex heights; between two consecutive heights the nearest wall is one chain
+// edge, so a sweep over those slabs builds S(u) exactly.
+//
+// The paper sketches an O(n) traversal of the chain. This sweep takes O(n^2) in the worst
+// case (O(n) slabs, O(n) edges each). It is used once per reflex vertex, so the total
+// O(k n^2) stays within the paper's O(k n^2 log n) bound for maintaining the staircases.
+//
+// Requirements: theta is not an event angle for u. No chain vertex lies on u's
+// horizontal or vertical line, two chain vertices are never at the same height, and the
+// leftward and downward rays from u enter P. Otherwise DegenerateInput is raised.
+#pragma once
+
+#include "prs/polygon.hpp"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace choi {
+
+template <class FT>
+struct LocalPoint {
+    FT x, y;
+};
+
+// Coordinates in the axes C_theta for theta = quadrant*pi/2 + atan(t), 0 <= t.
+template <class FT>
+LocalPoint<FT> local_coordinates(const prs::Point& p, int quadrant, const FT& t) {
+    FT X(p.x), Y(p.y);
+    for (int k = 0; k < quadrant; ++k) {
+        FT nx = Y, ny = -X;
+        X = nx;
+        Y = ny;
+    }
+    return {X + t * Y, Y - t * X};
+}
+
+enum class Piece { Horizontal, Vertical, Oblique };
+
+template <class FT>
+struct StaircaseNode {
+    LocalPoint<FT> p;
+    Piece incoming = Piece::Horizontal;  // segment from the previous node
+    int edge = -1;                       // polygon edge of an oblique incoming segment
+    int vertex = -1;                     // polygon vertex at this node, if any
+};
+
+// A step (a, b) between consecutive extremal vertices (Section 4.1). An endpoint is a
+// polygon vertex, or left_foot / down_foot.
+struct Step {
+    static constexpr int left_foot = -1, down_foot = -2;
+    int a, b;
+    int oblique = -1;  // edge of the oblique segment ob(a, b), -1 for a type (A) step
+};
+
+template <class FT>
+struct Staircase {
+    int u = -1;
+    std::vector<StaircaseNode<FT>> nodes;  // from eta-bar(u) to delta-bar(u)
+    int left_edge = -1, down_edge = -1;    // edges holding the two feet
+    std::vector<Step> steps;
+};
+
+namespace detail {
+[[noreturn]] inline void degenerate(const std::string& why) { throw prs::DegenerateInput("staircase: " + why); }
+}  // namespace detail
+
+template <class FT>
+Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const FT& t) {
+    const int n = P.size();
+    std::vector<LocalPoint<FT>> V;
+    V.reserve(n);
+    for (int i = 0; i < n; ++i) V.push_back(local_coordinates(P.vertex(i), quadrant, t));
+    const FT ux = V[u].x, uy = V[u].y;
+    // The closed lower-left quadrant at u must lie in P near u, so that rectangles hang
+    // from u (for the double staircase this is theta in the paper's interval I): neither
+    // edge at u points into it, and its diagonal direction is interior.
+    {
+        const auto& a = V[P.next(u)];
+        const auto& b = V[P.prev(u)];
+        for (const auto* w : {&a, &b})
+            if (sgn(FT(w->x - ux)) <= 0 && sgn(FT(w->y - uy)) <= 0)
+                detail::degenerate("an edge at u enters the lower-left quadrant");
+        const FT Ax = a.x - ux, Ay = a.y - uy, Bx = b.x - ux, By = b.y - uy;
+        const FT dx(-1), dy(-1);
+        const int ca = sgn(FT(Ax * dy - Ay * dx)), cb = sgn(FT(dx * By - dy * Bx));
+        const bool inside = P.is_reflex(u) ? !(ca <= 0 && cb <= 0) : (ca > 0 && cb > 0);
+        if (!inside) detail::degenerate("the lower-left quadrant at u is outside the polygon");
+    }
+    // Feet: nearest crossing of the leftward (downward) ray with an edge not at u.
+    int le = -1, de = -1;
+    FT lx, dy;
+    for (int i = 0; i < n; ++i) {
+        const int j = P.next(i);
+        if (i == u || j == u) continue;
+        const auto& a = V[i];
+        const auto& b = V[j];
+        const int sa = sgn(FT(a.y - uy)), sb = sgn(FT(b.y - uy));
+        if (sa == 0 || sb == 0) {
+            if ((sa == 0 && sgn(FT(a.x - ux)) < 0) || (sb == 0 && sgn(FT(b.x - ux)) < 0))
+                detail::degenerate("a vertex on u's horizontal line");
+        } else if (sa != sb) {
+            const FT x = a.x + (uy - a.y) * (b.x - a.x) / (b.y - a.y);
+            if (sgn(FT(x - ux)) < 0 && (le < 0 || sgn(FT(x - lx)) > 0)) {
+                le = i;
+                lx = x;
+            }
+        }
+        const int ta = sgn(FT(a.x - ux)), tb = sgn(FT(b.x - ux));
+        if (ta == 0 || tb == 0) {
+            if ((ta == 0 && sgn(FT(a.y - uy)) < 0) || (tb == 0 && sgn(FT(b.y - uy)) < 0))
+                detail::degenerate("a vertex on u's vertical line");
+        } else if (ta != tb) {
+            const FT y = a.y + (ux - a.x) * (b.y - a.y) / (b.x - a.x);
+            if (sgn(FT(y - uy)) < 0 && (de < 0 || sgn(FT(y - dy)) > 0)) {
+                de = i;
+                dy = y;
+            }
+        }
+    }
+    if (le < 0 || de < 0) detail::degenerate("a ray from u has no foot");
+    Staircase<FT> S;
+    S.u = u;
+    S.left_edge = le;
+    S.down_edge = de;
+    // The chain eta-bar(u), V[le+1], ..., V[de], delta-bar(u), as edges with their indices.
+    struct ChainEdge {
+        LocalPoint<FT> a, b;
+        int edge;
+    };
+    std::vector<ChainEdge> chain;
+    std::vector<int> chain_vertices;
+    {
+        LocalPoint<FT> cur{lx, uy};
+        int e = le;
+        while (e != de) {
+            const int w = P.next(e);
+            chain.push_back({cur, V[w], e});
+            chain_vertices.push_back(w);
+            cur = V[w];
+            e = w;
+            if (static_cast<int>(chain.size()) > n) detail::degenerate("chain does not reach the down foot");
+        }
+        chain.push_back({cur, LocalPoint<FT>{ux, dy}, de});
+    }
+    // Heights of the slabs: u_y, every chain vertex strictly between, and delta-bar_y.
+    std::vector<FT> levels{uy};
+    for (int w : chain_vertices) {
+        const FT& h = V[w].y;
+        if (sgn(FT(h - uy)) < 0 && sgn(FT(h - dy)) > 0) levels.push_back(h);
+    }
+    levels.push_back(dy);
+    std::sort(levels.begin() + 1, levels.end() - 1, [](const FT& a, const FT& b) { return sgn(FT(a - b)) > 0; });
+    for (size_t k = 0; k + 1 < levels.size(); ++k)
+        if (sgn(FT(levels[k] - levels[k + 1])) == 0) detail::degenerate("two chain vertices at the same height");
+
+    auto& N = S.nodes;
+    N.push_back({LocalPoint<FT>{lx, uy}, Piece::Horizontal, -1, -1});
+    auto append = [&](const LocalPoint<FT>& p, Piece kind, int edge) {
+        const auto& q = N.back().p;
+        if (sgn(FT(p.x - q.x)) == 0 && sgn(FT(p.y - q.y)) == 0) return;
+        N.push_back({p, kind, edge, -1});
+    };
+    FT m = lx;  // running maximum of the chain's x above the current height
+    for (size_t k = 0; k + 1 < levels.size(); ++k) {
+        const FT& hi = levels[k];
+        const FT& lo = levels[k + 1];
+        const FT mid = (hi + lo) / FT(2);
+        // The nearest wall on this slab: the rightmost chain edge crossing it left of u.
+        const ChainEdge* wall = nullptr;
+        FT wall_mid;
+        for (const auto& e : chain) {
+            const int sa = sgn(FT(e.a.y - mid)), sb = sgn(FT(e.b.y - mid));
+            if (sa == 0 || sb == 0 || sa == sb) continue;
+            const FT x = e.a.x + (mid - e.a.y) * (e.b.x - e.a.x) / (e.b.y - e.a.y);
+            if (sgn(FT(x - ux)) >= 0) continue;
+            if (!wall || sgn(FT(x - wall_mid)) > 0) {
+                wall = &e;
+                wall_mid = x;
+            }
+        }
+        if (!wall) detail::degenerate("no wall on a slab");
+        auto x_at = [&](const FT& h) {
+            return FT(wall->a.x + (h - wall->a.y) * (wall->b.x - wall->a.x) / (wall->b.y - wall->a.y));
+        };
+        const FT xh = x_at(hi), xl = x_at(lo);
+        if (sgn(FT(xh - m)) > 0) {  // a vertex at height hi sticks out: horizontal step to it
+            append({m, hi}, Piece::Vertical, -1);
+            append({xh, hi}, Piece::Horizontal, -1);
+            m = xh;
+        }
+        if (sgn(FT(xl - m)) > 0) {  // the wall runs right of m on part of the slab: oblique
+            if (sgn(FT(xh - m)) < 0) {
+                const FT h = hi + (m - xh) * (lo - hi) / (xl - xh);  // where the wall reaches x = m
+                append({m, h}, Piece::Vertical, -1);
+            }
+            append({xl, lo}, Piece::Oblique, wall->edge);
+            m = xl;
+        }
+    }
+    append({m, dy}, Piece::Vertical, -1);
+    append({ux, dy}, Piece::Horizontal, -1);
+    // Label polygon vertices lying at nodes.
+    for (auto& node : N)
+        for (int w : chain_vertices)
+            if (sgn(FT(node.p.x - V[w].x)) == 0 && sgn(FT(node.p.y - V[w].y)) == 0) node.vertex = w;
+    // Steps between consecutive extremal vertices.
+    std::vector<int> ext{0};
+    for (size_t i = 1; i + 1 < N.size(); ++i)
+        if (N[i].vertex >= 0) ext.push_back(static_cast<int>(i));
+    ext.push_back(static_cast<int>(N.size()) - 1);
+    for (size_t k = 0; k + 1 < ext.size(); ++k) {
+        Step s;
+        s.a = k == 0 ? Step::left_foot : N[ext[k]].vertex;
+        s.b = k + 2 == ext.size() ? Step::down_foot : N[ext[k + 1]].vertex;
+        for (int i = ext[k] + 1; i <= ext[k + 1]; ++i)
+            if (N[i].incoming == Piece::Oblique) {
+                if (s.oblique >= 0 && s.oblique != N[i].edge) detail::degenerate("a step with two oblique segments");
+                s.oblique = N[i].edge;
+            }
+        S.steps.push_back(s);
+    }
+    return S;
+}
+
+}  // namespace choi

@@ -13,7 +13,7 @@ Work in progress; see `spec/` for the plan, the paper inventory and the open que
 |---|---|
 | Ray shooting and visibility polygons | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) |
 | Exact algebraic numbers (`include/choi/algebraic.hpp`, on FLINT) | done; cross-checked against ProjectMIR |
-| Staircase at a fixed angle (§4.1) | in progress |
+| Staircase at a fixed angle (§4.1, `include/choi/staircase.hpp`) | done; checked against the definition over the whole boundary |
 | Event map, event queue, maintained staircase (§4.2) | planned |
 | Double staircase (§4.3) | planned |
 
