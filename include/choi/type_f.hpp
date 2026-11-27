@@ -469,12 +469,18 @@ class TypeF {
             std::vector<std::pair<int, int>> out;
             auto pick = [&](const Pieces& f) { return after ? f.value_after(a) : f.value_before(a); };
             const int e = pick(leftward ? left[u] : right[u]);
-            if (e >= 0) {
-                out.push_back({e, pick((leftward ? down_left[u] : down_right[u]).down)});
-            } else {
-                const int d = pick(down_vertex[u]);
+            if (e >= 0) out.push_back({e, pick((leftward ? down_left[u] : down_right[u]).down)});
+            // The corner at u itself, on either edge at u: on one side of the event the
+            // chord near u ends on an edge at u (always, if the ray leaves P at once).
+            const int d = pick(down_vertex[u]);
+            if (d >= 0) {
                 out.push_back({P_.prev(u), d});
                 out.push_back({u, d});
+            } else {
+                // The downward ray leaves P at once: near the event the side below the
+                // corner is a short chord at u, from one edge at u to the other.
+                out.push_back({P_.prev(u), u});
+                out.push_back({u, P_.prev(u)});
             }
             return out;
         };
