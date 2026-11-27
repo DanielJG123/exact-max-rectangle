@@ -22,6 +22,9 @@
 
 Under D1(a) each of these becomes a run-time check that fails loudly.
 
+A4 is checked by the maintained staircase (2026-11-27; evidence in 3.6, "Coincident
+events").
+
 ## 3.3 Gaps: places where the paper is silent or terse
 
 | ID | Gap | Where | What must be decided |
@@ -291,6 +294,37 @@ are not on the foot's vertical or horizontal segment, or are hidden behind the c
 - Default run: 570 left-foot and 590 down-foot entries dropped, against 148 and 147
   applied. (Before hinge candidates took precedence at equal orientations: 637 and 652.)
 - This is within Lemma 10's count: L(u, e) has O(n) entries per edge.
+
+**Coincident events (A4, decision D1(a)).** The queue used to break ties at one orientation
+by source and index, silently. The paper's general position (no three vertices collinear)
+does not prevent two independent events of one staircase from coinciding:
+- by symmetry, a merge can fall on a ray event;
+- the hinge (eta-bar(u)_x, delta-bar(u)_y) can pass exactly through a vertex. Then
+  delta(eta-bar(u)) and eta(delta-bar(u)) meet it at the same instant, and the feet are
+  not vertices, so A2 does not exclude it.
+
+Processed in queue order, such a pair can give a wrong staircase. Example: a centrally
+symmetric polygon, vertex 9 = -u. The first change removes the step that owns the second
+candidate, so the second is never even popped. Both cases are now rejected with
+DegenerateInput:
+- a candidate popped at the orientation of a change already made;
+- a step removed by a change while its own candidate is due at that orientation.
+
+Candidates that meet by construction are not affected. A step created by a change skips
+candidates at its own creation angle. A hinge event is processed before the L(u, e) entry
+of the same instant (above), and it replaces the step that owns that entry.
+
+Evidence:
+- the general-position corpora never trigger the check (default and stress runs of
+  `test_maintained_staircase`, 0 failures);
+- on 24 centrally symmetric polygons (`test_coincident_events`, in the suite), 48
+  rotations equal the definition between every two events and 56 are rejected. There is
+  no wrong staircase and no other error. Before the check, 28 of these rotations ended
+  with a wrong staircase, some surfacing later as an internal error at a ray event.
+
+The check covers coincidences within one staircase. The double staircase meets a
+structural coincidence of its own: the two staircases share delta-bar(u), so a ray event
+of delta(u) changes both. It is not checked across the two staircases.
 
 ## 3.7 Step 5: the double staircase (Section 4.3), readings and evidence (2026-11-27)
 

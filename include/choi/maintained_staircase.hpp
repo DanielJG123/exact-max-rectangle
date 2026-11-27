@@ -136,6 +136,17 @@ class MaintainedStaircase {
         const QEntry e = *Q_.begin();
         Q_.erase(Q_.begin());
         now_ = e.c.th;
+        // A candidate at the orientation of a change already made: two events coincide (spec/03,
+        // A4), and the result would depend on which is processed first. The paper's general
+        // position does not exclude this (it can happen when a hinge passes through a vertex,
+        // or by symmetry); its event handling assumes it away. Under decision D1(a) the input is
+        // rejected. Candidates that meet by construction never get here: a step created by a
+        // change skips candidates at its own creation angle, and a hinge event, which comes
+        // first, replaces the step whose L(u, e) entry falls at the same instant.
+        if (!events_.empty() && events_.back() == now_)
+            throw prs::DegenerateInput("maintained staircase of u = " + std::to_string(u_) + ": " +
+                                       src_name(e.c.src) + " candidate at the orientation of a " + src_name(last_src_) +
+                                       " change (" + std::to_string(now_.approx()) + ")");
         bool changed;
         try {
             if (e.owner) {
@@ -157,7 +168,10 @@ class MaintainedStaircase {
             for (const Node* x : T_) std::cerr << " (" << x->a << "," << x->b << (x->o >= 0 ? ",e" + std::to_string(x->o) : "") << ")";
             std::cerr << " le " << le_ << " de " << de_ << '\n';
         }
-        if (changed && (events_.empty() || events_.back() != now_)) events_.push_back(now_);
+        if (changed) {
+            events_.push_back(now_);
+            last_src_ = e.c.src;
+        }
         return true;
     }
 
@@ -463,6 +477,12 @@ class MaintainedStaircase {
             if (Node* s = succ(old.back())) hi = s->label, has_hi = true;
         }
         for (Node* x : old) {
+            // A step removed by a change while its own candidate is due at the same orientation:
+            // two events coincide, as in process_next.
+            if (x->has_ev && x->ev->c.th == now_)
+                throw prs::DegenerateInput("maintained staircase of u = " + std::to_string(u_) + ": " +
+                                           src_name(x->ev->c.src) + " candidate of a step removed at its orientation (" +
+                                           std::to_string(now_.approx()) + ")");
             if (x->has_ev) Q_.erase(x->ev);
             for (int w : {x->a, x->b})
                 if (w >= 0) --ext_count_[static_cast<size_t>(w)];
@@ -714,6 +734,7 @@ class MaintainedStaircase {
     long seq_ = 0;
     Stats stats_;
     std::vector<Angle> events_;
+    int last_src_ = 0;  // source of the last change
     std::vector<int> ext_count_;  // steps having each vertex as an end
     mutable const Angle* eval_ = nullptr;  // orientation for queries other than now
 };
