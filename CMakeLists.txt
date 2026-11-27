@@ -32,7 +32,7 @@ target_compile_features(choi INTERFACE cxx_std_17)
 
 if(CHOI_BUILD_TESTS)
     enable_testing()
-    set(tests test_algebraic test_algebraic_rays test_staircase test_event_catalogue test_maintained_staircase test_double_staircase test_staircase_construction test_coincident_events test_order_labels test_b_reference test_type_a)
+    set(tests test_algebraic test_algebraic_rays test_staircase test_event_catalogue test_maintained_staircase test_double_staircase test_staircase_construction test_coincident_events test_order_labels test_b_reference test_type_a test_type_f)
     foreach(t ${tests})
         add_executable(${t} tests/${t}.cpp)
         target_link_libraries(${t} PRIVATE choi::choi)
