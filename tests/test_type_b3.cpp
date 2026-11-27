@@ -7,6 +7,7 @@
 // The comparison is over all top vertices together, by rectangle: the side contacts, e, the
 // corner vertex (or the midpoint), the orientation modulo a quarter turn and the exact area.
 #include "b_reference.hpp"
+#include "compare_family_maxima.hpp"
 #include "choi/mirror.hpp"
 #include "choi/type_b.hpp"
 #include "polygons.hpp"
@@ -71,6 +72,13 @@ static std::string show(const Rect& x) {
            (x.endpoint ? ", end" : "") + ", " + x.how + "}";
 }
 
+static void compare_modes(const choi::EventMap& M, int u, const choi::TypeB3& B, const std::string& where) {
+    const choi::TypeB3 recomputed(M, u, /*recompute=*/true);
+    const auto id = [](const auto& m) { return std::make_tuple(m.u, m.edge, m.right, m.corner); };
+    check(same_family_maxima(B.maxima(), recomputed.maxima(), id),
+          where + " u " + std::to_string(u) + ": incremental and recomputed maxima differ");
+}
+
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
     const auto t0 = std::chrono::steady_clock::now();
@@ -96,6 +104,7 @@ int main(int argc, char** argv) {
             if (!choi::DoubleStaircase::tangent_range(P, u)) continue;
             try {
                 const choi::TypeB3 B(M, u);
+                compare_modes(M, u, B, where);
                 ++rotations;
                 for (const auto& m : B.maxima())
                     ours.push_back(make({m.u, m.right}, m.edge, m.corner, m.th.t, m.area, m.endpoint, "top " + std::to_string(m.u)));
@@ -111,6 +120,7 @@ int main(int argc, char** argv) {
                 if (!PM.is_reflex(u) || !choi::DoubleStaircase::tangent_range(PM, u)) continue;
                 try {
                     const choi::TypeB3 B(MM, u);
+                    compare_modes(MM, u, B, where + " mirror");
                     ++rotations;
                     for (const auto& m : B.maxima()) {
                         auto o = [&](int w) { return Mi.vertex_to_original(w); };

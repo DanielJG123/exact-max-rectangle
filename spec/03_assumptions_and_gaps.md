@@ -940,3 +940,21 @@ candidate, so this does not give the O(1) work per candidate change target.
 The default `test_type_b2` compares the full maxima exactly on 22 rotations and matches
 all nine brute-force maxima. With condition events disabled, the two modes disagree on
 polygon 1, mirrored, u = 2, and a brute-force maximum is missed (2 failed checks).
+
+### B3
+
+A midpoint is anchored to its low oblique step, and a vertex corner to its low extremal
+vertex. Each is paired with a step ending at a right tip. When a step or corner becomes
+available, the sweep pairs that item with the current opposite items. It removes pairs
+incident to a lost or changed item. The conditions of 3.11 already contain the height
+alignments, so the condition queue handles them without re-pairing at popped alignments.
+
+One changed item can require an O(n) scan and O(n) pair registrations. With O(n^2)
+step changes over the rotation, this gives an O(n^3 log n) upper bound per top contact
+and O(n^2) live pairs, excluding output storage. The paper's Section 4.6 instead
+examines each determining set directly and uses the event map to test relevant
+orientations in O(log n).
+
+The default `test_type_b3` compares the two modes exactly on 14 rotations and matches
+all 20 brute-force maxima. Suppressing new vertex-corner pairs gives five exact
+disagreements and misses one brute-force maximum.

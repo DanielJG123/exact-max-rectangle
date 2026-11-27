@@ -140,6 +140,29 @@ struct FamilyChanges {
     std::vector<Family> families;
 };
 
+// Steps are identified by their starting endpoint. The sign of the net change to a vertex's
+// incoming step says whether the vertex joined or left the staircase at this angle.
+struct StaircaseChanges {
+    std::set<int> step_starts;
+    std::map<int, int> vertex_changes;
+
+    explicit StaircaseChanges(const MaintainedStaircase& S) {
+        for (const Step& step : S.removed_steps()) {
+            step_starts.insert(step.a);
+            if (step.b >= 0) --vertex_changes[step.b];
+        }
+        for (const Step& step : S.added_steps()) {
+            step_starts.insert(step.a);
+            if (step.b >= 0) ++vertex_changes[step.b];
+        }
+    }
+
+    bool vertex_changed(int w) const {
+        const auto it = vertex_changes.find(w);
+        return it != vertex_changes.end() && it->second != 0;
+    }
+};
+
 struct LocalMaxF {
     std::vector<int> id;
     Angle th;

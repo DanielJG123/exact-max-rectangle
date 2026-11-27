@@ -495,13 +495,13 @@ class TypeB2 {
 // Feasibility is read from the double staircase (spec/03 3.11): the rectangle lies in P
 // exactly when c lies on S_theta(u) (the midpoint on the oblique segment of e, between its
 // step's upper end p' and lower end b'; an endpoint shape on a vertex that is extremal, the
-// same rectangle whichever of the vertex's edges is e), and S_{theta+pi/2}(u) at c's height has v as the upper end of its step
-// (a', v), with (v_x, c_y) not cut by that step's oblique edge. All are polynomial sign
-// conditions, solved exactly in each window between events. The paper finds the same
+// same rectangle whichever of the vertex's edges is e), and S_{theta+pi/2}(u) at c's
+// height has v as the upper end of its step (a', v), with (v_x, c_y) not cut by that step's
+// oblique edge. All are polynomial sign conditions. The paper finds the same
 // rectangles per triple (u, e, v), with a binary search on C(u, v) and ray shooting; the
 // mirror placement (c = TL) is found on the mirror image of P.
 //
-// This version recomputes the candidates between every two consecutive events.
+// Incremental by default, with a mode that recomputes between consecutive events.
 struct LocalMaxB3 {
     int u = -1, edge = -1, right = -1;
     int corner = -1;  // the vertex at the corner for an endpoint shape, -1 for the midpoint
@@ -512,10 +512,12 @@ struct LocalMaxB3 {
 
 class TypeB3 {
    public:
-    TypeB3(const EventMap& M, int u) : P_(M.polygon()), u_(u) {
+    TypeB3(const EventMap& M, int u, bool recompute = false) : P_(M.polygon()), u_(u) {
         const FamilyEngine engine(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
             generate(ds, out);
-        });
+        }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
+            update(ds, changes);
+        }, recompute);
         for (const auto& m : engine.maxima())
             out_.push_back({u, m.id[0], m.id[1], m.id[2], m.th, m.area, m.endpoint});
     }
@@ -530,6 +532,8 @@ class TypeB3 {
         const int le = ds.low().left_edge(), de = ds.low().down_edge(), rle = ds.right().left_edge();
         Family f;
         f.id = {e, v, w};
+        f.anchors = {w >= 0 ? vertex_anchor(StaircaseSide::Low, w) : step_anchor(StaircaseSide::Low, ls),
+                     step_anchor(StaircaseSide::Right, rs)};
         f.rect = [H, u, e, v, w](int c) {
             const Frac T = H.Y(u, c), R = H.X(v, c);
             if (w >= 0) return std::array<Frac, 4>{H.X(w, c), H.Y(w, c), R, T};
@@ -557,6 +561,42 @@ class TypeB3 {
             for (const Step& rs : rights) {
                 if (ls.oblique >= 0) pair(ds, ls, -1, rs, out);
                 if (ls.b >= 0) pair(ds, ls, ls.b, rs, out);
+            }
+        }
+    }
+
+    void update(const DoubleStaircase& ds, FamilyChanges& changes) const {
+        const StaircaseChanges low(ds.low()), right(ds.right());
+        std::vector<Step> changed_low_segments, new_vertices, changed_right;
+        for (int a : low.step_starts) {
+            changes.invalidated.push_back({StaircaseSide::Low, FamilyAnchor::Kind::Step, a});
+            if (auto st = ds.low().step_starting_at(a); st && st->oblique >= 0) changed_low_segments.push_back(*st);
+        }
+        for (const auto& [w, change] : low.vertex_changes) {
+            if (change == 0) continue;
+            changes.invalidated.push_back(vertex_anchor(StaircaseSide::Low, w));
+            if (change > 0) new_vertices.push_back(ds.low().step_ending_at(w).value());
+        }
+        for (int a : right.step_starts) {
+            changes.invalidated.push_back({StaircaseSide::Right, FamilyAnchor::Kind::Step, a});
+            if (auto st = ds.right().step_starting_at(a); st && st->b >= 0 && P_.is_reflex(st->b)) changed_right.push_back(*st);
+        }
+        // Height alignments are conditions of the pair itself. Only a changed step or vertex
+        // needs new pairs, including the ones that were absent before this event.
+        if (!changed_low_segments.empty() || !new_vertices.empty()) {
+            for (const Step& rs : ds.right().steps()) {
+                for (const Step& ls : changed_low_segments) pair(ds, ls, -1, rs, changes.families);
+                for (const Step& ls : new_vertices) pair(ds, ls, ls.b, rs, changes.families);
+            }
+        }
+        if (!changed_right.empty()) {
+            for (const Step& ls : ds.low().steps()) {
+                const bool midpoint = ls.oblique >= 0 && low.step_starts.count(ls.a) == 0;
+                const bool vertex = ls.b >= 0 && !low.vertex_changed(ls.b);
+                for (const Step& rs : changed_right) {
+                    if (midpoint) pair(ds, ls, -1, rs, changes.families);
+                    if (vertex) pair(ds, ls, ls.b, rs, changes.families);
+                }
             }
         }
     }
