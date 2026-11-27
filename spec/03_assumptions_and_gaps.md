@@ -727,3 +727,44 @@ three side contacts, the corner's edge, the orientation modulo a quarter turn, e
 - The suite runs 3 polygons.
 
 Unlike B1, no B2 maximum is left to another type or found only through other contacts.
+
+## 3.11 Type B3 (Section 4.6), readings and evidence (2026-11-27)
+
+Implemented in `include/choi/type_b.hpp` (`TypeB3`); tested by `tests/test_type_b3.cpp`
+against the reference of 3.8. Z = {u, e, v}: side contacts u on the top and v on the right,
+and the bottom-left corner c on edge e.
+
+**Shapes.** For a fixed theta the area over c on the line of e is a quadratic. Its maximum on
+e is at the midpoint of pq when that lies on e (Section 4.6), otherwise at an endpoint of e.
+As in the reference, the midpoint and the endpoints are taken as shapes. A corner on an
+endpoint is a corner contact on a vertex w, and it is the same rectangle whichever of w's two
+edges is called e. It is identified by w alone. (The reference lists it under both edges;
+treating it under one only, as we first did, missed 6 of 20 maxima on one polygon.)
+
+**Feasibility from the double staircase.** The paper finds B3 per triple (u, e, v): the
+maximising orientations, then "two orientations theta1, theta2 closest to theta_Z such that
+the top-right corner of Gamma_theta(Z) is contained in P", by binary search on C(u, v), then
+a boundary check by ray shooting. We decide the same feasibility exactly from the double
+staircase. The rectangle lies in P exactly when:
+- c lies on S_theta(u): the midpoint on the oblique segment of e (right of its step's upper
+  end, above its lower end), or the vertex w extremal on S_theta(u);
+- the step (a', v) of S_{theta+pi/2}(u) holds c's height (a'_y <= c_y <= v_y), with (v_x, c_y)
+  not cut by that step's oblique edge.
+
+These are polynomial sign conditions, solved exactly in each window between events, as for
+B1 and B2. The paper's statement that e "appears as an oblique segment on S_theta(u)" holds
+for the midpoint shape. For an endpoint shape the vertex may be a tip between two steps with
+neither of its edges oblique; the rectangle is still B3.
+
+**Mirror placement.** c = TL is the mirror image of c = TR (Fig. 5(c)), found by the same
+procedure on the mirror image of P (3.10). Both have interior maxima.
+
+**This version** recomputes candidates between events. The paper's per-triple procedure, and
+an incremental version, are left to the incremental pass at the end.
+
+**Evidence** (`test_type_b3`; over all top vertices together, by rectangle: the two side
+contacts, the edge (midpoint) or the corner vertex, the orientation modulo a quarter turn,
+exact area):
+- 5 polygons (notched squares with 1 and 2 notches, 12-vertex stars), both placements: 141
+  reference local maxima, all found, no extras;
+- 0 failures, 92 s. The suite runs 2 polygons.

@@ -549,4 +549,203 @@ class TypeB2 {
     std::vector<LocalMaxB2> out_;
 };
 
+// Locally maximal rectangles of type B3 (Section 4.6) with u as the top side contact:
+// Z = {u, e, v}, v the side contact on the right (a tip of S_{theta+pi/2}(u)) and the
+// bottom-left corner c on edge e (e appears as an oblique segment of S_theta(u)). For a fixed
+// theta the area over c on the line of e is a quadratic; its maximum on e is at the midpoint
+// of pq (p, q: the line of e with the top line and with the right side) when that is on e,
+// else at an endpoint of e. The three are taken as shapes: the midpoint, the first and the
+// second endpoint of e.
+//
+// Feasibility is read from the double staircase (spec/03 3.11): the rectangle lies in P
+// exactly when c lies on S_theta(u) (the midpoint on the oblique segment of e, between its
+// step's upper end p' and lower end b'; an endpoint shape on a vertex that is extremal, the
+// same rectangle whichever of the vertex's edges is e), and S_{theta+pi/2}(u) at c's height has v as the upper end of its step
+// (a', v), with (v_x, c_y) not cut by that step's oblique edge. All are polynomial sign
+// conditions, solved exactly in each window between events. The paper finds the same
+// rectangles per triple (u, e, v), with a binary search on C(u, v) and ray shooting; the
+// mirror placement (c = TL) is found on the mirror image of P.
+//
+// This version recomputes the candidates between every two consecutive events.
+struct LocalMaxB3 {
+    int u = -1, edge = -1, right = -1;
+    int corner = -1;  // the vertex at the corner for an endpoint shape, -1 for the midpoint
+    Angle th;
+    RealRoot area;
+    bool endpoint = false;
+};
+
+class TypeB3 {
+   public:
+    TypeB3(const EventMap& M, int u) : P_(M.polygon()), u_(u) {
+        DoubleStaircase ds(M, u);
+        std::map<DsKey, b_detail::Intervals> feasible;
+        std::map<DsKey, Cand> cands;
+        Angle th = ds.start();
+        for (;;) {
+            const auto nx = ds.peek();
+            const Angle until = nx ? *nx : ds.end();
+            if (th < until) window(ds, th, until, feasible, cands);
+            if (!nx) break;
+            th = until;
+            while (ds.peek() && *ds.peek() == until) ds.process_next();
+        }
+        for (const auto& [key, iv] : feasible)
+            for (const auto& [a, b] : iv.v)
+                if (a < b) maxima_on(cands.at(key), a, b);
+    }
+    const std::vector<LocalMaxB3>& maxima() const { return out_; }
+
+   private:
+    struct Cand {
+        int e = -1, v = -1, corner = -1;     // corner: -1 midpoint (on e), else a vertex (e = -1)
+        int up = -1, up_edge = -1;           // upper end p' of e's step (or the left foot's edge)
+        int low = -1, low_edge = -1;         // lower end b' of e's step (or the down foot's edge)
+        int below = -1, below_edge = -1;     // lower end a' of v's step (or the foot delta-bar's edge)
+        int cut = -1;                        // oblique edge of v's step
+    };
+    using Key = std::tuple<int, int, int, int, int, int, int, int, int, int>;
+    // The determining set and shape: intervals are kept per DS, whatever steps surround it.
+    using DsKey = std::tuple<int, int, int>;
+    static DsKey ds_key(const Cand& c) { return {c.e, c.v, c.corner}; }
+    static Key key(const Cand& c) {
+        return {c.e, c.v, c.corner, c.up, c.up_edge, c.low, c.low_edge, c.below, c.below_edge, c.cut};
+    }
+
+    Frac X(int w, int c) const { return frac(local_lin(P_.vertex(w), c).X); }
+    Frac Y(int w, int c) const { return frac(local_lin(P_.vertex(w), c).Y); }
+    // y on the line of edge e at abscissa x.
+    Frac y_on_edge_at(int e, int c, const Frac& x) const {
+        const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
+        const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+        return {E1.Y * dX * x.D + (x.N - E1.X * x.D) * dY, dX * x.D};
+    }
+    // The corner c in chart ch.
+    std::pair<Frac, Frac> corner(const Cand& k, int ch) const {
+        if (k.corner >= 0) return {X(k.corner, ch), Y(k.corner, ch)};
+        const Frac T = Y(u_, ch), R = X(k.v, ch);
+        const Frac px = b_detail::x_on_edge_at(P_, k.e, ch, T), qy = y_on_edge_at(k.e, ch, R);
+        auto half_sum = [](const Frac& a, const Frac& b) { return Frac{a.N * b.D + b.N * a.D, a.D * b.D * Poly{Rational(2)}}; };
+        return {half_sum(px, R), half_sum(T, qy)};
+    }
+    std::vector<Poly> conditions(const Cand& k, int ch) const {
+        const auto [cx, cy] = corner(k, ch);
+        const Frac T = Y(u_, ch), R = X(k.v, ch), UX = X(u_, ch);
+        auto ge = [](const Frac& a, const Frac& b) {  // a >= b
+            const Frac d = b_detail::frac_sub(a, b);
+            return d.N * d.D;
+        };
+        std::vector<Poly> out;
+        // The midpoint on the oblique segment of e: right of its step's upper end, above its
+        // lower end. (A corner on a vertex is on S_theta(u) because the vertex is extremal.)
+        if (k.e >= 0) {
+            out.push_back(ge(cx, k.up >= 0 ? X(k.up, ch) : b_detail::x_on_edge_at(P_, k.up_edge, ch, T)));
+            out.push_back(ge(cy, k.low >= 0 ? Y(k.low, ch) : y_on_edge_at(k.low_edge, ch, UX)));
+        }
+        // v's step of S_{theta+pi/2}(u) holds c's height; v above c.
+        out.push_back(ge(cy, k.below >= 0 ? Y(k.below, ch) : y_on_edge_at(k.below_edge, ch, UX)));
+        out.push_back(ge(Y(k.v, ch), cy));
+        if (k.cut >= 0) out.push_back(b_detail::side_poly(P_, k.cut, ch, R, cy));
+        return out;
+    }
+    Frac area(const Cand& k, int ch) const {
+        const auto [cx, cy] = corner(k, ch);
+        const Frac w = b_detail::frac_sub(X(k.v, ch), cx), h = b_detail::frac_sub(Y(u_, ch), cy);
+        return {w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}};
+    }
+
+    void window(const DoubleStaircase& ds, const Angle& a, const Angle& b, std::map<DsKey, b_detail::Intervals>& feasible,
+                std::map<DsKey, Cand>& cands) const {
+        std::vector<Cand> found;
+        // Corners: the midpoint on each oblique segment of S_theta(u), and each extremal vertex
+        // of S_theta(u) (the endpoint shapes: a corner on a vertex is the same rectangle
+        // whichever of its edges is e).
+        std::vector<std::pair<int, const Step*>> corners;  // (vertex or -1, the step for a midpoint)
+        std::vector<int> vertices;
+        const auto lows = ds.low().steps();
+        for (const Step& ls : lows) {
+            if (ls.oblique >= 0) corners.emplace_back(-1, &ls);
+            for (int w : {ls.a, ls.b})
+                if (w >= 0 && std::find(vertices.begin(), vertices.end(), w) == vertices.end()) vertices.push_back(w);
+        }
+        for (int w : vertices) corners.emplace_back(w, nullptr);
+        for (const auto& [w, ls] : corners) {
+            for (const Step& rs : ds.right().steps()) {
+                if (rs.b < 0 || !P_.is_reflex(rs.b) || rs.b == w) continue;
+                Cand k;
+                k.v = rs.b;
+                k.corner = w;
+                if (ls) {
+                    k.e = ls->oblique;
+                    k.up = ls->a >= 0 ? ls->a : -1;
+                    k.up_edge = ls->a < 0 ? ds.low().left_edge() : -1;
+                    k.low = ls->b >= 0 ? ls->b : -1;
+                    k.low_edge = ls->b < 0 ? ds.low().down_edge() : -1;
+                }
+                k.below = rs.a >= 0 ? rs.a : -1;
+                k.below_edge = rs.a < 0 ? ds.right().left_edge() : -1;
+                k.cut = rs.oblique;
+                found.push_back(k);
+            }
+        }
+        for (const Cand& k : found) {
+            bool any = false;
+            b_detail::Intervals iv;
+            for (int qq = a.q; qq <= b.q; ++qq) {
+                const bool first = qq == a.q, last = qq == b.q;
+                const RealRoot lo = first ? a.t : RealRoot(Rational(0));
+                if (last && !(lo < b.t)) continue;
+                const auto conds = conditions(k, qq);
+                std::vector<RealRoot> cuts{lo};
+                for (const Poly& g0 : conds) {
+                    const Poly g = trim(g0);
+                    if (g.size() >= 2)
+                        for (const auto& r : RealRoot::real_roots(g))
+                            if (r > lo && (!last || r < b.t)) cuts.push_back(r);
+                }
+                std::sort(cuts.begin(), cuts.end());
+                cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+                for (size_t i = 0; i < cuts.size(); ++i) {
+                    const bool tail = i + 1 == cuts.size();
+                    const Rational x = tail ? (last ? rational_between(cuts[i], b.t) : b_detail::rational_above(cuts[i]))
+                                            : rational_between(cuts[i], cuts[i + 1]);
+                    bool ok = true;
+                    for (const Poly& g : conds) ok = ok && sgn(b_detail::eval_poly(g, x)) >= 0;
+                    if (!ok) continue;
+                    iv.add(Angle(qq, cuts[i]), tail ? (last ? b : Angle(qq + 1, Rational(0))) : Angle(qq, cuts[i + 1]));
+                    any = true;
+                }
+            }
+            if (!any) continue;
+            cands[ds_key(k)] = k;
+            for (const auto& [x, y] : iv.v) feasible[ds_key(k)].add(x, y);
+        }
+    }
+
+    void maxima_on(const Cand& k, const Angle& a, const Angle& b) {
+        auto push = [&](int qq, const RealRoot& t, bool endpoint) {
+            out_.push_back({u_, k.e, k.v, k.corner, Angle(qq, t), value_at(area(k, qq), t).to_root(), endpoint});
+        };
+        for (int qq = a.q; qq <= b.q; ++qq) {
+            const Frac A = area(k, qq);
+            const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
+            const bool first = qq == a.q, last = qq == b.q;
+            const RealRoot lo = first ? a.t : RealRoot(Rational(0));
+            if (last && lo > b.t) continue;
+            if (!first && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 && (!last || lo < b.t)) push(qq, lo, false);
+            if (g.size() >= 2)
+                for (const auto& x : RealRoot::real_roots(g)) {
+                    if (!(x > lo) || (last && !(x < b.t))) continue;
+                    if (b_detail::sign_before(g, x) > 0 && sign_after(g, x) < 0) push(qq, x, false);
+                }
+            if (first && sign_after(g, a.t) <= 0) push(qq, a.t, true);
+            if (last && b_detail::sign_before(g, b.t) >= 0) push(qq, b.t, true);
+        }
+    }
+
+    const prs::SimplePolygon& P_;
+    int u_;
+    std::vector<LocalMaxB3> out_;
+};
+
 }  // namespace choi
