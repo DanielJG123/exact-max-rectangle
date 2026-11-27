@@ -1167,8 +1167,15 @@ Check: `TypeE` at u = 3 on this polygon reports the E2 family with the same four
 contacts (id 52 1 0 9 10: right side 0, corners on edges 9 and 10) with its
 largest rectangle at chart 0, t ~ 1.18599542566582, area ~ 0.462961063290545,
 larger than the witness's 0.276649657834557. So the witness is not the largest
-rectangle with these contacts. Not checked: that this E2 interval extends back to
-the witness angle (the C/D/E reference is still to be merged).
+rectangle with these contacts.
+
+Confirmed by the C/D/E reference (spec/07 7.3, `check_e2_witness`): it finds this E2
+family feasible in chart 0 on the open interval t in (0.60661, 1.18600), which contains
+the witness angle, and on no other chart; its only local maximum is that interval's end,
+matching TypeE. At a rational t rounding 0.784204768064571 both the reference and its
+independent check accept the E2 rectangle, with area 0.276649657834556 against the B3
+endpoint's 0.276649657834557 (the difference is from rounding t). So the B3 end at the
+witness angle is the E2 rectangle, and the hand-over reading holds for this case.
 
 **Measured work** (`experiment_type_bounds star N 201 all`, every eligible top u,
 per-top averages; "pairs" counts pairing attempts at structural updates, "peak"
