@@ -29,7 +29,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -170,6 +174,49 @@ inline Frac fsub(const Frac& a, const Frac& b) {
     return {a.N * b.D - b.N * a.D, a.D * b.D};
 }
 inline Frac fmul(const Frac& a, const Frac& b) { return {a.N * b.N, a.D * b.D}; }
+// N / D in lowest terms (polynomial gcd cancelled). Cramer's quotients often share factors,
+// and an orientation where both vanish is a removable 0/0, not a degenerate rectangle:
+// left unreduced, the area has no value there and an interval end that is the maximum is
+// lost (polygon 0, u 6, E1, chart 3, t ~ 0.3732; the same issue as spec/06 F10 and the
+// families' `reduced`, spec/03 3.14).
+inline Frac reduce(const Frac& f) {
+    auto to = [](fmpq_poly_t out, const Poly& p) {
+        fmpq_poly_zero(out);
+        fmpq_t c;
+        fmpq_init(c);
+        for (size_t i = 0; i < p.size(); ++i) {
+            choi::detail::to_fmpq(c, p[i]);
+            fmpq_poly_set_coeff_fmpq(out, static_cast<slong>(i), c);
+        }
+        fmpq_clear(c);
+    };
+    auto from = [](const fmpq_poly_t in) {
+        Poly p;
+        fmpq_t c;
+        fmpq_init(c);
+        for (slong i = 0; i < fmpq_poly_length(in); ++i) {
+            fmpq_poly_get_coeff_fmpq(c, in, i);
+            p.push_back(choi::detail::from_fmpq(c));
+        }
+        fmpq_clear(c);
+        return choi::trim(p);
+    };
+    if (choi::trim(f.N).empty() || choi::trim(f.D).empty()) return {choi::trim(f.N), choi::trim(f.D)};
+    fmpq_poly_t N, D, G, Q;
+    fmpq_poly_init(N), fmpq_poly_init(D), fmpq_poly_init(G), fmpq_poly_init(Q);
+    to(N, f.N);
+    to(D, f.D);
+    fmpq_poly_gcd(G, N, D);
+    Frac out = f;
+    if (fmpq_poly_degree(G) > 0) {
+        fmpq_poly_div(Q, N, G);
+        out.N = from(Q);
+        fmpq_poly_div(Q, D, G);
+        out.D = from(Q);
+    }
+    fmpq_poly_clear(N), fmpq_poly_clear(D), fmpq_poly_clear(G), fmpq_poly_clear(Q);
+    return out;
+}
 
 // Determinant of a small matrix of polynomials (Laplace expansion).
 inline Poly det(const std::vector<std::vector<Poly>>& M) {
@@ -190,6 +237,21 @@ inline Poly det(const std::vector<std::vector<Poly>>& M) {
     }
     return choi::trim(out);
 }
+
+// Work counters (profiling).
+struct Stats {
+    long ds = 0;                  // determining sets enumerated
+    long charts = 0;              // (DS, chart) with a solvable rectangle
+    long pair_rejected = 0;       // (DS, chart) ruled out by the pair conditions (before the rectangle)
+    long pair_isolated = 0;       // distinct pair polynomials isolated (cached across DSs)
+    long part_rejected = 0;       // ... rejected by one contact condition on its own
+    long contact_charts = 0;      // ... with a feasible sample of the contact conditions alone
+    long contact_polys = 0, full_polys = 0;    // polynomials passed to root isolation
+    long contact_isolated = 0, full_isolated = 0;  // distinct ones actually isolated
+    long samples = 0;             // full feasibility tests at rational samples
+    long runs = 0;                // feasible intervals
+    double pairs_s = 0, enumerate_s = 0, rectangle_s = 0, contact_s = 0, roots_s = 0, sample_s = 0, maxima_s = 0;
+};
 
 class Reference {
    public:
@@ -212,9 +274,24 @@ class Reference {
         }
     }
 
-    // Every DS of a placement with top sc u. The contacts of a rectangle in P see each
-    // other through it, and each cc's edge has a part visible from u.
+    // Every DS of a placement with top sc u. Pruned by visibility: the sc vertices are
+    // pairwise visible, and every cc's edge has a part visible from every sc vertex.
+    // Sound: if Z is feasible on an open interval of orientations, then at all but finitely
+    // many of them no vertex of P other than Z's sc vertices lies on the rectangle's
+    // boundary (each such incidence is a root of a nonzero polynomial). At such an
+    // orientation, for an sc w and a contact point p (an sc vertex or a corner on its
+    // edge), the segment wp lies in the closed rectangle, and its relative interior meets
+    // no vertex and no edge of P (an edge meeting it would cross into the rectangle, or
+    // lie on a side's line with w, three collinear vertices). So p is visible from w:
+    // vis_[w][p] for a vertex, a point of V(w)'s boundary chain on p's edge for a corner.
+    // Only local maxima of such intervals are reported, so no reported maximum is lost.
     std::vector<DS> determining_sets(int u, const Pattern& pat) const {
+        const auto t0 = std::chrono::steady_clock::now();
+        struct Done {
+            const std::chrono::steady_clock::time_point& t0;
+            double& acc;
+            ~Done() { acc += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
+        } done{t0, stats_.enumerate_s};
         std::vector<DS> out;
         if (!P_.is_reflex(u) || !pat.sc[T]) return out;
         std::vector<int> Rv, Ev;
@@ -251,6 +328,8 @@ class Reference {
             for (int e : Ev) {
                 bool dup = false;
                 for (size_t j = 0; j < i; ++j) dup = dup || Z.cc[corners[j]] == e;
+                for (int w : Z.sc)
+                    if (w >= 0 && !sees_edge_[w][e]) dup = true;
                 if (dup) continue;
                 Z.cc[corners[i]] = e;
                 pick_cc(i + 1);
@@ -274,6 +353,7 @@ class Reference {
             Z.sc[sides[i]] = -1;
         };
         pick_sc(0);
+        stats_.ds += static_cast<long>(out.size());
         return out;
     }
 
@@ -333,7 +413,7 @@ class Reference {
             for (auto& r : rows) rhs.push_back(r[4]);
             const Poly D = column(cols, -1, rhs);
             if (D.empty()) return out;
-            for (int j = 0; j < 4; ++j) out.S[j] = {column(cols, j, rhs), D};
+            for (int j = 0; j < 4; ++j) out.S[j] = reduce({column(cols, j, rhs), D});
             out.ok = true;
             return out;
         }
@@ -360,7 +440,7 @@ class Reference {
             if (a.empty()) return out;  // the area is linear in z: no largest rectangle
             // z* = -(p0 q1 + p1 q0) / (2 p1 q1).
             const Poly zn = Poly{} - (p0 * q1 + p1 * q0), zd = Poly{Rational(2)} * a;
-            for (int j = 0; j < 4; ++j) out.S[j] = {N[j] * zd + M[j] * zn, D * zd};
+            for (int j = 0; j < 4; ++j) out.S[j] = reduce({N[j] * zd + M[j] * zn, D * zd});
             out.ok = true;
             return out;
         }
@@ -370,7 +450,7 @@ class Reference {
     // Area of Gamma(Z) in chart q (true area: divided by 1 + t^2).
     Frac area(const Rect& r) const {
         const Frac a = fmul(fsub(r.S[R], r.S[L]), fsub(r.S[T], r.S[B]));
-        return {a.N, a.D * Poly{Rational(1), Rational(0), Rational(1)}};
+        return reduce({a.N, a.D * Poly{Rational(1), Rational(0), Rational(1)}});
     }
 
     // Feasibility at a rational t (no breakpoint there). contacts_only: not containment.
@@ -438,6 +518,184 @@ class Reference {
         return lo < hi || (lo == hi && !lo_open && !hi_open);
     }
 
+    // Necessary conditions from u and one or two other contacts, independent of the rest of
+    // Z, so their polynomials (degree <= 2) are shared by many DSs and isolated once:
+    // - an sc w on side L, R or B is below u (w_y < T = u_y), and on L left of u, on R right
+    //   of u (u is strictly inside the top side, w on the vertical side's line);
+    // - scs on two of L, R, B: L left of R; B right of L and below L's vertex, left of R and
+    //   below R's vertex (each sc strictly inside its side);
+    // - a cc at TL or TR (not a shape's end vertex): the line y = u_y meets the closed edge,
+    //   left of u for TL, right of u for TR;
+    // - a cc at BL or BR (not a shape's end vertex): the corner is below u (B < T = u_y) and
+    //   left of u for BL (L < u_x), right for BR, so its closed edge has an end below u and
+    //   an end on that side of u.
+    // Each is decided by the signs of its own polynomials, so it is constant between their
+    // roots; if Z is feasible on an interval, all hold on a whole gap of their union. A
+    // chart with no gap where all hold is ruled out without solving for the rectangle.
+    bool pairs_possible(const DS& Z, int q) const {
+        const int u = Z.sc[T];
+        const choi::LocalLin U = V(u, q);
+        std::vector<Poly> polys;
+        std::vector<std::function<bool(const Rational&)>> preds;
+        auto sg = [](const Poly& p, const Rational& t) { return sgn(eval(p, t)); };
+        auto d = [&](int a, int b, bool x) {  // coordinate of vertex a minus that of vertex b
+            const choi::LocalLin A = V(a, q), Bv = V(b, q);
+            return choi::trim(x ? A.X - Bv.X : A.Y - Bv.Y);
+        };
+        for (int sd : {R, B, L}) {
+            const int w = Z.sc[sd];
+            if (w < 0) continue;
+            const Poly dx = d(w, u, true), dy = d(w, u, false);
+            polys.push_back(dx);
+            polys.push_back(dy);
+            preds.push_back([=](const Rational& t) {
+                if (sg(dy, t) >= 0) return false;
+                if (sd == L) return sg(dx, t) < 0;
+                if (sd == R) return sg(dx, t) > 0;
+                return true;
+            });
+        }
+        const int wl = Z.sc[L], wr = Z.sc[R], wb = Z.sc[B];
+        if (wl >= 0 && wr >= 0) {
+            const Poly dx = d(wr, wl, true);
+            polys.push_back(dx);
+            preds.push_back([=](const Rational& t) { return sg(dx, t) > 0; });
+        }
+        for (int side_vertex : {wl, wr}) {
+            if (side_vertex < 0 || wb < 0) continue;
+            const bool left = side_vertex == wl;
+            const Poly dx = d(wb, side_vertex, true), dy = d(wb, side_vertex, false);
+            polys.push_back(dx);
+            polys.push_back(dy);
+            preds.push_back([=](const Rational& t) { return sg(dy, t) < 0 && (left ? sg(dx, t) > 0 : sg(dx, t) < 0); });
+        }
+        for (int c : {TL, TR}) {
+            const int e = Z.cc[c];
+            if (e < 0 || (Z.shape >= 0 && Z.shape / 2 == c)) continue;
+            const choi::LocalLin A = V(e, q), Bv = V(P_.next(e), q);
+            const Poly ya = choi::trim(A.Y - U.Y), yb = choi::trim(Bv.Y - U.Y), dy = choi::trim(Bv.Y - A.Y);
+            // (x_int - u_x) (b_y - a_y), x_int on the line y = u_y.
+            const Poly cr = choi::trim((A.X - U.X) * dy + (U.Y - A.Y) * (Bv.X - A.X));
+            for (const Poly* x : {&ya, &yb, &dy, &cr}) polys.push_back(*x);
+            const bool tl = c == TL;
+            preds.push_back([=](const Rational& t) {
+                if (sg(ya, t) * sg(yb, t) > 0) return false;
+                const int sd = sg(dy, t);
+                if (sd == 0) return false;
+                return tl ? sg(cr, t) * sd < 0 : sg(cr, t) * sd > 0;
+            });
+        }
+        for (int c : {BL, BR}) {
+            const int e = Z.cc[c];
+            if (e < 0 || (Z.shape >= 0 && Z.shape / 2 == c)) continue;
+            const Poly ya = d(e, u, false), yb = d(P_.next(e), u, false), xa = d(e, u, true), xb = d(P_.next(e), u, true);
+            for (const Poly* x : {&ya, &yb, &xa, &xb}) polys.push_back(*x);
+            const bool bl = c == BL;
+            preds.push_back([=](const Rational& t) {
+                if (!(sg(ya, t) < 0 || sg(yb, t) < 0)) return false;
+                return bl ? (sg(xa, t) < 0 || sg(xb, t) < 0) : (sg(xa, t) > 0 || sg(xb, t) > 0);
+            });
+        }
+        if (preds.empty()) return true;
+        std::vector<RealRoot> rs{RealRoot(Rational(0))};
+        for (const Poly& x : polys) {
+            const auto& r = cached_roots(x);
+            rs.insert(rs.end(), r.begin(), r.end());
+        }
+        std::sort(rs.begin(), rs.end());
+        rs.erase(std::unique(rs.begin(), rs.end()), rs.end());
+        for (size_t i = 0; i < rs.size(); ++i) {
+            const Rational t = i + 1 == rs.size() ? choi::rational_between(rs[i], RealRoot(Rational(static_cast<long>(rs[i].approx()) + 2)))
+                                                  : choi::rational_between(rs[i], rs[i + 1]);
+            bool all = true;
+            for (const auto& pr : preds) all = all && pr(t);
+            if (all) return true;
+        }
+        return false;
+    }
+    // Positive real roots of p (cached; p normalized to be monic).
+    const std::vector<RealRoot>& cached_roots(Poly p) const {
+        static const std::vector<RealRoot> none;
+        p = choi::trim(p);
+        if (p.size() < 2) return none;
+        const Rational lead = p.back();
+        for (auto& c : p) c /= lead;
+        auto it = pair_cache_.find(p);
+        if (it == pair_cache_.end()) {
+            ++stats_.pair_isolated;
+            std::vector<RealRoot> pos;
+            for (auto& x : RealRoot::real_roots(p))
+                if (x > RealRoot(Rational(0))) pos.push_back(x);
+            it = pair_cache_.emplace(p, std::move(pos)).first;
+        }
+        return it->second;
+    }
+
+    // The contact conditions in parts, each decided by the signs of its own polynomials
+    // and of the sides' denominators, so constant between their consecutive roots:
+    // part 0, positive width and height; 1 + c, the cc at corner c on its closed edge;
+    // 5 + s, the sc on side s strictly inside that side. If Z is feasible on an interval,
+    // every part holds on a whole gap of its own roots, so a part with no feasible sample
+    // rules the chart out (local_maxima tries them before the joint contact stage).
+    std::vector<int> parts(const DS& Z) const {
+        std::vector<int> out;
+        for (int c = 0; c < 4; ++c)
+            if (Z.cc[c] >= 0 && !(Z.shape >= 0 && Z.shape / 2 == c)) out.push_back(1 + c);
+        out.push_back(0);
+        for (int sd = 0; sd < 4; ++sd)
+            if (Z.sc[sd] >= 0) out.push_back(5 + sd);
+        return out;
+    }
+    std::vector<Poly> part_polys(const DS& Z, const Rect& r, int q, int part) const {
+        std::vector<Poly> out;
+        for (int j = 0; j < 4; ++j) out.push_back(r.S[j].D);
+        auto add = [&](const Frac& f) {
+            out.push_back(f.N);
+            out.push_back(f.D);
+        };
+        if (part == 0) {
+            add(fsub(r.S[R], r.S[L]));
+            add(fsub(r.S[T], r.S[B]));
+        } else if (part <= 4) {
+            const int c = part - 1;
+            const auto [vs, hs] = corner_sides(c);
+            for (int w : {Z.cc[c], P_.next(Z.cc[c])}) {
+                const auto l = V(w, q);
+                add(fsub(r.S[vs], choi::frac(l.X)));
+                add(fsub(r.S[hs], choi::frac(l.Y)));
+            }
+        } else {
+            const int sd = part - 5;
+            const auto l = V(Z.sc[sd], q);
+            if (sd == T || sd == B) {
+                add(fsub(choi::frac(l.X), r.S[L]));
+                add(fsub(choi::frac(l.X), r.S[R]));
+            } else {
+                add(fsub(choi::frac(l.Y), r.S[B]));
+                add(fsub(choi::frac(l.Y), r.S[T]));
+            }
+        }
+        return out;
+    }
+    bool part_ok(const DS& Z, const Rect& r, int q, const Rational& t, int part) const {
+        std::optional<Rational> s[4];
+        for (int j = 0; j < 4; ++j)
+            if (!(s[j] = eval(r.S[j], t))) return false;
+        if (part == 0) return *s[L] < *s[R] && *s[B] < *s[T];
+        auto loc = [&](int w) { return choi::local_coordinates(P_.vertex(w), q, t); };
+        if (part <= 4) {
+            const int c = part - 1;
+            const auto [vs, hs] = corner_sides(c);
+            const Rational cx = *s[vs], cy = *s[hs];
+            const auto a = loc(Z.cc[c]), b = loc(P_.next(Z.cc[c]));
+            return (cx - a.x) * (b.x - a.x) + (cy - a.y) * (b.y - a.y) >= 0 && (cx - b.x) * (a.x - b.x) + (cy - b.y) * (a.y - b.y) >= 0;
+        }
+        const int sd = part - 5;
+        const auto a = loc(Z.sc[sd]);
+        if (sd == T || sd == B) return *s[L] < a.x && a.x < *s[R];
+        return *s[B] < a.y && a.y < *s[T];
+    }
+
     // Polynomials whose roots contain every orientation in chart q at which feasibility can
     // change (contacts_only: those of the contact conditions alone).
     std::vector<Poly> breakpoints(const DS& Z, const Rect& r, int q, bool contacts_only) const {
@@ -484,17 +742,29 @@ class Reference {
         std::array<Poly, 4> g;
         std::array<Frac, 4> A;
         std::array<Rect, 4> rc;
+        using clk = std::chrono::steady_clock;
+        auto secs = [](clk::time_point a) { return std::chrono::duration<double>(clk::now() - a).count(); };
+        bool contact_stage = false;
+        std::map<Poly, std::vector<RealRoot>> cache;  // positive roots, per chart
         auto roots_of = [&](const std::vector<Poly>& ps) {
             std::vector<RealRoot> rs{RealRoot(Rational(0))};
             std::set<Poly> seen;
+            (contact_stage ? stats_.contact_polys : stats_.full_polys) += static_cast<long>(ps.size());
             for (Poly p : ps) {
                 p = choi::trim(p);
                 if (p.size() < 2) continue;
                 const Rational lead = p.back();
                 for (auto& c : p) c /= lead;
                 if (!seen.insert(p).second) continue;
-                for (auto& x : RealRoot::real_roots(p))
-                    if (x > RealRoot(Rational(0))) rs.push_back(x);
+                auto it = cache.find(p);
+                if (it == cache.end()) {
+                    ++(contact_stage ? stats_.contact_isolated : stats_.full_isolated);
+                    std::vector<RealRoot> pos;
+                    for (auto& x : RealRoot::real_roots(p))
+                        if (x > RealRoot(Rational(0))) pos.push_back(x);
+                    it = cache.emplace(p, std::move(pos)).first;
+                }
+                rs.insert(rs.end(), it->second.begin(), it->second.end());
             }
             std::sort(rs.begin(), rs.end());
             rs.erase(std::unique(rs.begin(), rs.end()), rs.end());
@@ -504,27 +774,74 @@ class Reference {
             return i + 1 == rs.size() ? choi::rational_between(rs[i], RealRoot(Rational(static_cast<long>(rs[i].approx()) + 2)))
                                       : choi::rational_between(rs[i], rs[i + 1]);
         };
+        const auto t_all = clk::now();
         for (int q = 0; q < 4; ++q) {
+            auto t1 = clk::now();
+            const bool possible = pairs_possible(Z, q);
+            stats_.pairs_s += secs(t1);
+            const bool dbg = debug_;
+            if (!possible) {
+                if (dbg) std::cerr << "  chart " << q << ": ruled out by pairs\n";
+                ++stats_.pair_rejected;
+                continue;
+            }
+            t1 = clk::now();
             rc[q] = rectangle(Z, q);
+            stats_.rectangle_s += secs(t1);
             if (!rc[q].ok) continue;
+            ++stats_.charts;
             A[q] = area(rc[q]);
             g[q] = choi::trim(choi::derivative(A[q].N) * A[q].D - A[q].N * choi::derivative(A[q].D));
+            cache.clear();
             {
+                t1 = clk::now();
+                contact_stage = true;
+                bool parts_ok = true;
+                for (int part : parts(Z)) {
+                    const auto rs = roots_of(part_polys(Z, rc[q], q, part));
+                    bool any = false;
+                    for (size_t i = 0; i < rs.size() && !any; ++i) any = part_ok(Z, rc[q], q, sample(rs, i), part);
+                    if (!any) {
+                        if (dbg) std::cerr << "  chart " << q << ": part " << part << " never holds\n";
+                        parts_ok = false;
+                        break;
+                    }
+                }
+                if (!parts_ok) {
+                    contact_stage = false;
+                    ++stats_.part_rejected;
+                    stats_.contact_s += secs(t1);
+                    continue;
+                }
                 const auto rs = roots_of(breakpoints(Z, rc[q], q, true));
+                contact_stage = false;
                 bool any = false;
                 for (size_t i = 0; i < rs.size() && !any; ++i) any = feasible_at(Z, rc[q], q, sample(rs, i), true);
+                stats_.contact_s += secs(t1);
+                if (dbg) std::cerr << "  chart " << q << ": joint contact stage " << any << "\n";
                 if (!any) continue;
             }
+            ++stats_.contact_charts;
+            t1 = clk::now();
             const auto rs = roots_of(breakpoints(Z, rc[q], q, false));
+            stats_.roots_s += secs(t1);
+            t1 = clk::now();
             for (size_t i = 0; i < rs.size(); ++i) {
                 const bool last = i + 1 == rs.size();
+                ++stats_.samples;
                 if (!feasible_at(Z, rc[q], q, sample(rs, i))) continue;
+                ++stats_.runs;
                 if (!runs.empty() && runs.back().q == q && !runs.back().b_inf && runs.back().b == rs[i])
                     runs.back().b_inf = last, runs.back().b = last ? rs[i] : rs[i + 1];
                 else
                     runs.push_back({q, rs[i], last ? rs[i] : rs[i + 1], last});
             }
+            stats_.sample_s += secs(t1);
         }
+        if (debug_)
+            for (const auto& r : runs)
+                std::cerr << "  run chart " << r.q << " t " << r.a.approx() << " to " << (r.b_inf ? std::string("inf") : std::to_string(r.b.approx()))
+                          << "\n";
         // Join across chart boundaries (the end of chart q is t = 0 of chart q + 1).
         std::vector<std::vector<Run>> joined;
         for (const auto& r : runs) {
@@ -557,6 +874,13 @@ class Reference {
             return sgn(eval(g[q], choi::rational_between(lo, t)));
         };
         auto value = [&](int q, const RealRoot& t) -> std::optional<RealRoot> {
+            // A run reaching t = infinity in chart q - 1 ends at t = 0 of chart q, whose
+            // rectangle was not computed if the pair conditions ruled chart q out.
+            if (A[q].D.empty()) {
+                rc[q] = rectangle(Z, q);
+                if (!rc[q].ok) return std::nullopt;
+                A[q] = area(rc[q]);
+            }
             if (choi::sign_at(A[q].D, t) == 0) return std::nullopt;
             RealRoot v = choi::value_at(A[q], t).to_root();
             if (!(v > RealRoot(Rational(0)))) return std::nullopt;  // no rectangle (a degenerate side)
@@ -564,7 +888,11 @@ class Reference {
         };
         std::vector<LocalMax> out;
         auto push = [&](int q, const RealRoot& t, bool endpoint) {
-            if (auto v = value(q, t)) out.push_back({Z, Angle(q, t), *v, endpoint});
+            const auto v = value(q, t);
+            if (debug_)
+                std::cerr << "  push chart " << q << " t " << t.approx() << (endpoint ? " end" : "") << ": "
+                          << (v ? std::to_string(v->approx()) : std::string("no value")) << "\n";
+            if (v) out.push_back({Z, Angle(q, t), *v, endpoint});
         };
         for (const auto& run : joined)
             for (size_t k = 0; k < run.size(); ++k) {
@@ -587,15 +915,21 @@ class Reference {
                     }
                 }
             }
+        stats_.maxima_s += secs(t_all);
         return out;
     }
 
     const prs::SimplePolygon& polygon() const { return P_; }
+    const Stats& stats() const { return stats_; }
+    void set_debug(bool on) const { debug_ = on; }  // print why each chart is ruled out
 
    private:
     const prs::SimplePolygon& P_;
     int n_;
     std::vector<std::vector<char>> vis_, sees_edge_;
+    mutable Stats stats_;
+    mutable bool debug_ = false;
+    mutable std::map<Poly, std::vector<RealRoot>> pair_cache_;
 };
 
 }  // namespace pref

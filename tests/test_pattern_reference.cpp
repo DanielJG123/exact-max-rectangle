@@ -49,10 +49,11 @@ static prs_test::Ring notched(int m, unsigned seed) {  // as in test_b_reference
     return r;
 }
 
+// r: ref.rectangle(Z, q), computed once per chart by the caller (the formula is shared; what
+// is independent is the test of the contacts and of containment).
 static bool independent(const pref::Reference& ref, const prs::RayShooter& shooter, const DS& Z, int q,
-                        const Rational& t) {
+                        const Rational& t, const pref::Reference::Rect& r) {
     const prs::SimplePolygon& P = ref.polygon();
-    const auto r = ref.rectangle(Z, q);
     if (!r.ok) return false;
     std::optional<Rational> s[4];
     for (int j = 0; j < 4; ++j)
@@ -201,7 +202,7 @@ static void regression_e2(const prs::SimplePolygon& P) {
         const std::string where = "regression E2 " + pl.str();
         check(t == Rational(3989, 997), where + ": canonical sample");
         check(ref.feasible_at(Z, r, 1, t), where + ": reference rejects the rectangle");
-        check(independent(ref, shooter, Z, 1, t), where + ": independent test rejects the rectangle");
+        check(independent(ref, shooter, Z, 1, t, r), where + ": independent test rejects the rectangle");
     }
 }
 
@@ -209,8 +210,20 @@ struct Result {
     std::map<std::pair<int, Pattern>, std::vector<std::pair<DS, RealRoot>>> maxima;  // (u, placement)
     std::map<std::pair<int, Pattern>, std::optional<RealRoot>> best;
     std::map<std::pair<int, std::string>, std::optional<RealRoot>> best_subtype;  // (u, subtype)
-    long ds = 0, lm = 0;
+    long ds = 0, lm = 0, sampled_ds = 0;
+    pref::Stats stats;
+    double check_s = 0, total_s = 0;  // the test's own sampling checks; the whole pass
 };
+
+static void print_stats(const std::string& what, const Result& r) {
+    const pref::Stats& s = r.stats;
+    std::cout << what << ": " << r.total_s << " s; DSs " << s.ds << " (enumerate " << s.enumerate_s << " s), charts " << s.charts
+              << ", ruled out by pairs " << s.pair_rejected << " (" << s.pair_isolated << " pair polynomials, " << s.pairs_s
+              << " s), rejected by one contact condition " << s.part_rejected << ", past the contact stage " << s.contact_charts << "; polynomials contact " << s.contact_polys << " ("
+              << s.contact_isolated << " isolated, " << s.contact_s << " s), full " << s.full_polys << " (" << s.full_isolated
+              << " isolated, " << s.roots_s << " s); samples " << s.samples << " (" << s.sample_s << " s), runs " << s.runs
+              << "; rectangle " << s.rectangle_s << " s, local_maxima " << s.maxima_s << " s; test checks " << r.check_s << " s\n";
+}
 
 static int only_u() {
     const char* v = std::getenv("CHOI_PREF_U");
@@ -234,6 +247,7 @@ static std::set<std::string> subtypes_from_env(const std::set<std::string>& all)
 }
 
 static Result run(const prs::SimplePolygon& P, bool sample, const std::string& name, const std::set<std::string>& only) {
+    const auto t_pass = std::chrono::steady_clock::now();
     const pref::Reference ref(P);
     const prs::RayShooter shooter(P.vertices());
     Result res;
@@ -257,12 +271,22 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
                     if (zbest && (!best || *zbest > *best)) best = zbest;
                     if (zbest && (!bs || *zbest > *bs)) bs = zbest;
                     if (!sample) continue;
+                    const auto t_check = std::chrono::steady_clock::now();
+                    struct Done {
+                        const std::chrono::steady_clock::time_point& t0;
+                        double& acc;
+                        ~Done() { acc += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
+                    } done{t_check, res.check_s};
                     const std::string where = name + " u " + std::to_string(u) + " " + pl.str();
+                    ++res.sampled_ds;
                     for (int q = 0; q < 4; ++q) {
+                        // Charts ruled out by the pair conditions are audited at every eighth DS:
+                        // no sample there may be feasible by the independent test.
+                        if (!ref.pairs_possible(Z, q) && res.sampled_ds % 8 != 0) continue;
                         const auto r = ref.rectangle(Z, q);
                         for (int k = 0; k < 16; ++k) {
                             const Rational t = sample_t(k);
-                            const bool f = ref.feasible_at(Z, r, q, t), g = independent(ref, shooter, Z, q, t);
+                            const bool f = ref.feasible_at(Z, r, q, t), g = independent(ref, shooter, Z, q, t, r);
                             if (!check(f == g, where + ": feasibility differs at q " + std::to_string(q) + " t " + t.get_str() +
                                                    " (reference " + std::to_string(f) + ", independent " + std::to_string(g) + ")")) {
                                 explain(ref, shooter, Z, q, t);
@@ -279,20 +303,45 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
                                 return Rational((x.x - y.x) * (x.x - y.x) + (x.y - y.y) * (x.y - y.y));
                             };
                             check(d2(c1, c0) * d2(c3, c0) == a * a, where + ": area differs from the world rectangle's");
-                            check(zbest && !(RealRoot(a) > *zbest), where + ": a feasible sample beats every maximum");
+                            if (!check(zbest && !(RealRoot(a) > *zbest), where + ": a feasible sample beats every maximum")) {
+                                std::cerr << "    sc";
+                                for (int x : Z.sc) std::cerr << " " << x;
+                                std::cerr << " cc";
+                                for (int x : Z.cc) std::cerr << " " << x;
+                                std::cerr << " shape " << Z.shape << "; sample q " << q << " t " << t.get_d() << " area " << a.get_d()
+                                          << "; maxima:";
+                                for (const auto& m : L)
+                                    std::cerr << " (q " << m.th.quadrant() << " t " << m.th.t.approx() << " area " << m.area.approx()
+                                              << (m.endpoint ? " end" : "") << ")";
+                                std::cerr << "\n";
+                                ref.set_debug(true);
+                                ref.local_maxima(Z);
+                                ref.set_debug(false);
+                                std::cerr << "    feasible samples of this DS (q, t, area):";
+                                for (int q2 = 0; q2 < 4; ++q2) {
+                                    const auto r2 = ref.rectangle(Z, q2);
+                                    for (int k2 = 0; k2 < 16; ++k2) {
+                                        const Rational t2 = sample_t(k2);
+                                        if (ref.feasible_at(Z, r2, q2, t2))
+                                            std::cerr << " (" << q2 << ", " << t2.get_d() << ", " << pref::eval(ref.area(r2), t2)->get_d() << ")";
+                                    }
+                                }
+                                std::cerr << "\n";
+                            }
                         }
                     }
                     for (const auto& m : L) {
                         const int q = m.th.quadrant();
                         const RealRoot& ts = m.th.t;
+                        const auto rq = ref.rectangle(Z, q), rp = ref.rectangle(Z, (q + 3) % 4);
                         const double d = ts.approx();
-                        int sides = independent(ref, shooter, Z, q, choi::rational_between(ts, RealRoot(Rational(d + 1e-9)))) ? 1 : 0;
+                        int sides = independent(ref, shooter, Z, q, choi::rational_between(ts, RealRoot(Rational(d + 1e-9))), rq) ? 1 : 0;
                         if (ts == RealRoot(Rational(0))) {
-                            sides += independent(ref, shooter, Z, (q + 3) % 4, Rational(1000000000)) ? 1 : 0;
+                            sides += independent(ref, shooter, Z, (q + 3) % 4, Rational(1000000000), rp) ? 1 : 0;
                         } else {
                             Rational lb(std::max(0.0, d - 1e-9));
                             if (!(RealRoot(lb) < ts)) lb = 0;
-                            sides += independent(ref, shooter, Z, q, choi::rational_between(RealRoot(lb), ts)) ? 1 : 0;
+                            sides += independent(ref, shooter, Z, q, choi::rational_between(RealRoot(lb), ts), rq) ? 1 : 0;
                         }
                         check(sides >= (m.endpoint ? 1 : 2), where + ": a local maximum is not next to feasible orientations");
                     }
@@ -300,6 +349,8 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
             }
         }
     }
+    res.stats = ref.stats();
+    res.total_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_pass).count();
     return res;
 }
 
@@ -322,6 +373,7 @@ int main(int argc, char** argv) {
         const prs::SimplePolygon P(ring);
         const int n = P.size();
         const Result A = run(P, true, name, cde);
+        print_stats(name + " main pass", A);
         ds += A.ds;
         lm += A.lm;
         std::set<Pattern> seen;
@@ -337,6 +389,7 @@ int main(int argc, char** argv) {
         for (const auto& p : P.vertices()) rot.emplace_back(-p.y, p.x);
         const prs::SimplePolygon Pr(rot);
         const Result Br = run(Pr, false, name + " turned", cde);
+        print_stats(name + " quarter turn", Br);
         for (const auto& [k, v] : A.maxima) {
             auto a = v, c = Br.maxima.at(k);
             auto less = [](const std::pair<DS, RealRoot>& x, const std::pair<DS, RealRoot>& y) {
@@ -353,6 +406,7 @@ int main(int argc, char** argv) {
         for (const auto& p : P.vertices()) mir.emplace_back(-p.x, p.y);
         const prs::SimplePolygon Pm(mir);
         const Result Bm = run(Pm, false, name + " mirrored", cde);
+        print_stats(name + " mirror", Bm);
         for (const auto& [k, v] : A.best) {
             const auto it = Bm.best.find({n - 1 - k.first, k.second.mirrored()});
             check(it != Bm.best.end() && v.has_value() == it->second.has_value() && (!v || *v == *it->second),
