@@ -2,22 +2,178 @@
 
 An exact implementation of Choi, Lee and Ahn's algorithm for the largest rectangle in a
 simple polygon (*Maximum-area and maximum-perimeter rectangles in polygons*,
-Comput. Geom. 94:101710, 2021; arXiv:1910.08686), built as the paper describes:
+Comput. Geom. 94:101710, 2021; arXiv:1910.08686). It is built as the paper describes:
 - staircases maintained with the event map and event queues;
 - rectangles detected at the paper's events;
 - feasibility checked by ray shooting.
 
-Work in progress; see `spec/` for the plan, the paper inventory and the open questions.
+All arithmetic is exact. Orientations and areas are real algebraic numbers (FLINT `qqbar`),
+and every sign is decided exactly. Input polygons are simple, in boundary order, with no
+three vertices collinear (the paper's general position).
 
-| Layer | Status |
-|---|---|
-| Ray shooting and visibility polygons | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) |
-| Exact algebraic numbers (`include/choi/algebraic.hpp`, on FLINT) | done; cross-checked against ProjectMIR |
-| Staircase at a fixed angle (§4.1, `include/choi/staircase.hpp`) | done, O(n): the paper's traversal over the boundary of V(u) (proof in `spec/05_staircase_construction.md`); the O(n log n) sweep kept as `staircase_by_sweep` and checked against it, and both against the definition |
-| Event catalogue through the rotation (§4.2) | done: every staircase change happens at a listed event (`tests/test_event_catalogue.cpp`) |
-| Event map, event queue, maintained staircase (§4.2, `event_map.hpp`, `maintained_staircase.hpp`) | done: equal to the definition after every event (`tests/test_maintained_staircase.cpp`); readings in spec/03 §3.6 |
-| Double staircase (§4.3, `double_staircase.hpp`) | done: both staircases, f(t) and the double staircase events checked against the definition (`tests/test_double_staircase.cpp`); readings in spec/03 §3.7 |
-| Types B1 to B3 (§4.4 to 4.6) | next |
+The plan, the paper inventory and every reading or departure from the text are in
+`spec/`, mainly `spec/03_assumptions_and_gaps.md` and `spec/06_types_A_F.md`.
 
-Dependencies: GMP, FLINT 3, a C++17 compiler, CMake. pedestrian-ray-shooting is taken
-from `../pedestrian-ray-shooting` if present, otherwise fetched from GitHub.
+## What it implements
+
+The paper classifies a largest rectangle by its contacts with the polygon. A side contact
+(sc) is a reflex vertex on a side; a corner contact (cc) is a corner on an edge. Each type
+has its own procedure. `largest_by_type` (`include/choi/largest.hpp`) runs them all and
+returns the exact largest area per type.
+
+| Type | Paper | Where | Contacts | Tested against |
+|---|---|---|---|---|
+| A | Section 3 | `type_a.hpp` | ccs on two opposite corners at convex vertices (squares) | brute force (`test_type_a`) |
+| B1 to B3 | Sections 4.4 to 4.6 | `type_b.hpp` | B1: four scs; B2: three scs and a cc; B3: two scs and a cc | brute-force reference `tests/b_reference.hpp` (`test_type_b1`, `_b2`, `_b3`) |
+| C, D | Section 5 | `type_cd.hpp`, on `families.hpp` | ccs on two or three corners with one or two scs | exact self-check (`test_type_cd`); corpus |
+| E | Section 6 | `type_cd.hpp` | an sc on one side, ccs at both ends of the opposite side | exact self-check (`test_type_cd`); corpus |
+| F | Section 7 | `type_f.hpp` | F1: ccs on three corners; F2: on all four | brute force over every F1 and F2 determining set (`test_type_f`) |
+
+The layers below the types:
+
+| Layer | Where | Tested by |
+|---|---|---|
+| Ray shooting and visibility polygons | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) | its own suite |
+| Exact algebraic numbers | `algebraic.hpp` | `test_algebraic`, `test_algebraic_rays` |
+| Staircase at a fixed angle (Section 4.1), O(n) traversal of the boundary of V(u) | `staircase.hpp` | `test_staircase`, `test_staircase_construction` |
+| Event catalogue through the rotation (Section 4.2) | `tests/event_catalogue.hpp` | `test_event_catalogue` |
+| Event map, event queue, maintained staircase (Section 4.2) | `event_map.hpp`, `maintained_staircase.hpp` | `test_maintained_staircase`, `test_coincident_events` |
+| Double staircase (Section 4.3) | `double_staircase.hpp` | `test_double_staircase` |
+| Shared family engine and incremental detection for B2 to E | `families.hpp` | each type's test compares incremental and recomputed modes exactly |
+
+Status and limits:
+- C, D and E are checked for false rectangles only: every reported maximum is verified
+  exactly as a rectangle in P. Completeness rests on the corpus comparison. A brute-force
+  reference for them is not merged yet.
+- Type F checks feasibility at algebraic orientations by an exact O(n) test, not the
+  paper's O(log n) ray shot. pedestrian-ray-shooting takes rational coordinates only
+  (spec/06 6.2).
+- The incremental detection of B3, C and E has an O(n^3 log n) upper bound per top
+  contact, above the paper's (spec/03 3.16).
+
+## Building
+
+Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3, CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja.
+pedestrian-ray-shooting is taken from `../pedestrian-ray-shooting` if that directory
+exists, otherwise fetched from GitHub.
+
+**Windows (MSYS2).** Install MSYS2's mingw64 toolchain and libraries:
+
+    pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-gmp mingw-w64-x86_64-flint
+
+Any CMake and Ninja work, for example `pip install cmake ninja`. From a Git Bash or MSYS2
+shell:
+
+    export PATH=/c/msys64/mingw64/bin:$PATH
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_CXX_COMPILER=g++ -DCMAKE_PREFIX_PATH=C:/msys64/mingw64
+    ninja -C build -j1
+
+Notes:
+- Keep `/c/msys64/mingw64/bin` on `PATH` when running the binaries too. Without it they
+  load the wrong runtime DLLs and die at start with status 0xc0000139.
+- Build with `-j1` when memory is short. Each test is one large, template-heavy
+  translation unit, and other jobs may be running tests at the same time.
+- `-DCHOI_BUILD_TESTS=OFF` builds only the header library target `choi::choi`.
+
+**Linux or macOS.** Not tested here. With GMP and FLINT 3 from the system package
+manager, the same `cmake` and `ninja` commands should work without the prefix path.
+
+## Running the tests
+
+    ctest --test-dir build --output-on-failure -j1
+
+The suite has 16 targets and runs them with modest default sizes. Run it serially: some
+targets take several minutes, and the last full serial run took about 18 minutes. Timings
+vary a lot between machines and sessions (spec/03 3.17).
+
+Each test can also be run directly with larger sizes. The first argument is usually the
+number of polygons:
+
+    build/test_type_b1 30          # B1 on 30 polygons
+    build/test_type_f 8 5          # type F on polygon 5 only (ctest runs "7 3")
+    build/test_maintained_staircase
+
+A test prints its counts and ends with a line `<name>: N checks, M failures`; the exit
+status is nonzero on any failure.
+
+Separate experiment targets, not in the suite: `experiment_largest`,
+`experiment_largest_f`, `experiment_assembly` (per-type profiles),
+`experiment_staircase_traversal` and `experiment_staircase_witness`.
+
+## Comparing with ProjectMIR's corpus
+
+ProjectMIR's dissertation runs recorded the exact solver's largest rectangle (area as a
+double, and its type) for each case of its corpus. `tools/compare_projectmir_results.py`
+compares those records with `experiment_largest`, without running ProjectMIR again.
+From the repository root, with ProjectMIR checked out next to it:
+
+    C=../ProjectMIR/docs/dissertation/experiments
+    python tools/compare_projectmir_results.py rings $C/corpus.json > rings.txt
+    build/experiment_largest rings.txt > ours.txt
+    python tools/compare_projectmir_results.py compare ours.txt $C/corpus.json $C/final_runs/combined.jsonl
+
+Cases with collinear vertex triples are out of scope and skipped. Our largest area over
+all types must agree with the recorded area to 1e-12 relative. Where ProjectMIR's optimum
+is of type F, our type F area must also agree. The type a rectangle is filed under may
+differ: at a breaking configuration a rectangle satisfies several types at once.
+
+Current result: of 27 cases, 2 have collinear vertices and 2 have no recorded result. The
+other 23 all agree, including all five type F optima.
+
+## Deviations from the paper
+
+Every reading is recorded with its evidence in spec/03. Three of them change what the
+paper says, not only how its text is read.
+
+**Lemma 6 is false for the first and last steps; corrected (spec/03 3.6).** The lemma says
+an edge that leaves a step (a, b) by a step event does not reappear on the staircase until
+a_y > u_y. Its proof treats a and b as fixed points. The first and last steps have a foot
+of u's ray as an end, and a foot slides along its edge and jumps at ray events. So the
+edge can return earlier. There is a counterexample checked with the reference staircase
+alone (`star(22, 1008, 0.05)`, u = 11, edge 18).
+- *Correction:* the edge does not reappear until a_y > u_y or, if a or b is a foot, until
+  the next ray event.
+- *Effect:* Lemma 7 still follows, since each rotation has O(n) such resets. So Lemma 10
+  and the O(n^3 log n) bound stand.
+- *Status:* proved for steps between two vertices. Supported by tests, not proved, for
+  steps with a foot end.
+
+**Coincident events (spec/03 3.6).** General position does not keep events apart. A
+step's hinge passes through a vertex whenever an angle a v b is right, which is common in
+orthogonal polygons. In centrally symmetric polygons, a merge can fall on a ray event.
+The paper processes events one by one.
+- *What we do:* every handler writes the staircase as it is just after the event
+  orientation, decided by exact one-sided signs. So repeating an event changes nothing, and
+  events at one orientation can be processed in any order. Steps created at an
+  orientation also take the other candidates at that orientation.
+- *Evidence:* `test_coincident_events` uses symmetric and rotated orthogonal polygons,
+  about 9,400 coincident candidates. Every rotation equals the definition. Under the first
+  reading, 28 of 104 symmetric rotations were wrong.
+- *Assumption dropped:* the unstated assumption A4 (no two events at one orientation) is
+  not needed.
+
+**Foot hinges (spec/03 3.5 and 3.6).** The corner of the first and last steps is built from
+a foot of u's leftward or downward ray. It can hit an edge at an orientation that is a
+cubic or quartic root, not a vertex alignment. The paper's event list covers it only under
+"the hinge of a step hits a polygon edge". Lemma 12's queries for these steps name no
+source for such events.
+- *What we do:* schedule these hinge events. Each query is read as a ray shot that returns
+  the edge the ray hits now, and the hinge event follows from those edges in O(1).
+- *Rays from a foot:* these have no visibility polygon. They are shot with
+  pedestrian-ray-shooting at a rational orientation, in an interval where the hit edge
+  cannot change.
+- *Ties:* hinge candidates are processed first at one orientation.
+- *Evidence:* leaving the foot hinges out gives 12 missed staircase changes in
+  `test_event_catalogue`. Querying only one of the two rays fails on comb polygons.
+
+Other readings worth knowing, also in spec/03 and spec/06:
+- the O(n) staircase traversal uses the boundary of V(u), not the boundary of P (3.5);
+- B1's delegation of pinwheel configurations to other top vertices and types (3.9);
+- sides and areas are reduced by polynomial gcd to remove 0/0 points at axis-aligned
+  optima (3.14);
+- the type F readings F1 to F11 (spec/06 6.2).
+
+## License
+
+MIT; see `LICENSE`.
