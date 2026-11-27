@@ -5,6 +5,7 @@
 //   POLYGON <name>
 //   RING x0 y0 x1 y1 ...
 //   BEST <type> <area>        (one line per type found)
+//   RECT <type> x0 y0 x1 y1 x2 y2 x3 y3   (its corners, counterclockwise, rounded to double)
 #include "choi/largest.hpp"
 #include "notched_ring.hpp"
 
@@ -18,7 +19,13 @@ static void run(const std::string& name, const prs_test::Ring& ring) {
     std::fflush(stdout);
     try {
         const prs::SimplePolygon P(ring);
-        for (const auto& [type, area] : choi::largest_by_type(P)) std::printf("BEST %s %.17g\n", type.c_str(), area.approx());
+        const auto best = choi::largest_rectangles_by_type(P);
+        for (const auto& [type, r] : best) std::printf("BEST %s %.17g\n", type.c_str(), r.area.approx());
+        for (const auto& [type, r] : best) {
+            std::printf("RECT %s", type.c_str());
+            for (const auto& [x, y] : r.corners) std::printf(" %.17g %.17g", x.approx(), y.approx());
+            std::printf("\n");
+        }
     } catch (const std::exception& e) {
         std::printf("ERROR %s\n", e.what());
     }

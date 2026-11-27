@@ -47,11 +47,31 @@ Status and limits:
   exactly in both directions: 134 of 134 rectangles on three polygons
   (`test_cde_vs_reference`). The coverage is small: three polygons of 16, 10 and 10
   vertices, and D2 occurs once.
-- B3 is within Lemma 14's O(nk log n) per top contact (spec/03 3.19). The incremental
-  detection of C and E still has an O(n^3 log n) upper bound per top contact, above the
-  paper's (spec/03 3.16, 3.18).
+- B3 and C follow the paper's per-candidate O(log n) checks (spec/03 3.19, 3.20). The
+  incremental detection of E still has an O(n^3 log n) upper bound per top contact,
+  above the paper's (spec/03 3.16, 3.18).
 - No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
   contact conditions exclude them, but that is not proved (spec/03 3.19).
+- Input must be in general position: polygons with three collinear vertices are rejected.
+
+## Using it
+
+Header-only, in namespace `choi` (`include/choi/largest.hpp`):
+
+    #include "choi/largest.hpp"
+
+    std::vector<prs::Point> ring = {...};            // simple polygon, exact coordinates
+    const prs::SimplePolygon P(ring);
+    const auto r = choi::largest_rectangle(P);       // std::optional<choi::Rectangle>
+    r->area;                                         // exact real algebraic number (RealRoot)
+    r->corners[i].first, r->corners[i].second;       // exact corners, counterclockwise
+    r->type;                                         // "A", "B1", ..., "F"
+    r->area.approx(); r->angle();                    // doubles, for display
+
+`largest_rectangles_by_type(P)` gives the largest rectangle of each type, and accepts a
+`std::map<std::string, double>*` that receives the seconds spent per type (and `setup`).
+`prs::exact(double)` turns a double into an exact rational. `tests/test_largest.cpp` checks
+the returned corners independently (a rectangle, its area, inside P).
 
 ## Building
 
@@ -85,9 +105,9 @@ manager, the same `cmake` and `ninja` commands should work without the prefix pa
 
     ctest --test-dir build --output-on-failure -j1
 
-The suite has 16 targets and runs them with modest default sizes. Run it serially: some
-targets take several minutes, and the last full serial run took about 18 minutes. Timings
-vary a lot between machines and sessions (spec/03 3.17).
+The suite has 18 targets and runs them with modest default sizes. Run it serially: some
+targets take minutes, and the last full serial run took about 10 minutes. Timings vary a
+lot between machines and sessions (spec/03 3.17).
 
 Each test can also be run directly with larger sizes. The first argument is usually the
 number of polygons:
@@ -122,6 +142,25 @@ differ: at a breaking configuration a rectangle satisfies several types at once.
 
 Current result: of 27 cases, 2 have collinear vertices and 2 have no recorded result. The
 other 23 all agree, including all five type F optima.
+
+## Benchmarking
+
+`choi_benchmark` times the library's own entry point per type on a rings file, and
+`tools/benchmark.py` generates polygons, runs it, and summarises (see its docstring):
+
+    python tools/benchmark.py rings --family star --sizes 8 16 32 --seeds 3 > rings.txt
+    python tools/benchmark.py run build/choi_benchmark rings.txt --repeats 3 > results.csv
+    python tools/benchmark.py summary results.csv          # median seconds per family and n
+    python tools/benchmark.py rings --corpus $C/corpus.json > corpus_rings.txt
+    python tools/benchmark.py run build/choi_benchmark corpus_rings.txt > corpus.csv
+    python tools/benchmark.py projectmir corpus.csv $C/final_runs/combined.jsonl
+
+The CSV has one row per polygon and part: each type (time and its largest rectangle with
+corners), `setup` (ray shooters, event maps, mirror image) and `total`. Families are random
+star-shaped polygons: `star`, `spiky` (deep notches) and `mild` (nearly convex). The
+`projectmir` step joins the totals with ProjectMIR's recorded exact runs (its solver time,
+area and type). Times from different sessions or machines are not comparable without care
+(spec/03 3.17); run with nothing else heavy on the machine and use `--repeats`.
 
 ## Deviations from the paper
 

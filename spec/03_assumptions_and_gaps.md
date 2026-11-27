@@ -1323,3 +1323,31 @@ breaking configuration of another type, as for B3 (3.19).
   coordinates, which lies in the closed polygon (checked against its vertices by hand; its
   top-left corner is the vertex (1.9, 14.6)). It is an interval end the earlier condition
   excluded. G3-L20's largest rectangle (508.95, B2 and E) is unchanged.
+
+## 3.21 The rectangle in the result, and a benchmark harness (2026-11-27)
+
+`largest_rectangles_by_type(P, seconds)` and `largest_rectangle(P)` (`largest.hpp`) return a
+`Rectangle`: the type, the exact area and the four corners in P's coordinates, exact and
+counterclockwise. Each solver's maximum carries its box [L, R] x [B, T] in the rotated axes
+(field values at the maximum's angle). The corners are mapped back by x = (X - tY)/(1 + t^2),
+y = (Y + tX)/(1 + t^2), then the quarter turns; a rectangle from the mirror pass maps x to -x
+and swaps corners 1 and 3 to stay counterclockwise. Corners are computed only for a new best.
+With `seconds`, the time per type and for the shared setup is added to the map.
+
+**Evidence.**
+- `test_largest` checks each type's best rectangle in floating point, independently of the
+  solvers: perpendicular sides, equal opposite sides, counterclockwise order, the reported
+  area, the centre inside P, and no edge of P meeting the rectangle shrunk by 1e-7. 4
+  polygons (notched, star, comb, spiral): 148 checks, 0 failures; the suite runs 2 (102
+  checks, 0 failures).
+- Mutation: dropping the corner swap for mirrored rectangles gives 4 failures.
+- After the change: `test_b_reference` and `test_type_f` 0 failures; the corpus comparison
+  23 cases, 0 failing.
+
+**Benchmark.** `choi_benchmark <rings> [repeats]` (not in the suite) writes one CSV row per
+polygon and part (a type, "setup", "total"), with the minimum time over the repeats and the
+rectangle. `tools/benchmark.py` generates random star polygons (one vertex in each of n
+equal sectors, so simple), runs the benchmark, summarises medians per family and n, and
+joins the totals with the recorded corpus results. On the 23 recorded cases, every area
+agrees to 1e-12 relative. Type F takes most of the time: 1.41 of 1.75 s at n = 8, 24.9 of
+36.4 s at n = 20 (G3-L20; one run, timings on this machine vary by up to 4x).
