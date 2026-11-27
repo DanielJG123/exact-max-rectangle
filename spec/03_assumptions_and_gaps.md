@@ -123,3 +123,134 @@ Under D1(a) each of these becomes a run-time check that fails loudly.
 **Independent witness (tests/witness_staircase.cpp, experiment target).** The staircase is the boundary of the set of corners p for which the rectangle u..p lies in P, so at each piece midpoint m the rectangle to m + (d, d) must be inside P and the one to m - (d, d) must not. "Inside" is checked directly against the polygon edges, sharing no code with either construction. Over the 5,302 rational-angle staircases of the traversal corpus, at two values of d: the exact sweep passes everywhere. Every traversal mismatch (9 end-only, 1 direction-aware) fails it, always as "too generous": the traversal's staircase includes corners whose rectangle crosses the boundary. The sweep is right and the traversal readings are wrong in these cases.
 
 **Reading R3: traverse the boundary of u's visibility polygon (resolves the O(n) construction).** Every point of S(u) is visible from u (the rectangle u..p is empty, so segment up is too), so S(u) depends only on the visible part of the chain. Traversing the boundary of V(u) (Joe and Simpson, O(n); `prs::visibility_from_vertex`) counterclockwise with the plain end-only rules, instead of the raw boundary of P, gives exactly the sweep's staircase on all 22,200 rational-angle staircases of a 1,000-polygon corpus (WITNESS_POLYGONS=1000), where the raw-boundary readings fail 26 (end-only) and 6 (direction-aware) times, all "too generous" by the independent witness. The spikes and dips that broke the raw traversal are hidden from u, and V(u)'s boundary is angularly ordered around u, which matches the staircase's order. Total O(n). The paper says "the boundary of P"; R3 is our reading, supported by tests only (no written proof yet). Choi's event map uses V(p) throughout, so the visibility polygon is already part of the algorithm.
+
+## 3.6 Step 4: the maintained staircase (Lemmas 9 to 12), readings and evidence (2026-11-27)
+
+Implemented in `include/choi/event_map.hpp` (Lemma 11) and
+`include/choi/maintained_staircase.hpp` (Lemma 12); tested by
+`tests/test_maintained_staircase.cpp`. The test replays the rotation of every reflex
+vertex. On 12 small polygons it compares the steps with `choi::staircase` at a rational
+orientation in every interval of the brute-force catalogue (`tests/event_catalogue.hpp`,
+the reference of `test_event_catalogue`). Every orientation at which the maintained
+staircase changed must also be a catalogue candidate. On 12 larger polygons (stars with
+14 to 20 vertices, combs, spirals), where the catalogue is too expensive, it compares
+after every popped candidate. Default run: 110 rotations, 1,911 events, 71,456 compared
+orientations, 0 failures. A stress run on stars with 22 to 28 vertices (45 rotations,
+1,255 events): 0 failures.
+
+**Direction and range of the rotation.** As theta increases, points turn clockwise in the
+local axes. This matches every step event the paper names ("delta(a) meets b" merges,
+"eta(b) meets v" splits). The staircase of u is defined while the closed lower-left
+quadrant at u lies in P near u. That is an open interval of length (interior angle at u)
+minus pi/2. It starts when the edge to next(u) lies along eta(u), and ends when the edge
+from prev(u) lies along delta(u). The staircase is built just after the start (below).
+
+**Building a staircase at an event angle (G10).** At an event angle the configuration is
+degenerate by definition. Where the paper constructs a staircase there (the initial
+S(u), and S(q) at a ray event), we build it just after the event: t = t* + epsilon, with
+exact rational functions of epsilon (`include/choi/infinitesimal.hpp`). Every such
+angle is a pair alignment, so t* is rational.
+
+**C(p, q) (G9).** Reading: C(a, b) holds
+- the polygon vertices in the closed disk D(ab) that are visible from both a and b;
+- the points where edge pieces visible from both cross the circle bounding D(ab).
+
+The hinge (a_x, b_y) of step (a, b) always lies on that circle (the angle at the hinge is
+a right angle). Both kinds of entry are sorted by the orientation at which step (a, b)
+meets them:
+- a vertex v is met when eta(b) meets v (a split);
+- a crossing is met when the hinge reaches it (type A to B, or B to A).
+
+"Sorted in angular order with respect to p and q" is then one order per role. C(a, b)
+and C(b, a) are separate lists.
+
+delta(a) is never needed. During the rotation it can only meet b (the merge, computed
+directly). A vertex reaching delta(a) inside the step would come from inside the
+rectangle with diagonal u and the hinge, which lies in P. Popped C(a, b) entries:
+59 applied, 0 dropped (default run).
+
+**C for convex endpoints.** Section 4.2 builds C "for every pair of reflex vertices". The
+proof of Lemma 11 says "each reflex vertex p and each vertex q". The second is needed: a
+convex vertex is an extremal vertex wherever two oblique segments meet at it (the
+paper's definition allows this; tips are the reflex extremal vertices). We build C for
+every ordered pair with at least one reflex vertex. A step between two convex extremal
+vertices is a single polygon edge, and its only event is the merge, so it has no C entries.
+
+**L(p, e).** Built as in the paper: corners (t_x, p_y) or (p_x, t_y) on e, which are points
+of e on the boundary of D(tp). Entries where t is an endpoint of e need care. They occur
+when e is vertical (left foot) or horizontal (down foot):
+- down foot, t the left end of e: a real split. eta(delta-bar(u)) runs along e and t
+  becomes extremal. Evidence: spiral(4, seed 2), u = 8.
+- left foot, t the lower end of e: real only when t is the first tip (a merge).
+  Otherwise it is the same instant as the first step's hinge event, and it is dropped.
+
+**The hinge of the first and last steps (gap).** Lemma 12 schedules the first step's
+events from L(u, e) and V(v) only. Those give vertex events, never "the hinge hits an
+edge" for a step with a foot as an endpoint. The catalogue shows these events occur.
+Our reading: when a first or last step is created, list the orientations at which its
+hinge lies on an edge visible from its vertex end (from u for the single step (eta-bar,
+delta-bar)). The hinge is (L_x, b_y), (a_x, D_y) or (L_x, D_y), so each orientation is a
+root of a cubic or quartic in t. This costs O(n) per creation of a first or last step,
+not O(log n). Popped: 346 applied, 54 dropped.
+
+**V(a) with query delta(a) on the last step.** The paper prescribes it. By the same
+argument as for C(a, b) it never produces an event: 0 of 150 popped candidates applied.
+It is kept, and fails loudly if one ever applies.
+
+**V(b) with query eta(b) on the first step.** A vertex v met by eta(b) splits the step only
+if v lies on the step's horizontal segment: between the hinge (type A) or eta-bar(b) on
+the oblique edge (type B), and b. Visibility from b is not enough. A neighbour of b is
+always "visible", and eta(b) may leave P at b at once. Evidence: star(16, seed 1005),
+u = 9, where next(b) turns horizontal. The same exact check is applied to C(a, b) splits.
+
+**Update rules for step events ("we update S(u) and T accordingly").** Types after an
+event, decided by exact signs just after the event angle:
+- merge of (a, b) and (b, c): (a, c) takes the oblique edge of (b, c). This also holds
+  when (a, b) is a degenerate type B (b convex).
+- the upper tip leaves (delta(eta-bar(u)) meets the first tip): the same rule.
+- the lower tip leaves (eta(delta-bar(u)) meets the last tip): (a, delta-bar(u)) takes the
+  oblique edge of (a, b).
+- split of (a, b) by v: (a, v) keeps the oblique edge. (v, b) gets v's outgoing edge if
+  that edge runs down to the right, else it is type A ("possibly along with an edge").
+- delta(eta-bar(u)) meets a vertex t from the left: (eta-bar(u), t) gets t's incoming edge
+  if it runs down to the right into t. (t, b) keeps the oblique edge.
+
+**Ray events: four discontinuous kinds, the paper describes two.** Points rise across
+eta(u) and move leftward across delta(u). For the vertex q met:
+1. eta(u), q's outgoing edge rises: the foot jumps farther. This is the paper's case. S(q)
+   is built and the steps before p (the first extremal vertex of S(u) after q) are
+   replaced by the steps of S(q) above p's height.
+   - Subcase the paper does not cover: p lies below delta-bar(q). Both downward feet are
+     then on one oblique edge, so "the step on S(q) that the new eta-bar(p) belongs to"
+     does not exist. The last step of S(q) continues along that edge down to p.
+     Evidence: comb(2, seed 1), u = 2.
+2. eta(u), q is the first tip and its outgoing edge descends: q leaves the staircase. The
+   foot jumps nearer, onto q's outgoing edge, and the new first step takes the oblique
+   edge of (q, next). Not in the paper.
+3. delta(u), q before the foot: the foot jumps nearer onto q's outgoing edge, and the
+   steps below eta-bar(q) are replaced. This is the paper's case.
+   - If that edge descends to the right, q is added as a tip with the step (q,
+     delta-bar(u)) along it. This is the paper's wording.
+   - If the edge rises, q stays off the staircase and one step ends at the new foot.
+     Evidence: star(14, seed 1004), u = 6. The default run has 16 of the first and 42 of
+     the second.
+4. delta(u), q the right end of the foot's edge, with q's outgoing edge going left: the
+   ray passes q and the foot jumps farther. q becomes a tip with one new step (q,
+   delta-bar(u)), on the edge behind q in V(u). Not in the paper.
+
+Kinds 2 and 4 are mirror images of 3 and 1 under the reflection x <-> y, which also
+reverses the rotation. There are also the continuous changes of the edge holding a foot
+("eta-bar(u) meets a vertex of V(u)" without a jump). There the first or last step may
+gain or lose an oblique edge, or q may become extremal.
+
+Default run: eta(u) 533 events (55 jumps farther, 168 first tip leaves, 310 edge
+changes); delta(u) 531 events (58 nearer, 34 farther, 439 edge changes). 111 steps
+were taken from S(q).
+
+**Candidates are checked when popped.** Lemma 12 inserts "the next candidate step event
+that may occur". When popped, a candidate that does not change the staircase is dropped
+and the step's next one is scheduled. Most drops are L(u, e) entries for vertices that
+are not on the foot's vertical or horizontal segment, or are hidden behind the chain.
+- Default run: 637 left-foot and 652 down-foot entries dropped, against 148 and 147
+  applied.
+- This is within Lemma 10's count: L(u, e) has O(n) entries per edge.

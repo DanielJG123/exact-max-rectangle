@@ -1,0 +1,184 @@
+// Orientations of the rotating axes, and polynomials in t = tan(phi) (Section 4.2).
+//
+// An orientation is theta = q*pi/2 + atan(t), 0 <= t, as in staircase.hpp. Here q is not
+// reduced modulo 4: a rotation that crosses 2*pi continues with q = 4, 5, ..., and the
+// local coordinates use q mod 4. Angles compare lexicographically by (q, t). Every
+// orientation has exactly one representation (theta = (q+1)*pi/2 is (q+1, 0), never
+// "t = infinity in quadrant q").
+//
+// In quadrant q the local coordinates of a fixed point are linear in t (Lin). Every
+// event of the staircase is a root t >= 0 of a polynomial with rational coefficients
+// built from them; exact signs at an event angle are signs in Q(t*), and the sign "just
+// after" an event is the sign of the first nonzero derivative at t*.
+#pragma once
+
+#include "choi/algebraic.hpp"
+#include "prs/polygon.hpp"
+
+#include <algorithm>
+#include <ostream>
+#include <utility>
+#include <vector>
+
+namespace choi {
+
+struct Angle {
+    int q = 0;
+    RealRoot t;
+    Angle() : t(Rational(0)) {}
+    Angle(int q_, RealRoot t_) : q(q_), t(std::move(t_)) {}
+    Angle(int q_, const Rational& t_) : q(q_), t(t_) {}
+    int quadrant() const { return ((q % 4) + 4) % 4; }
+    // The same orientation k full turns later.
+    Angle shifted(int turns) const { return Angle(q + 4 * turns, t); }
+    double approx() const { return q * 1.5707963267948966 + std::atan(t.approx()); }
+};
+inline int compare(const Angle& a, const Angle& b) {
+    if (a.q != b.q) return a.q < b.q ? -1 : 1;
+    return compare(a.t, b.t);
+}
+inline bool operator<(const Angle& a, const Angle& b) { return compare(a, b) < 0; }
+inline bool operator>(const Angle& a, const Angle& b) { return compare(a, b) > 0; }
+inline bool operator<=(const Angle& a, const Angle& b) { return compare(a, b) <= 0; }
+inline bool operator>=(const Angle& a, const Angle& b) { return compare(a, b) >= 0; }
+inline bool operator==(const Angle& a, const Angle& b) { return compare(a, b) == 0; }
+inline bool operator!=(const Angle& a, const Angle& b) { return compare(a, b) != 0; }
+inline std::ostream& operator<<(std::ostream& o, const Angle& a) {
+    return o << "(q " << a.q << ", t " << a.t.approx() << ")";
+}
+
+// A rational angle strictly between a < b (b may be in a later quadrant).
+inline Angle angle_between(const Angle& a, const Angle& b) {
+    if (!(a < b)) throw std::invalid_argument("choi: angle_between needs a < b");
+    if (a.q == b.q) return Angle(a.q, rational_between(a.t, b.t));
+    // b is in a later quadrant: pick a t above a.t in a's quadrant.
+    const Rational hi = Rational(static_cast<long>(a.t.approx()) + 2);
+    return Angle(a.q, rational_between(a.t, RealRoot(hi)));
+}
+
+// Polynomials in t with rational coefficients, lowest degree first.
+using Poly = std::vector<Rational>;
+
+inline Poly trim(Poly p) {
+    while (!p.empty() && p.back() == 0) p.pop_back();
+    return p;
+}
+inline Poly operator+(const Poly& a, const Poly& b) {
+    Poly r(std::max(a.size(), b.size()), Rational(0));
+    for (size_t i = 0; i < a.size(); ++i) r[i] += a[i];
+    for (size_t i = 0; i < b.size(); ++i) r[i] += b[i];
+    return trim(r);
+}
+inline Poly operator-(const Poly& a) {
+    Poly r = a;
+    for (auto& c : r) c = -c;
+    return r;
+}
+inline Poly operator-(const Poly& a, const Poly& b) { return a + (-b); }
+inline Poly operator*(const Poly& a, const Poly& b) {
+    if (a.empty() || b.empty()) return {};
+    Poly r(a.size() + b.size() - 1, Rational(0));
+    for (size_t i = 0; i < a.size(); ++i)
+        for (size_t j = 0; j < b.size(); ++j) r[i + j] += a[i] * b[j];
+    return trim(r);
+}
+inline Poly derivative(const Poly& p) {
+    Poly r;
+    for (size_t i = 1; i < p.size(); ++i) r.push_back(p[i] * Rational(static_cast<long>(i)));
+    return trim(r);
+}
+
+// A rational function N/D of t.
+struct Frac {
+    Poly N, D;
+};
+inline Frac frac(const Poly& p) { return {p, Poly{Rational(1)}}; }
+
+// p(t*) in Q(t*).
+inline FieldValue value_at(const Poly& p, const RealRoot& t) { return FieldValue::polynomial(p, t); }
+inline FieldValue value_at(const Frac& f, const RealRoot& t) { return value_at(f.N, t) / value_at(f.D, t); }
+
+inline int sign_at(const Poly& p, const RealRoot& t) { return p.empty() ? 0 : sgn(value_at(p, t)); }
+// Sign of p on (t*, t* + epsilon): the sign of its first nonzero derivative at t*.
+inline int sign_after(Poly p, const RealRoot& t) {
+    while (!p.empty()) {
+        const int s = sign_at(p, t);
+        if (s != 0) return s;
+        p = derivative(p);
+    }
+    return 0;
+}
+inline int sign_after(const Frac& f, const RealRoot& t) { return sign_after(f.N, t) * sign_after(f.D, t); }
+
+// Local coordinates of a fixed point in quadrant q: X = x0 + x1 t, Y = y0 + y1 t.
+struct LocalLin {
+    Poly X, Y;
+};
+inline LocalLin local_lin(const prs::Point& p, int quadrant) {
+    Rational X = p.x, Y = p.y;
+    for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
+        Rational nx = Y, ny = -X;
+        X = nx;
+        Y = ny;
+    }
+    return {trim({X, Y}), trim({Y, -X})};
+}
+
+// Roots t >= 0 of p in quadrant q, as angles (q unchanged), increasing. An identically
+// zero polynomial has no isolated roots: it is reported by `degenerate`.
+inline std::vector<Angle> roots_in_quadrant(const Poly& p0, int q, bool* degenerate = nullptr) {
+    std::vector<Angle> out;
+    const Poly p = trim(p0);
+    if (p.empty()) {
+        if (degenerate) *degenerate = true;
+        return out;
+    }
+    if (p.size() < 2) return out;
+    for (auto& r : RealRoot::real_roots(p))
+        if (r >= RealRoot(Rational(0))) out.emplace_back(q, r);
+    return out;
+}
+
+// Local axis directions.
+enum class Dir { PlusX, PlusY, MinusX, MinusY };
+
+// The unique orientation theta in [0, 2*pi) at which the vector w - p points along the
+// local direction d. p != w.
+inline Angle alignment_angle(const prs::Point& p, const prs::Point& w, Dir d) {
+    for (int q = 0; q < 4; ++q) {
+        const LocalLin A = local_lin(p, q), B = local_lin(w, q);
+        const Poly dX = B.X - A.X, dY = B.Y - A.Y;
+        // The component across d vanishes, the one along d has the right sign.
+        const Poly& across = (d == Dir::PlusX || d == Dir::MinusX) ? dY : dX;
+        const Poly& along = (d == Dir::PlusX || d == Dir::MinusX) ? dX : dY;
+        const int want = (d == Dir::PlusX || d == Dir::PlusY) ? 1 : -1;
+        for (auto& a : roots_in_quadrant(across, q))
+            if (sign_at(along, a.t) == want) return a;
+    }
+    throw std::logic_error("choi: no alignment angle (coincident points?)");
+}
+
+// Corner (X, Y) on the line through the edge from E1 to E2 (all in local coordinates):
+// (E2.X - E1.X)(Y - E1.Y) - (E2.Y - E1.Y)(X - E1.X) = 0, cleared of denominators.
+inline Poly corner_on_line(const Frac& X, const Frac& Y, const LocalLin& E1, const LocalLin& E2) {
+    const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+    return dX * (Y.N - E1.Y * Y.D) * X.D - dY * (X.N - E1.X * X.D) * Y.D;
+}
+
+// Local point evaluated at an angle.
+struct LocalValue {
+    FieldValue x, y;
+};
+inline LocalValue local_at(const prs::Point& p, const Angle& a) {
+    const LocalLin L = local_lin(p, a.quadrant());
+    return {value_at(L.X, a.t), value_at(L.Y, a.t)};
+}
+
+// The point c lies on the closed segment [e1, e2] (c is known to be on its line).
+inline bool on_closed_segment(const LocalValue& e1, const LocalValue& e2, const LocalValue& c) {
+    const FieldValue d1 = (c.x - e1.x) * (e2.x - e1.x) + (c.y - e1.y) * (e2.y - e1.y);
+    const FieldValue d2 = (c.x - e2.x) * (e1.x - e2.x) + (c.y - e2.y) * (e1.y - e2.y);
+    return sgn(d1) >= 0 && sgn(d2) >= 0;
+}
+
+}  // namespace choi

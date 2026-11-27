@@ -15,8 +15,8 @@ Work in progress; see `spec/` for the plan, the paper inventory and the open que
 | Exact algebraic numbers (`include/choi/algebraic.hpp`, on FLINT) | done; cross-checked against ProjectMIR |
 | Staircase at a fixed angle (§4.1, `include/choi/staircase.hpp`) | done, O(n log n); checked against the definition over the whole boundary |
 | Event catalogue through the rotation (§4.2) | done: every staircase change happens at a listed event (`tests/test_event_catalogue.cpp`) |
-| Event map, event queue, maintained staircase (§4.2) | next |
-| Double staircase (§4.3) | planned |
+| Event map, event queue, maintained staircase (§4.2, `event_map.hpp`, `maintained_staircase.hpp`) | done: equal to the definition after every event (`tests/test_maintained_staircase.cpp`); readings in spec/03 §3.6 |
+| Double staircase (§4.3) | next |
 
 Dependencies: GMP, FLINT 3, a C++17 compiler, CMake. pedestrian-ray-shooting is taken
 from `../pedestrian-ray-shooting` if present, otherwise fetched from GitHub.

@@ -1,0 +1,228 @@
+// The event map of Section 4.2 (Lemma 11): V(p) for every vertex, C(p, q) and L(p, e).
+//
+// - V(p): the visibility polygon of vertex p (Joe and Simpson, pedestrian-ray-shooting
+//   visibility.hpp), with its vertices sorted by the orientations at which the leftward
+//   and the downward ray from p meet them ("V(p) sorted in angular order").
+// - C(a, b): for an ordered pair of vertices, one of them reflex, the vertices and the
+//   edge pieces of the boundary of V(a) and V(b) inside the disk D(ab), sorted by the
+//   orientation at which the step (a, b) meets them. A vertex v is met when eta(b) meets
+//   v; an edge piece is met when the hinge (a_x, b_y), which runs on the boundary of
+//   D(ab), crosses it. The paper sorts C(p, q) "in angular order with respect to p and
+//   q": one order per role of p, which is the two lists C(p, q) and C(q, p) here.
+// - L(p, e): for a reflex vertex p and an edge e, the orientations at which
+//   delta(eta-bar(p)) or eta(delta-bar(p)) meets a vertex t while that foot is on e. The
+//   foot is then a point of e on the boundary of D(tp) (the paper's construction), i.e.
+//   the corner (t_x, p_y) or (p_x, t_y) lies on e.
+//
+// Size O(kn^2); construction O(kn^2 log n) up to the cost of exact roots.
+#pragma once
+
+#include "choi/rotation.hpp"
+#include "prs/visibility.hpp"
+
+#include <array>
+#include <map>
+
+namespace choi {
+
+class EventMap {
+   public:
+    struct DirEntry {  // a vertex of V(p) met by a ray from p
+        Angle th;
+        int v;
+    };
+    struct CEntry {
+        Angle th;
+        int vertex = -1;  // eta(b) meets this vertex, or
+        int edge = -1;    // the hinge (a_x, b_y) crosses this edge
+    };
+    struct LEntry {
+        Angle th;
+        int t;
+        bool left_foot;  // delta(eta-bar(p)) meets t (else eta(delta-bar(p)) meets t)
+    };
+
+    explicit EventMap(const prs::SimplePolygon& P) : P_(P), n_(P.size()) {
+        build_visibility();
+        build_C();
+        build_L();
+    }
+
+    const prs::SimplePolygon& polygon() const { return P_; }
+    const prs::VisibilityPolygon& V(int p) const { return V_[p]; }
+    bool sees_vertex(int p, int v) const { return vis_[p][v] != 0; }
+    // Vertices of V(p) met by the leftward / downward ray from p, sorted by orientation.
+    const std::vector<DirEntry>& met_leftward(int p) const { return left_[p]; }
+    const std::vector<DirEntry>& met_downward(int p) const { return down_[p]; }
+    // C(a, b), or an empty list when neither a nor b is reflex (not in the paper's map).
+    const std::vector<CEntry>& C(int a, int b) const {
+        static const std::vector<CEntry> none;
+        auto it = C_.find(static_cast<long>(a) * n_ + b);
+        return it == C_.end() ? none : it->second;
+    }
+    // L(p, e), split by kind: delta(eta-bar(p)) meets t / eta(delta-bar(p)) meets t.
+    const std::vector<LEntry>& L_left(int p, int e) const { return L_[p][e][0]; }
+    const std::vector<LEntry>& L_down(int p, int e) const { return L_[p][e][1]; }
+    // Edges with a visible piece from p.
+    const std::vector<int>& visible_edges(int p) const { return vis_edges_[p]; }
+    // The point x on edge e (local coordinates at angle a) lies in a piece of e visible from p.
+    bool sees_point_on_edge(int p, int e, const LocalValue& x, const Angle& a) const {
+        for (const auto& [s, f] : pieces_[p][e])
+            if (on_closed_segment(local_at(s, a), local_at(f, a), x)) return true;
+        return false;
+    }
+    // The edge hit just behind vertex q by the ray from p through q (q a vertex of V(p)
+    // where the boundary of V(p) leaves along a window), or -1.
+    int edge_behind(int p, int q) const {
+        const auto& ch = V_[p].chain;
+        const prs::Point& Z = P_.vertex(p);
+        for (size_t i = 0; i < ch.size(); ++i) {
+            if (ch[i].vertex != q) continue;
+            for (long j : {static_cast<long>(i) - 1, static_cast<long>(i) + 1}) {
+                if (j < 0 || j >= static_cast<long>(ch.size())) continue;
+                const auto& w = ch[static_cast<size_t>(j)];
+                if (w.vertex >= 0 || w.edge < 0) continue;
+                if (prs::orient(Z, P_.vertex(q), w.p) != 0) continue;
+                const Rational along = (w.p.x - Z.x) * (P_.vertex(q).x - Z.x) + (w.p.y - Z.y) * (P_.vertex(q).y - Z.y);
+                const Rational q2 = (P_.vertex(q).x - Z.x) * (P_.vertex(q).x - Z.x) +
+                                    (P_.vertex(q).y - Z.y) * (P_.vertex(q).y - Z.y);
+                if (along > q2) return w.edge;
+            }
+        }
+        return -1;
+    }
+    long size() const {
+        long s = 0;
+        for (const auto& [k, v] : C_) s += static_cast<long>(v.size());
+        for (const auto& row : L_)
+            for (const auto& l : row) s += static_cast<long>(l[0].size() + l[1].size());
+        for (int p = 0; p < n_; ++p) s += static_cast<long>(V_[p].chain.size());
+        return s;
+    }
+
+   private:
+    template <class E>
+    static void sort_by_angle(std::vector<E>& v) {
+        std::stable_sort(v.begin(), v.end(), [](const E& a, const E& b) { return a.th < b.th; });
+    }
+
+    void build_visibility() {
+        V_.resize(n_);
+        vis_.assign(n_, std::vector<char>(n_, 0));
+        pieces_.assign(n_, std::vector<std::vector<std::pair<prs::Point, prs::Point>>>(n_));
+        vis_edges_.assign(n_, {});
+        left_.assign(n_, {});
+        down_.assign(n_, {});
+        for (int p = 0; p < n_; ++p) {
+            V_[p] = prs::visibility_from_vertex(P_, p);
+            const auto& ch = V_[p].chain;
+            for (const auto& s : ch)
+                if (s.vertex >= 0) vis_[p][s.vertex] = 1;
+            // Pieces: the two edges at p, and consecutive chain points on a common edge.
+            pieces_[p][p].push_back({P_.vertex(p), P_.vertex(P_.next(p))});
+            pieces_[p][P_.prev(p)].push_back({P_.vertex(P_.prev(p)), P_.vertex(p)});
+            auto edges_of = [&](const prs::VisibilityPoint& s) {
+                if (s.vertex >= 0) return std::vector<int>{P_.prev(s.vertex), s.vertex};
+                return std::vector<int>{s.edge};
+            };
+            for (size_t i = 0; i + 1 < ch.size(); ++i)
+                for (int e : edges_of(ch[i]))
+                    for (int f : edges_of(ch[i + 1]))
+                        if (e == f) pieces_[p][e].push_back({ch[i].p, ch[i + 1].p});
+            for (int e = 0; e < n_; ++e)
+                if (!pieces_[p][e].empty()) vis_edges_[p].push_back(e);
+            for (int v = 0; v < n_; ++v) {
+                if (!vis_[p][v] || v == p) continue;
+                left_[p].push_back({alignment_angle(P_.vertex(p), P_.vertex(v), Dir::MinusX), v});
+                down_[p].push_back({alignment_angle(P_.vertex(p), P_.vertex(v), Dir::MinusY), v});
+            }
+            sort_by_angle(left_[p]);
+            sort_by_angle(down_[p]);
+        }
+    }
+
+    // a strictly upper-left of b at angle th.
+    bool upper_left(int a, int b, const Angle& th) const {
+        const LocalValue A = local_at(P_.vertex(a), th), B = local_at(P_.vertex(b), th);
+        return sgn(A.x - B.x) < 0 && sgn(A.y - B.y) > 0;
+    }
+
+    void build_C() {
+        for (int a = 0; a < n_; ++a)
+            for (int b = 0; b < n_; ++b) {
+                if (a == b || !(P_.is_reflex(a) || P_.is_reflex(b))) continue;
+                if (!vis_[a][b]) continue;  // a step joins mutually visible vertices
+                auto& list = C_[static_cast<long>(a) * n_ + b];
+                const prs::Point& A = P_.vertex(a);
+                const prs::Point& B = P_.vertex(b);
+                for (int v = 0; v < n_; ++v) {
+                    if (v == a || v == b || !vis_[a][v] || !vis_[b][v]) continue;
+                    const prs::Point& W = P_.vertex(v);
+                    if ((W.x - A.x) * (W.x - B.x) + (W.y - A.y) * (W.y - B.y) > 0) continue;  // outside D(ab)
+                    const Angle th = alignment_angle(B, W, Dir::MinusX);
+                    if (upper_left(a, b, th)) list.push_back({th, v, -1});
+                }
+                for (int e = 0; e < n_; ++e) {
+                    if (pieces_[a][e].empty() || pieces_[b][e].empty()) continue;
+                    for (int q = 0; q < 4; ++q) {
+                        const LocalLin LA = local_lin(A, q), LB = local_lin(B, q);
+                        const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
+                        for (const Angle& th : roots_in_quadrant(corner_on_line(frac(LA.X), frac(LB.Y), E1, E2), q)) {
+                            if (!upper_left(a, b, th)) continue;
+                            const LocalValue r{value_at(LA.X, th.t), value_at(LB.Y, th.t)};
+                            if (!on_closed_segment(local_at(P_.vertex(e), th), local_at(P_.vertex(P_.next(e)), th), r))
+                                continue;
+                            if (!sees_point_on_edge(a, e, r, th) || !sees_point_on_edge(b, e, r, th)) continue;
+                            list.push_back({th, -1, e});
+                        }
+                    }
+                }
+                sort_by_angle(list);
+            }
+    }
+
+    void build_L() {
+        L_.assign(n_, {});
+        for (int p = 0; p < n_; ++p) {
+            if (!P_.is_reflex(p)) continue;
+            L_[p].assign(n_, {});
+            for (int e = 0; e < n_; ++e) {
+                auto& lists = L_[p][e];
+                for (int t = 0; t < n_; ++t) {
+                    if (t == p) continue;
+                    for (int q = 0; q < 4; ++q) {
+                        const LocalLin LP = local_lin(P_.vertex(p), q), LT = local_lin(P_.vertex(t), q);
+                        const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
+                        for (bool left : {true, false}) {
+                            const Poly poly = left ? corner_on_line(frac(LT.X), frac(LP.Y), E1, E2)
+                                                   : corner_on_line(frac(LP.X), frac(LT.Y), E1, E2);
+                            for (const Angle& th : roots_in_quadrant(poly, q)) {
+                                const LocalValue Pv = local_at(P_.vertex(p), th), Tv = local_at(P_.vertex(t), th);
+                                if (!(sgn(Tv.x - Pv.x) < 0 && sgn(Tv.y - Pv.y) < 0)) continue;  // t lower-left of p
+                                const LocalValue c = left ? LocalValue{Tv.x, Pv.y} : LocalValue{Pv.x, Tv.y};
+                                if (!on_closed_segment(local_at(P_.vertex(e), th),
+                                                       local_at(P_.vertex(P_.next(e)), th), c))
+                                    continue;
+                                lists[left ? 0 : 1].push_back({th, t, left});
+                            }
+                        }
+                    }
+                }
+                sort_by_angle(lists[0]);
+                sort_by_angle(lists[1]);
+            }
+        }
+    }
+
+    const prs::SimplePolygon& P_;
+    int n_;
+    std::vector<prs::VisibilityPolygon> V_;
+    std::vector<std::vector<char>> vis_;
+    std::vector<std::vector<std::vector<std::pair<prs::Point, prs::Point>>>> pieces_;
+    std::vector<std::vector<int>> vis_edges_;
+    std::vector<std::vector<DirEntry>> left_, down_;
+    std::map<long, std::vector<CEntry>> C_;
+    std::vector<std::vector<std::array<std::vector<LEntry>, 2>>> L_;
+};
+
+}  // namespace choi
