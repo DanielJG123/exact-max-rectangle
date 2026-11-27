@@ -46,6 +46,25 @@ static bool check(bool ok, const std::string& what) {
     if (!ok && ++failures <= 20) std::cerr << "FAILED: " << what << "\n";
     return ok;
 }
+
+// The k-th sample orientation, k^2 / 9 + 1 / 991, in canonical form. gmpxx does not reduce
+// a quotient built from two integers, and GMP's comparisons need canonical operands; an
+// unreduced sample made exact comparisons fail spuriously in test_pattern_reference
+// (spec/07 7.3).
+static Rational sample_t(int k) {
+    Rational t = Rational(k * k, 9) + Rational(1, 991);
+    t.canonicalize();
+    return t;
+}
+// Regression: every sample used is canonical.
+static void check_samples_canonical() {
+    for (int k = 0; k < 12; ++k) {
+        const Rational t = sample_t(k);
+        Rational c = t;
+        c.canonicalize();
+        check(t.get_num() == c.get_num() && t.get_den() == c.get_den(), "sample " + std::to_string(k) + " is not canonical");
+    }
+}
 static std::string show(const FDS& Z) {
     return "{e1 " + std::to_string(Z.e1) + ", e2 " + std::to_string(Z.e2) + ", el " + std::to_string(Z.el) + ", er " +
            std::to_string(Z.er) + ", shape " + std::to_string(static_cast<int>(Z.shape)) + "}";
@@ -265,7 +284,7 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
         }
         for (int q = 0; q < 4; ++q)
             for (int k = 0; k < 12; ++k) {
-                const Rational t = Rational(k * k, 9) + Rational(1, 991);
+                const Rational t = sample_t(k);
                 check(F.feasible(Z, q, RealRoot(t)) == independent(F, R, Z, q, t),
                       name + " " + show(Z) + ": feasibility differs from ray shooting");
             }
@@ -279,6 +298,7 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
 }
 
 int main(int argc, char** argv) {
+    check_samples_canonical();
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 8;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // debugging
     const auto t0 = std::chrono::steady_clock::now();
