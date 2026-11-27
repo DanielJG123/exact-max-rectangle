@@ -7,6 +7,7 @@
 // invalidates changed supports and advances feasible intervals at their condition roots.
 #pragma once
 
+#include "choi/area_bounds.hpp"
 #include "choi/sweep_stats.hpp"
 
 #include <functional>
@@ -222,8 +223,33 @@ class FamilyEngine {
         if (stats_) stats_->record_rotation(ds);
     }
     const std::vector<LocalMaxF>& maxima() const { return out_; }
+    // Pruned mode (area_floor() set): families skipped at insertion, and maxima skipped.
+    long pruned_families() const { return pruned_families_; }
+    long pruned_maxima() const { return pruned_maxima_; }
 
    private:
+    // Pruned mode: true if no rectangle of f with orientation in [at, end] can have an area
+    // above floor, by area_upper_bound on each chart piece (fails open: false if any piece
+    // cannot be bounded). Sound for the maximum: f is then skipped, and a feasible interval
+    // of its id cut short by the skip can only gain an end inside [at, end], where its area
+    // is below the floor too.
+    bool cannot_exceed(const Family& f, const Angle& at, const Angle& end, const RealRoot& floor) const {
+        const double fl = lower_double(floor);
+        for (int q = at.q; q <= end.q; ++q) {
+            Rational lo = q == at.q ? rational_below(at.t) : Rational(0);
+            if (lo < 0) lo = 0;
+            const std::optional<Rational> hi = q == end.q ? std::optional<Rational>(rational_above(end.t)) : std::nullopt;
+            const auto r = f.rect(q);
+            const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
+            auto ub = area_upper_bound(w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}, lo, hi);
+            if (!ub) {
+                const Frac A = area(f, q);  // reduced: removes 0/0 points
+                ub = area_upper_bound(A.N, A.D, lo, hi);
+            }
+            if (!ub || !(*ub < fl)) return false;
+        }
+        return true;
+    }
     void recompute_windows(DoubleStaircase& ds, const Generator& gen) {
         Angle th = ds.start();
         for (;;) {
@@ -362,6 +388,10 @@ class FamilyEngine {
         }
 
         void insert(Family family, const Angle& at) {
+            if (const RealRoot* floor = area_floor(); floor && engine_.cannot_exceed(family, at, end_, *floor)) {
+                ++engine_.pruned_families_;
+                return;
+            }
             std::sort(family.anchors.begin(), family.anchors.end());
             Support key{family.id, family.anchors};
             auto [it, added] = active_.try_emplace(key, Active{std::move(family), {}, {}, 0, at.q});
@@ -491,6 +521,10 @@ class FamilyEngine {
             // line at an end of I) is not a rectangle.
             for (const Frac& x : r)
                 if (sign_at(x.D, t) == 0) return;
+            if (const RealRoot* floor = area_floor(); floor && !value_at(area(f, qq), t).exceeds(*floor)) {
+                ++pruned_maxima_;
+                return;
+            }
             out_.push_back({f.id, Angle(qq, t), value_at(area(f, qq), t).to_root(), endpoint,
                             {value_at(r[0], t), value_at(r[1], t), value_at(r[2], t), value_at(r[3], t)}});
         };
@@ -515,6 +549,7 @@ class FamilyEngine {
     std::map<std::vector<int>, Family> families_;
     std::map<std::vector<int>, b_detail::Intervals> feasible_;
     std::vector<LocalMaxF> out_;
+    long pruned_families_ = 0, pruned_maxima_ = 0;
 };
 
 }  // namespace choi

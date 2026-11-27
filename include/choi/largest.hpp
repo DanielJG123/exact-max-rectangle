@@ -73,8 +73,12 @@ struct LargestResult {
 };
 inline std::optional<LargestResult> largest(const prs::SimplePolygon& P) {
     std::optional<LargestResult> best;
+    // The running best is published as the area floor (area_bounds.hpp): the family engine
+    // (B2, C, D, E) skips families and maxima that cannot exceed it. Restored on return.
+    const AreaFloorScope floor_scope(nullptr);
     auto keep = [&](const std::string& type, const RealRoot& a) {
         if (!best || a > best->area) best = LargestResult{a, type};
+        area_floor() = &best->area;
     };
     prs::Options opt;
     opt.check_simple = false;
