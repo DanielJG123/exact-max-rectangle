@@ -32,7 +32,7 @@ target_compile_features(choi INTERFACE cxx_std_17)
 
 if(CHOI_BUILD_TESTS)
     enable_testing()
-    set(tests test_algebraic test_algebraic_rays test_staircase test_event_catalogue test_maintained_staircase test_double_staircase test_staircase_construction test_coincident_events test_order_labels test_b_reference test_type_a test_type_f)
+    set(tests test_algebraic test_algebraic_rays test_staircase test_event_catalogue test_maintained_staircase test_double_staircase test_staircase_construction test_coincident_events test_order_labels test_b_reference test_type_a test_type_b1 test_type_b2 test_type_b3 test_type_cd test_type_f)
     foreach(t ${tests})
         add_executable(${t} tests/${t}.cpp)
         target_link_libraries(${t} PRIVATE choi::choi)
@@ -44,6 +44,9 @@ if(CHOI_BUILD_TESTS)
     endforeach()
     # Experiment, not part of the suite: the paper's O(n) traversal (Section 4.1) read with
     # end-only updates differs from the definition in one recorded configuration (spec/).
+    add_executable(experiment_largest tests/experiment_largest.cpp)
+    target_link_libraries(experiment_largest PRIVATE choi::choi)
+    target_include_directories(experiment_largest PRIVATE ${PRS_SOURCE_DIR}/tests)
     add_executable(experiment_staircase_traversal tests/test_staircase_traversal.cpp)
     target_link_libraries(experiment_staircase_traversal PRIVATE choi::choi)
     target_include_directories(experiment_staircase_traversal PRIVATE ${PRS_SOURCE_DIR}/tests)

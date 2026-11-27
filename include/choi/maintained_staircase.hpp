@@ -191,6 +191,35 @@ class MaintainedStaircase {
         eval_ = nullptr;
         return out;
     }
+    // The step (a, b) with b_y <= y <= a_y at orientation `at` (the first from the top), by
+    // binary search on T.
+    std::optional<Step> step_at_height(const FieldValue& y, const Angle* at = nullptr) const {
+        eval_ = at;
+        auto it = T_.lower_bound(HeightQuery{y});
+        std::optional<Step> out;
+        if (it != T_.end()) out = Step{(*it)->a, (*it)->b, (*it)->o};
+        eval_ = nullptr;
+        return out;
+    }
+    // The steps whose lower end b has lo <= b_y <= hi at orientation `at`, top to bottom, by a
+    // search on T by height: O(log n + output).
+    std::vector<Step> steps_with_lower_end_in(const FieldValue& lo, const FieldValue& hi, const Angle* at = nullptr) const {
+        eval_ = at;
+        std::vector<Step> out;
+        for (auto it = T_.lower_bound(HeightQuery{hi}); it != T_.end(); ++it) {
+            if (sgn(position((*it)->b).y - lo) < 0) break;
+            out.push_back(Step{(*it)->a, (*it)->b, (*it)->o});
+        }
+        eval_ = nullptr;
+        return out;
+    }
+    // Steps removed and added since the last clear_changes() (in order of the changes).
+    const std::vector<Step>& removed_steps() const { return removed_; }
+    const std::vector<Step>& added_steps() const { return added_; }
+    void clear_changes() {
+        removed_.clear();
+        added_.clear();
+    }
 
     // Position of an extremal vertex (vertex index, L or D) at the current orientation.
     LocalValue position(int w) const { return position_at(w, eval_ ? *eval_ : now_); }
@@ -486,6 +515,7 @@ class MaintainedStaircase {
         Node* before = old.empty() ? nullptr : pred(old.front());
         Node* after = old.empty() ? nullptr : succ(old.back());
         for (Node* x : old) {
+            removed_.push_back(Step{x->a, x->b, x->o});
             if (x->has_ev) Q_.erase(x->ev);
             for (int w : {x->a, x->b})
                 if (w >= 0) --ext_count_[static_cast<size_t>(w)];
@@ -505,6 +535,7 @@ class MaintainedStaircase {
             }
             for (int w : {x->a, x->b})
                 if (w >= 0) ++ext_count_[static_cast<size_t>(w)];
+            added_.push_back(Step{x->a, x->b, x->o});
             made.push_back(x);
             prev = x;
         }
@@ -780,6 +811,7 @@ class MaintainedStaircase {
     long seq_ = 0;
     Stats stats_;
     std::vector<Angle> events_;
+    std::vector<Step> removed_, added_;  // change log for clients (cleared by them)
     int last_src_ = 0;  // source of the last change
     bool started_ = false;  // the initial staircase is built
     long same_angle_ = 0;   // candidates popped at the current orientation so far

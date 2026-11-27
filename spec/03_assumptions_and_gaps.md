@@ -553,3 +553,337 @@ Five deliberately planted bugs were each caught: the missing 1/(1 + t^2) area fa
 wrong corner on e for B2, dropped breakpoints, the endpoint test reversed, and a wrong
 B3 midpoint. Default run: 7,824 determining sets, 193 local maxima, every pattern
 feasible somewhere, 754,467 checks, 0 failures, about 145 s.
+
+## 3.9 Type B1 (Section 4.4), readings and evidence (2026-11-27)
+
+Implemented in `include/choi/type_b.hpp` (`TypeB1`); tested by `tests/test_type_b1.cpp`
+against the reference of 3.8. Z = {u, p, q, v}: side contacts u top, p left, q bottom, v
+right. Gamma_theta(Z) = [p_x, v_x] x [q_y, u_y].
+
+**Feasibility from the double staircase.** Split the rectangle at u's vertical line.
+- The left half (diagonal u to (p_x, q_y)) lies in P exactly when (p, q) is a type (A)
+  step of S_theta(u): its hinge is the bottom-left corner.
+- The right half (diagonal u to (v_x, q_y)) lies in P exactly when v = f(q) (3.7) and the
+  point (v_x, q_y) is not cut off by the oblique segment of that step of
+  S_{theta+pi/2}(u).
+
+The paper names neither condition:
+- "type (A)": a type (B) step (p, q) gives a cut bottom-left corner, which is B2's case.
+- The bottom-right corner reaching the oblique edge of f(q)'s step is one of B1's breaking
+  configurations (Fig. 2, third B1 panel). Its orientation (a corner on the line of an
+  edge) is not among the events of the queue: not a staircase event of S_theta(u) or
+  S_{theta+pi/2}(u), and not a double staircase event.
+
+We add it as an event of the candidate: the roots of "(v_x, q_y) on the line of the
+oblique edge", O(1) per candidate. On 30 polygons it splits 29 windows, so it is needed.
+p, q and v are reflex (tips); a foot is never a side contact of B1.
+
+**The paper's delegation, and why it is complete.** Section 4.4: "We process only the case
+that q is a tip on S_theta(u), since the other case can be handled when fixing p as an
+upper side contact." A B1 rectangle is a determining set with each of its four contacts on
+top (at theta + k pi/2):
+- from u (and from q, rotated by pi) it is processed while q_x < u_x;
+- from p (and from v) while v_y < p_y.
+
+Neither covers the pinwheel q_x > u_x and v_y > p_y. With the axes turning by theta,
+W = v_x - p_x and H = u_y - q_y satisfy dW/dtheta = v_y - p_y and dH/dtheta = q_x - u_x,
+so
+
+    dA/dtheta = (v_y - p_y) H + W (q_x - u_x).
+
+In a pinwheel both terms are positive. The area strictly increases, so a pinwheel has no
+maximal configuration. Its only possible local maximum is the end of its interval, a
+breaking configuration with a fifth contact:
+- a corner on an edge: then it is also a breaking configuration of type B2 or B3 (or
+  another type), found by that type's procedure;
+- another side contact w on a side: then there is a second B1 family through the
+  rectangle, with w in place of the contact on that side. The rectangle is a local maximum
+  (an LMR) only if it is a maximum of that family too. If that family is not a pinwheel,
+  B1 finds the rectangle there; if it is a pinwheel, its area also increases, and the
+  rectangle is not an LMR.
+
+So the delegation loses no LMR. This is our reading of Choi's argument; the paper does not
+spell it out.
+
+**Intervals J and reported maxima.** For each Z, the maximal closed intervals of
+orientations on which the conditions above hold are its intervals J. Reported:
+- the critical points of the area inside J that are local maxima;
+- the ends of J where the area does not increase into J.
+
+The paper reports both ends of J as breaking configurations. An end where the area
+increases into J is not a local maximum, and leaving it out changes no maximum. An end of
+J where q crosses u's vertical line is a hand-over to another top vertex, not a breaking
+configuration. It is reported if the area does not increase into J: a feasible rectangle,
+harmless for the maximum (25 such ends on 30 polygons).
+
+**Detection: incremental, and how it departs from the paper's.** The paper finds O(1)
+determining sets per event of S_theta(u) and per double staircase event, and leaves the
+changes of f(q) caused by events of S_{theta+pi/2}(u) to the rotation of q. It takes
+J = [theta_a, theta_E], with theta_a the latest of three maintained timestamps, one of them
+"the orientation at which f(q) was set to v". Taken literally this cannot be maintained:
+f(q) can become v through an event of S_{theta+pi/2}(u), for example when the tip between
+q's height and v leaves that staircase. That event is not processed at u, so u never
+learns when it happened. It also misses the corner cut above.
+
+Our reading (`TypeB1`, default):
+- Each tip q of S_theta(u) has at most one candidate, its step (p, q) and v = f(q), with an
+  open interval.
+- A candidate is re-evaluated, in O(log n), only when something can change it:
+  - a change of S_theta(u) at q's step (the change log of the maintained staircase);
+  - a double staircase alignment involving q;
+  - a change of S_{theta+pi/2}(u) in q's height range: the tips of S_theta(u) in the
+    height range spanned by the changed steps, found by a height query on the tree of
+    S_theta(u), O(log n + k);
+  - its own corner cut, kept in a small queue of one entry per candidate.
+- When the candidate changes, its interval closes and the maxima on it are computed.
+
+Cost: O(log n) per event plus O(1) per candidate change. The changes that the paper leaves
+to q's rotation are counted here at u as well. So each change of a determining set is
+counted at most twice in all, at u and at q, and the total stays within the paper's
+O(kn^2 log n).
+
+The way that recomputes all candidates between consecutive events is kept as a mode. The
+test requires the two to give the same maxima, exactly:
+- on 30 polygons, 163 rotations, every rotation agrees;
+- 25,993 re-evaluations;
+- dropping the re-evaluation on double staircase alignments, or the one on changes of
+  S_{theta+pi/2}(u), each makes the test fail (7 failures on the default 9 polygons).
+
+**Evidence** (`test_type_b1`; the comparison is over all top vertices together, by
+rectangle: contacts, orientation modulo a quarter turn, exact area). 30 polygons
+(notched squares with 1 or 2 notches per side, 12-vertex stars; 163 rotations):
+- 78 reference local maxima: 64 found directly, and 3 found as the same rectangle under
+  other contacts;
+- the other 11 are pinwheel ends, accounted for as above: 5 with a corner contact
+  (another type's), 6 that are not LMRs;
+- reference pinwheel maxima: 14, all interval ends, none interior, as the formula for
+  dA/dtheta requires;
+- 0 failures. With both ways run, 30 polygons take 242 s; the suite runs 9 polygons (41 s).
+
+The 5 corner-contact pinwheel ends are to be checked again once B2 and B3 exist.
+
+## 3.10 Type B2 (Section 4.5), readings and evidence (2026-11-27)
+
+Implemented in `include/choi/type_b.hpp` (`TypeB2`, and `include/choi/mirror.hpp`); tested by
+`tests/test_type_b2.cpp` against the reference of 3.8.
+
+**Placements: two families, mirror images.** The reference's six B2 placements (3.8) form
+two families. Each family is closed under quarter turns, that is, under the choice of which
+side contact is on top:
+- family 1: c = TR with the extra contact on the bottom (Fig. 5(b)), c = TL with it on the
+  right, and c = BL;
+- family 2, its mirror image: c = TR with it on the left, c = TL with it on the bottom, and
+  c = BR.
+
+The paper's text covers family 1 and says nothing of family 2. A rotation cannot turn one
+family into the other. The paper reduces the breaking configurations "up to symmetry"
+(Fig. 2), so our reading is that the mirror placements are handled by the mirrored
+procedure: the same procedure, run on the mirror image of P, at the same cost.
+
+Family 2 does need it, and no delegation covers it. Its area is not monotone in theta:
+differentiating as in 3.9 gives terms of both signs, so interior maxima are possible.
+- On these polygons the reference found family-2 maxima only at interval ends. The mirror
+  pass finds all of them; the procedure on P alone finds none.
+- B3 has the same structure: c = TR (Fig. 5(c)) and its mirror c = TL. Both have interior
+  maxima in the reference (54 each on 6 polygons).
+- B1 is its own mirror image.
+
+**The procedure, from the double staircase.** With q the bottom side contact, the left
+side is decided by S_theta(u) at q's height and the right side by S_{theta+pi/2}(u):
+- kind 0 (q left of u; "e is the edge containing the oblique segment of the step q belongs
+  to as the lower tip"): q is the lower end of a type (B) step of S_theta(u) with oblique
+  edge e, and v = f(q) is a tip. Feasibility needs the bottom-right corner not cut, as for
+  B1.
+  - e must not end at q. Then eta-bar(q) is q itself, a corner contact on the vertex q
+    with u and v, which is type B3. Without this condition the procedure reported
+    rectangles with q at the corner (found as extra maxima and fixed).
+- kind 1 (q right of u; "g(q), the edge that contains eta-bar(q)"): (q, v) is a type (A)
+  step of S_{theta+pi/2}(u), so the bottom-right corner is its hinge. The rectangle lies
+  in P exactly when S_theta(u) at q's height is on the oblique segment of e = g(q):
+  - otherwise the leftward ray from q passes the staircase and the rectangle contains its
+    vertex;
+  - so the paper's boundary check by ray shooting ("we do not know if e appears on
+    S_theta(u) or not") reduces to: the step of S_theta(u) at q's height has oblique edge
+    e, and the corner is right of that step's upper end.
+  - That last condition changes when the corner reaches the upper end, a breaking
+    configuration (B2 with a side contact on the left). Its orientation is not an event of
+    the queue; it is added per candidate, like B1's corner cut.
+- kind 2 (c = BL; "e is the edge containing lambda-bar(u)"): (p, q) is a type (A) step of
+  S_theta(u) with p and q tips, and f(q) is the foot of u's rightward ray, on e.
+  Feasibility needs the point (lambda-bar_x, q_y) not cut by the oblique edge of the last
+  step of S_{theta+pi/2}(u).
+
+Intervals and reported maxima are as for B1 (3.9).
+
+**This version** recomputes the candidates between every two consecutive events. An
+incremental version like B1's is to follow.
+
+**Evidence** (`test_type_b2`; comparison over all top vertices together, by rectangle: the
+three side contacts, the corner's edge, the orientation modulo a quarter turn, exact area).
+- 15 polygons, family 1 only (before the mirror pass): 87 reference local maxima, all found;
+  no extras except hand-over ends.
+- 6 polygons, both families (procedure on P and on its mirror image): 90 reference local
+  maxima, all found; 0 failures; 402 s.
+- The suite runs 3 polygons.
+
+Unlike B1, no B2 maximum is left to another type or found only through other contacts.
+
+## 3.11 Type B3 (Section 4.6), readings and evidence (2026-11-27)
+
+Implemented in `include/choi/type_b.hpp` (`TypeB3`); tested by `tests/test_type_b3.cpp`
+against the reference of 3.8. Z = {u, e, v}: side contacts u on the top and v on the right,
+and the bottom-left corner c on edge e.
+
+**Shapes.** For a fixed theta the area over c on the line of e is a quadratic. Its maximum on
+e is at the midpoint of pq when that lies on e (Section 4.6), otherwise at an endpoint of e.
+As in the reference, the midpoint and the endpoints are taken as shapes. A corner on an
+endpoint is a corner contact on a vertex w, and it is the same rectangle whichever of w's two
+edges is called e. It is identified by w alone. (The reference lists it under both edges;
+treating it under one only, as we first did, missed 6 of 20 maxima on one polygon.)
+
+**Feasibility from the double staircase.** The paper finds B3 per triple (u, e, v): the
+maximising orientations, then "two orientations theta1, theta2 closest to theta_Z such that
+the top-right corner of Gamma_theta(Z) is contained in P", by binary search on C(u, v), then
+a boundary check by ray shooting. We decide the same feasibility exactly from the double
+staircase. The rectangle lies in P exactly when:
+- c lies on S_theta(u): the midpoint on the oblique segment of e (right of its step's upper
+  end, above its lower end), or the vertex w extremal on S_theta(u);
+- the step (a', v) of S_{theta+pi/2}(u) holds c's height (a'_y <= c_y <= v_y), with (v_x, c_y)
+  not cut by that step's oblique edge.
+
+These are polynomial sign conditions, solved exactly in each window between events, as for
+B1 and B2. The paper's statement that e "appears as an oblique segment on S_theta(u)" holds
+for the midpoint shape. For an endpoint shape the vertex may be a tip between two steps with
+neither of its edges oblique; the rectangle is still B3.
+
+**Mirror placement.** c = TL is the mirror image of c = TR (Fig. 5(c)), found by the same
+procedure on the mirror image of P (3.10). Both have interior maxima.
+
+**This version** recomputes candidates between events. The paper's per-triple procedure, and
+an incremental version, are left to the incremental pass at the end.
+
+**Evidence** (`test_type_b3`; over all top vertices together, by rectangle: the two side
+contacts, the edge (midpoint) or the corner vertex, the orientation modulo a quarter turn,
+exact area):
+- 5 polygons (notched squares with 1 and 2 notches, 12-vertex stars), both placements: 141
+  reference local maxima, all found, no extras;
+- 0 failures, 92 s. The suite runs 2 polygons.
+
+## 3.12 Types C and D (Section 5): first implementation, awaiting a reference (2026-11-27)
+
+Implemented in `include/choi/type_cd.hpp` (`TypeC`, `TypeD`) on a shared engine
+(`include/choi/families.hpp`). Each candidate family gives the rectangle's sides and the sign
+conditions under which it lies in P. The engine solves them exactly in each window between
+events and reports maxima as for B (3.9). This version recomputes per window.
+
+**Readings** (with u the top side contact):
+- C: corner contacts at the top-right, on the edge e holding lambda-bar(u), and at the
+  bottom-left corner c, on S_theta(u). The right half is feasible when
+  S_{theta+pi/2}(u) at c's height is in its last step and (lambda-bar_x, c_y) is not cut.
+  - C1: c at the midpoint of pq on an oblique segment (the B3 rule with v replaced by
+    lambda-bar(u)), or on an extremal vertex. When the midpoint is off the segment, the
+    paper takes "the point on the oblique segment closest to the midpoint": that is an end
+    of the segment, which is the C2 or C3 configuration, or a vertex.
+  - C2: another side contact p on the left; c = delta-bar(p).
+  - C3: another side contact on the bottom: q left of u with c = eta-bar(q), or v right of
+    u, the lower end of S_{theta+pi/2}(u)'s last step, with c on S_theta(u)'s oblique
+    segment at v's height.
+  - The mirror placement (corner contacts top-left and bottom-right) is found on the mirror
+    image of P (3.10).
+- D: corner contacts at both top corners, on the edges holding eta-bar(u) and
+  lambda-bar(u). Only the first step of S_theta(u) and the last of S_{theta+pi/2}(u) are
+  involved.
+  - D1: a bottom corner on one of their oblique edges.
+  - D2: a bottom side contact, the first tip of S_theta(u) or the lower end of the last step
+    of S_{theta+pi/2}(u).
+  - D is its own mirror image. An oblique edge that holds the foot itself puts the corner
+    at u's height (a degenerate rectangle) and is excluded.
+- A limit where a side is undefined is not reported. This happens at an end of I, where an
+  edge holding a foot turns parallel to the top line.
+
+**Check so far** (`test_type_cd`): every reported maximum is verified exactly at its
+orientation, independently of the staircases:
+- positive sides, and u on the closed top side;
+- the area matches the rectangle;
+- no edge of P meets the open rectangle.
+
+On 6 polygons, 572 maxima pass (C1 296, C2 52, C3 66, D1 137, D2 21). This rules out false
+rectangles, not missing ones. Completeness is to be checked against the C and D references
+being built in parallel.
+
+## 3.13 Type E (Section 6): first implementation, awaiting a reference (2026-11-27)
+
+Implemented in `include/choi/type_cd.hpp` (`TypeE`) on the engine of 3.12.
+
+**Readings.**
+- u is the top side contact. The bottom-left corner is on an oblique edge e_l of S_theta(u)
+  and the bottom-right corner on an oblique edge e_r of S_{theta+pi/2}(u), with the bottom
+  side between them at height B.
+- The rectangle lies in P exactly when each corner lies on its staircase's oblique segment
+  (the low one right of its step's upper end and above its lower end; the right one above
+  its lower end and left of its upper end). This is what the paper's
+  "lambda-bar(delta-bar(p)) in ob(t, v) or lambda-bar(q) in ob(t, v)" expresses.
+
+The subtypes:
+- E1: for a fixed theta the area (T - B)(x_r(B) - x_l(B)) is a quadratic in B (Fig. 9(a),
+  "|rx| = |ur| sin(beta + theta) / (2 sin theta)"). Its maximiser B = (k T - c_0) / (2k),
+  with k = dx_r/dy - dx_l/dy and c_0 the width at B = 0, is a maximum when k > 0, and k > 0
+  is a condition of the family. When the optimum is off the segments, a corner is at a
+  vertex: E1 with a corner on an extremal vertex of either staircase (the same rule as for
+  B3 and C1).
+- E2: another side contact p on the left (B at delta-bar(p) on e_l) or v on the right (B at
+  the point of e_r below v). An edge incident to the contact is excluded (the contact would
+  be at the corner).
+- E3: the left side through eta-bar(u) when e_l is the oblique edge of the first step of
+  S_theta(u) ("the step incident to eta-bar(u)"), or the mirror case at lambda-bar(u). An
+  oblique edge that holds the foot itself is excluded.
+- E is its own mirror image: all placements are taken at u.
+
+The paper's case (2) events ("lambda-bar(q) meets delta-bar(t) on an edge", found on v's
+double staircase and inserted into u's queue) are where a corner reaches the end of its
+segment. Here they are roots of the corner conditions, found in each window.
+
+**Check so far** (`test_type_cd`, the self-check of 3.12): on 6 polygons, 5,370 C, D and E
+maxima (E1 4,450, E2 146, E3 202) are all rectangles in P with u on the top side, area
+verified. Completeness is to be checked against the reference.
+
+## 3.14 Assembly, and a comparison with ProjectMIR's recorded results (2026-11-27)
+
+`include/choi/largest.hpp` (`largest_by_type`) runs types A, B1-B3, C, D and E, with types B2,
+B3 and C also on the mirror image of P, and returns the exact largest area per type. Type F is
+not included yet.
+
+**Comparison with ProjectMIR.** ProjectMIR's dissertation runs recorded the exact solver's
+largest rectangle (area rounded to double, and its type) for each case of its corpus
+(`ProjectMIR/docs/dissertation/experiments/corpus.json` and `final_runs/combined.jsonl`).
+`tools/compare_projectmir_results.py` writes the corpus rings and compares those records with
+`experiment_largest`, without running ProjectMIR again:
+- where ProjectMIR's largest is of type A to E, our largest over A to E must equal it;
+- where it is of type F, ours must not exceed it.
+
+Of 27 cases:
+- 2 have collinear vertices (out of scope);
+- 2 have no recorded exact result;
+- of the other 23, 21 agree to 1e-12 relative, and ours is below every type F optimum;
+- the remaining case, G2-random5-s100, fails in pedestrian-ray-shooting (below).
+
+**Removable singularities (found by this comparison).**
+- Axis-aligned floor plans failed at first: ours was smaller in 11 of 22 cases.
+- Their optimum is axis-aligned. It is the closed end of a family's interval, at theta = 0
+  or a multiple of pi/2: an end of I, since every reflex vertex of an axis-aligned polygon
+  has a right interior angle.
+- There a side written as a composition, for example the x on edge e of the point of e at
+  lambda-bar's x, is 0/0 because e is horizontal. The engine skipped that end as undefined.
+- Sides and areas are now reduced by the gcd of numerator and denominator
+  (`reduced`, families.hpp), and the endpoint is reported.
+- On G1-03-L the optimum is then found as E3 (corners on the left wall, the bottom edge and
+  the right wall, with the top through u), equal to ProjectMIR's (which files it as C).
+- Many axis-aligned optima are reported here as E3 and by ProjectMIR as B or C. At such an
+  optimum the rectangle satisfies several types at once; the comparison is by area.
+
+**pedestrian-ray-shooting: a visibility failure in general position.** Corpus case
+G2-random5-s100 (5 vertices, no three collinear; the library's own
+`visibility_general_position` holds for every vertex) makes `visibility_from_vertex` throw
+"RIGHT at the last vertex" for vertex 4, a convex vertex next to the only reflex vertex.
+- Reproduced with the library alone.
+- Not fixed: changes to that library need the author's approval.
