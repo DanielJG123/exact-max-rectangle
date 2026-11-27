@@ -30,7 +30,7 @@ namespace choi {
 
 template <class FT>
 std::vector<StaircaseNode<FT>> staircase_by_traversal(const prs::SimplePolygon& P, const Staircase<FT>& ref,
-                                                      int quadrant, const FT& t) {
+                                                      int quadrant, const FT& t, bool backward_as_vertex = false) {
     // The feet and the chain are those of `ref` (computed by `staircase`).
     using LP = LocalPoint<FT>;
     const int u = ref.u;
@@ -130,6 +130,9 @@ std::vector<StaircaseNode<FT>> staircase_by_traversal(const prs::SimplePolygon& 
         if (ar > 0 && br > 0) continue;
         if (ar > 0) clipx(a, b, U.x);
         if (br > 0) clipx(b, a, U.x);
+        // Variant (direction-aware reading): an edge walked right to left contributes only its
+        // end vertex, never an oblique segment.
+        if (backward_as_vertex && Z(FT(b.x - a.x)) < 0) a = b;
         // R2, "remove the portion violated": pop the dominated end of the staircase.
         if (F.size() > 1 && dominated(a, b, F.back().p)) {
             StaircaseNode<FT> popped = F.back();

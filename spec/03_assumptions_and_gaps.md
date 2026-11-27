@@ -93,3 +93,17 @@ Under D1(a) each of these becomes a run-time check that fails loudly.
     definition on the same corpus. If it always agrees, switch to it.
 - **Visibility regions (Lemma 11)** are computed with Joe and Simpson's Algorithm 1
   (pedestrian-ray-shooting `visibility.hpp`). This closes G2.
+- **A second reading, probably closer to the authors' intent (2026-11-27).** "Edges
+  walked right to left contribute only their end vertex, never an oblique segment."
+  It removes all 8 spike cases. 1 of 6,516 still disagrees, the mirror image of a spike:
+  1. The walk leaves the band downward along a forward edge (v29 → v30). Its crossing
+     with the band's bottom becomes the staircase end t.
+  2. It returns up-left to v31, which lies left of t but is not dominated.
+  3. v31 belongs in the middle of the staircase, which end-only rules cannot do.
+
+  Example: star(50, seed 162), quadrant 3, t = 27/97, u = 45. Run
+  `BACKWARD_AS_VERTEX=1 experiment_staircase_traversal`.
+
+  We stopped here. The library builds staircases with the exact sweep (O(n log n) with a
+  balanced tree of active edges), which matches the definition in every case and meets
+  the cost Lemma 12 needs at ray events.

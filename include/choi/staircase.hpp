@@ -21,9 +21,11 @@
 // at chain-vertex heights; between two consecutive heights the nearest wall is one chain
 // edge, so a sweep over those slabs builds S(u) exactly.
 //
-// The paper sketches an O(n) traversal of the chain. This sweep takes O(n^2) in the worst
-// case (O(n) slabs, O(n) edges each). It is used once per reflex vertex, so the total
-// O(k n^2) stays within the paper's O(k n^2 log n) bound for maintaining the staircases.
+// The paper sketches an O(n) traversal of the chain; read with end-only updates it fails
+// in one recorded configuration (spec/03). This sweep keeps the chain edges crossing the
+// current height in a balanced tree ordered left to right, so the nearest wall on each
+// slab is the tree's rightmost element: O(n log n) per staircase, the cost Lemma 12
+// needs when staircases are constructed at ray events.
 //
 // Requirements: theta is not an event angle for u. No chain vertex lies on u's
 // horizontal or vertical line, two chain vertices are never at the same height, and the
@@ -33,6 +35,7 @@
 #include "prs/polygon.hpp"
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -181,25 +184,68 @@ Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const 
         if (sgn(FT(p.x - q.x)) == 0 && sgn(FT(p.y - q.y)) == 0) return;
         N.push_back({p, kind, edge, -1});
     };
+    // Chain edges that cross the band left of u, with their upper and lower endpoints. Inside
+    // the band no chain edge crosses x = u_x (the segment from u down to delta-bar(u) is in
+    // P), so the side of an edge is decided at any height where it is in the band.
+    struct Active {
+        LocalPoint<FT> hi, lo;
+        const ChainEdge* e;
+    };
+    std::vector<Active> act;
+    for (const auto& e : chain) {
+        const bool up = sgn(FT(e.a.y - e.b.y)) > 0;
+        const LocalPoint<FT>& h = up ? e.a : e.b;
+        const LocalPoint<FT>& l = up ? e.b : e.a;
+        if (sgn(FT(h.y - l.y)) == 0) continue;  // horizontal: never the wall on an open slab
+        const FT top = sgn(FT(h.y - uy)) > 0 ? uy : h.y, bot = sgn(FT(l.y - dy)) < 0 ? dy : l.y;
+        if (sgn(FT(top - bot)) <= 0) continue;  // misses the band
+        const FT y = (top + bot) / FT(2);
+        const FT x = l.x + (y - l.y) * (h.x - l.x) / (h.y - l.y);
+        if (sgn(FT(x - ux)) < 0) act.push_back({h, l, &e});
+    }
+    // Left-to-right order of edges crossing the current sweep height. Chain edges do not
+    // cross, so one orientation test against the edge that starts higher decides it.
+    struct Less {
+        bool operator()(const Active* e, const Active* f) const {
+            if (e == f) return false;
+            auto side = [](const Active* g, const LocalPoint<FT>& p) {  // > 0: p right of g (g directed down)
+                return sgn(FT((g->lo.x - g->hi.x) * (p.y - g->hi.y) - (g->lo.y - g->hi.y) * (p.x - g->hi.x)));
+            };
+            if (sgn(FT(e->hi.x - f->hi.x)) == 0 && sgn(FT(e->hi.y - f->hi.y)) == 0) return side(f, e->lo) < 0;
+            if (sgn(FT(e->hi.y - f->hi.y)) < 0) {
+                int s = side(f, e->hi);
+                if (s == 0) s = side(f, e->lo);
+                return s < 0;
+            }
+            int s = side(e, f->hi);
+            if (s == 0) s = side(e, f->lo);
+            return s > 0;
+        }
+    };
+    std::set<const Active*, Less> status;
+    std::vector<const Active*> by_top, by_bot;
+    for (const auto& a : act) {
+        by_top.push_back(&a);
+        by_bot.push_back(&a);
+    }
+    std::sort(by_top.begin(), by_top.end(), [](const Active* a, const Active* b) { return sgn(FT(a->hi.y - b->hi.y)) > 0; });
+    std::sort(by_bot.begin(), by_bot.end(), [](const Active* a, const Active* b) { return sgn(FT(a->lo.y - b->lo.y)) > 0; });
+    size_t it_top = 0, it_bot = 0;
+
     FT m = lx;  // running maximum of the chain's x above the current height
     for (size_t k = 0; k + 1 < levels.size(); ++k) {
         const FT& hi = levels[k];
         const FT& lo = levels[k + 1];
-        const FT mid = (hi + lo) / FT(2);
-        // The nearest wall on this slab: the rightmost chain edge crossing it left of u.
-        const ChainEdge* wall = nullptr;
-        FT wall_mid;
-        for (const auto& e : chain) {
-            const int sa = sgn(FT(e.a.y - mid)), sb = sgn(FT(e.b.y - mid));
-            if (sa == 0 || sb == 0 || sa == sb) continue;
-            const FT x = e.a.x + (mid - e.a.y) * (e.b.x - e.a.x) / (e.b.y - e.a.y);
-            if (sgn(FT(x - ux)) >= 0) continue;
-            if (!wall || sgn(FT(x - wall_mid)) > 0) {
-                wall = &e;
-                wall_mid = x;
-            }
+        // Update the active edges for the slab (lo, hi): remove edges ending at or above hi,
+        // insert edges starting at or above hi.
+        while (it_bot < by_bot.size() && sgn(FT(by_bot[it_bot]->lo.y - hi)) >= 0) status.erase(by_bot[it_bot++]);
+        while (it_top < by_top.size() && sgn(FT(by_top[it_top]->hi.y - hi)) >= 0) {
+            const Active* a = by_top[it_top++];
+            if (sgn(FT(a->lo.y - hi)) < 0) status.insert(a);
         }
-        if (!wall) detail::degenerate("no wall on a slab");
+        // The nearest wall on this slab: the rightmost active chain edge left of u.
+        if (status.empty()) detail::degenerate("no wall on a slab");
+        const ChainEdge* wall = (*status.rbegin())->e;
         auto x_at = [&](const FT& h) {
             return FT(wall->a.x + (h - wall->a.y) * (wall->b.x - wall->a.x) / (wall->b.y - wall->a.y));
         };

@@ -7,6 +7,7 @@
 #include "choi/staircase_traversal.hpp"
 #include "polygons.hpp"
 
+#include <cstdlib>
 #include <iostream>
 #include <random>
 
@@ -45,7 +46,7 @@ static void run(const prs::SimplePolygon& P, int q, const FT& t, const std::stri
         ++checks;
         std::vector<choi::StaircaseNode<FT>> T;
         try {
-            T = choi::staircase_by_traversal(P, S, q, t);
+            T = choi::staircase_by_traversal(P, S, q, t, std::getenv("BACKWARD_AS_VERTEX") != nullptr);
         } catch (const std::exception& e) {
             if (++failures <= 5) std::cerr << "FAILED " << name << " u=" << u << ": " << e.what() << "\n";
             continue;
