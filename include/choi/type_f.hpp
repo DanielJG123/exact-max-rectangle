@@ -56,6 +56,46 @@ inline Frac mul(const Frac& a, const Frac& b) { return {a.N * b.N, a.D * b.D}; }
 inline Frac div(const Frac& a, const Frac& b) { return {a.N * b.D, a.D * b.N}; }
 inline Frac half(const Frac& a) { return {a.N, a.D * Poly{Rational(2)}}; }
 inline Frac lin(const Poly& p) { return frac(p); }
+// N/D in lowest terms (gcd cancelled), so that no removable 0/0 is mistaken for a
+// degenerate rectangle.
+inline Frac reduce(const Frac& f) {
+    auto to = [](fmpq_poly_t out, const Poly& p) {
+        fmpq_poly_zero(out);
+        fmpq_t c;
+        fmpq_init(c);
+        for (size_t i = 0; i < p.size(); ++i) {
+            choi::detail::to_fmpq(c, p[i]);
+            fmpq_poly_set_coeff_fmpq(out, static_cast<slong>(i), c);
+        }
+        fmpq_clear(c);
+    };
+    auto from = [](const fmpq_poly_t in) {
+        Poly p;
+        fmpq_t c;
+        fmpq_init(c);
+        for (slong i = 0; i < fmpq_poly_length(in); ++i) {
+            fmpq_poly_get_coeff_fmpq(c, in, i);
+            p.push_back(choi::detail::from_fmpq(c));
+        }
+        fmpq_clear(c);
+        return trim(p);
+    };
+    if (trim(f.N).empty()) return {Poly{}, Poly{Rational(1)}};
+    fmpq_poly_t N, D, G, Q;
+    fmpq_poly_init(N), fmpq_poly_init(D), fmpq_poly_init(G), fmpq_poly_init(Q);
+    to(N, f.N);
+    to(D, f.D);
+    fmpq_poly_gcd(G, N, D);
+    Frac out = f;
+    if (fmpq_poly_degree(G) > 0) {
+        fmpq_poly_div(Q, N, G);
+        out.N = from(Q);
+        fmpq_poly_div(Q, D, G);
+        out.D = from(Q);
+    }
+    fmpq_poly_clear(N), fmpq_poly_clear(D), fmpq_poly_clear(G), fmpq_poly_clear(Q);
+    return out;
+}
 inline Rational eval(const Poly& p, const Rational& t) {
     Rational r = 0;
     for (auto it = p.rbegin(); it != p.rend(); ++it) r = r * t + *it;
@@ -139,8 +179,9 @@ class TypeF {
             const Frac G0 = G(zero), G1 = sub(G(one), G0);
             s = div(sub(zero, G0), G1);
         }
+        s = reduce(s);
         const auto [cx, cy] = at_s(s);
-        return {cx, y_at(Ela, Elb, cx), x_at(E2a, E2b, cy), cy, s};
+        return {reduce(cx), reduce(y_at(Ela, Elb, cx)), reduce(x_at(E2a, E2b, cy)), reduce(cy), s};
     }
     // (X - E1x) dY - (Y - E1y) dX: zero when (X, Y) is on the line E1 E2.
     static Frac corner_gap(const Frac& X, const Frac& Y, const LocalLin& E1, const LocalLin& E2) {
@@ -150,7 +191,7 @@ class TypeF {
     Frac area(const FDS& Z, int q) const {
         using namespace fdetail;
         const Rect r = rect(Z, q);
-        const Frac a = mul(sub(r.R, r.L), sub(r.T, r.B));
+        const Frac a = reduce(mul(reduce(sub(r.R, r.L)), reduce(sub(r.T, r.B))));
         return {a.N, a.D * Poly{Rational(1), Rational(0), Rational(1)}};  // true area: / (1 + t^2)
     }
     // F1: the shape is Gamma's (the midpoint on e1, else the closer endpoint) at (q, t).

@@ -20,7 +20,10 @@
 #include "choi/type_f.hpp"
 #include "polygons.hpp"
 
+#include <array>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <set>
@@ -139,11 +142,20 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
                 for (int d = 0; d < n; ++d)
                     if (d != a && d != b && d != c) all.push_back(FDS{a, b, c, d, FDS::Fixed});
             }
+    // Debugging: CHOI_F_ONLY="e1,e2,el,er" checks that DS only (er -1 for F1).
+    std::optional<std::array<int, 4>> only;
+    if (const char* o = std::getenv("CHOI_F_ONLY")) {
+        std::array<int, 4> v{};
+        if (std::sscanf(o, "%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3]) == 4) only = v;
+    }
     for (const FDS& Z : all) {
+        if (only && (Z.e1 != (*only)[0] || Z.e2 != (*only)[1] || Z.el != (*only)[2] || Z.er != (*only)[3])) continue;
         ++out.ds;
         bool any = false;
         std::optional<RealRoot> zbest;  // over every local maximum and interval end
         std::vector<std::pair<int, Rational>> feasible_samples;
+        // Feasibility of the first gap (from t = 0) and the last (to infinity) of each chart.
+        bool first_feas[4] = {false, false, false, false}, last_feas[4] = {false, false, false, false};
         for (int q = 0; q < 4; ++q) {
             const auto r = F.rect(Z, q);
             using namespace choi::fdetail;
@@ -191,6 +203,8 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
                 feas[i] = F.feasible(Z, q, RealRoot(t));
                 if (feas[i]) feasible_samples.push_back({q, t});
             }
+            first_feas[q] = feas.front();
+            last_feas[q] = feas.back();
             for (size_t i = 0; i < rs.size(); ++i) {
                 if (!feas[i]) continue;
                 any = true;
@@ -221,6 +235,21 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
                 }
             }
         }
+        // Ends at chart boundaries: t = 0 of chart q is the end of chart q - 1. It is a real
+        // end when the gap on the other side of it is infeasible.
+        for (int q = 0; q < 4; ++q) {
+            const int prev = (q + 3) % 4;
+            if (first_feas[q] == last_feas[prev]) continue;
+            const RealRoot zero(Rational(0));
+            const Frac A = F.area(Z, q);
+            if (choi::sign_at(A.D, zero) == 0 || choi::sign_at(A.N, zero) == 0) continue;
+            const RealRoot v = choi::value_at(A, zero).to_root();
+            if (!zbest || v > *zbest) zbest = v;
+            bool bc = false;
+            for (const Poly& p : F.bc_polys(Z, q))
+                if (choi::trim(p).size() >= 2 && choi::sign_at(p, zero) == 0) bc = true;
+            if (bc && F.active(Z, q, zero)) out.bc.push_back({Z, {q, zero}});
+        }
         if (!any) continue;
         ++out.feasible_ds;
         // Independent feasibility and the area bound at the samples (and some more).
@@ -249,6 +278,7 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
 
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 8;
+    const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // debugging
     const auto t0 = std::chrono::steady_clock::now();
     long mcs = 0, bcs = 0, ds = 0, feasible_ds = 0, events1 = 0, events2 = 0, cand2 = 0, shots = 0, found_ds = 0;
     for (int s = 0; s < polygons; ++s) {
@@ -257,6 +287,7 @@ int main(int argc, char** argv) {
         const auto ring = s % 3 == 0   ? prs_test::star(6 + s % 3, 400 + s, 0.8)
                           : s % 3 == 1 ? prs_test::star(7 + s % 2, 400 + s, 0.3)
                                        : prs_test::comb(1, 400 + s);
+        if (only_polygon >= 0 && s != only_polygon) continue;
         const std::string name = "polygon " + std::to_string(s);
         const prs::RayShooter R(ring);
         choi::TypeF F(R);
