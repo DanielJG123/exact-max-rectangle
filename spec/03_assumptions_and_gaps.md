@@ -1280,3 +1280,46 @@ proved here.
 
 **Assembly.** `tools/compare_projectmir_results.py`: 23 cases compared, 0 failing (the
 corpus run took 136 s).
+
+## 3.20 Type C: the paper's possibly feasible intervals and a containment check (2026-11-27)
+
+`TypeC` (`type_cd.hpp`) followed 3.12 with one extra condition per family: the right half
+(the bottom-right corner and the right side below lambda-bar(u)) checked against the last
+step of S_{theta+pi/2}(u). So every family depended on that step, and every change of it
+regenerated all O(n) families (3.18: 175 such rescans at n = 64, besides the 143 at ray
+events).
+
+The paper (Section 5.1) instead takes for each DS a possibly feasible interval and checks
+each candidate in O(log n) (Lemmas 15 and 16); at a step event of the step incident to
+lambda-bar(u) (its case (3)) it considers O(1) DSs. Now:
+- the families' conditions are those of the bottom-left corner on S_theta(u) only;
+- every reported maximum is checked exactly by `RectangleContainment`
+  (`include/choi/containment.hpp`): five ray shots in Q(t) along the four sides, from u,
+  from lambda-bar(u) on its edge and from the bottom-left corner on its edge or vertex;
+- at a ray event (the edge holding lambda-bar(u) changes) all families are regenerated, as
+  the paper allows; at any other change of the last right step only C3 with the bottom
+  contact v (that step's lower end) is regenerated.
+
+An interval end caused by the right half is no longer reported: the rectangle there has an
+extra contact (the bottom-right corner or the bottom side on the right staircase), a
+breaking configuration of another type, as for B3 (3.19).
+
+**Evidence.**
+- `experiment_type_bounds star N 201 all`, C, totals over every top: full rescans at ray
+  events / at other changes: n = 16: 13 / 0, n = 32: 48 / 0, n = 64: 143 / 0 (before: 13 / 15,
+  48 / 51, 143 / 175).
+- `test_cde_vs_reference` (3 polygons): 134 reference rectangles, 130 reported, all matched
+  exactly; the 4 others are reference interval ends of C1 with an extra contact (a vertex
+  or an edge), counted as hand-overs; no production end outside the reference; no misses.
+- `test_type_cd`: 0 failures (incremental and recomputed modes equal).
+- Mutations: skipping the O(1) regeneration at a last-step change gives 2 mode
+  disagreements in `test_type_cd` (the reference comparison does not see it: E reports the
+  same rectangles); skipping the containment check gives 279 failures in `test_type_cd` and
+  108 production ends outside the reference in `test_cde_vs_reference`.
+- Corpus: 23 cases compared, 0 failing. Per polygon, C's own best area is unchanged on 6
+  cases, lower on 4 and absent on 4 (ends now left to other types; the overall largest is
+  unchanged), and higher on 1, G3-L20 (no recorded result): 464.28 against 460.90. That
+  rectangle, from the mirror pass at theta = pi, is [1.9, 33.7] x [0, 14.6] in P's
+  coordinates, which lies in the closed polygon (checked against its vertices by hand; its
+  top-left corner is the vertex (1.9, 14.6)). It is an interval end the earlier condition
+  excluded. G3-L20's largest rectangle (508.95, B2 and E) is unchanged.

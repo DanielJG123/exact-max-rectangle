@@ -30,6 +30,7 @@
 // Incremental by default, with a mode that recomputes between consecutive events.
 #pragma once
 
+#include "choi/containment.hpp"
 #include "choi/families.hpp"
 
 namespace choi {
@@ -40,15 +41,34 @@ enum Id { C1 = 31, C2 = 32, C3 = 33, D1 = 41, D2 = 42 };
 
 class TypeC {
    public:
-    TypeC(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
+    TypeC(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr,
+          RectangleContainment::Stats* containment_stats = nullptr)
         : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
               generate(ds, s, out);
           }, [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) {
               update(ds, s, changes);
-          }, recompute, stats) {}
-    const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
+          }, recompute, stats) {
+        // The paper's check of each candidate (Lemmas 15 and 16): Gamma_theta(Z) in P, O(log n).
+        const RectangleContainment C(M.ray_shooter());
+        for (const auto& m : E_.maxima())
+            if (contained(C, m, containment_stats)) out_.push_back(m);
+    }
+    const std::vector<LocalMaxF>& maxima() const { return out_; }
 
    private:
+    // Top side through u, the top-right corner lambda-bar(u) on e = id[3], the bottom-left
+    // corner on the oblique edge id[2], or on the vertex id[1] (C1 with the corner on a vertex).
+    bool contained(const RectangleContainment& C, const LocalMaxF& m, RectangleContainment::Stats* stats) const {
+        const auto& [L, B, R, T] = m.box;
+        const int c = m.th.quadrant();
+        const LocalLin U = local_lin(P_.vertex(u_), c);
+        const RectangleContainment::Source top{true, u_, {value_at(U.X, m.th.t), value_at(U.Y, m.th.t)}};
+        const RectangleContainment::Source right{false, m.id[3], {R, T}};
+        const bool on_vertex = m.id[2] < 0;
+        const RectangleContainment::Source corner{on_vertex, on_vertex ? m.id[1] : m.id[2], {L, B}};
+        return C.contains(m.th, L, B, R, T, top, right, corner, corner, stats);
+    }
+
     void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out, FamilyChanges* changes = nullptr) const {
         const auto steps = ds.low().steps();
         if (changes && changes->stats) {
@@ -59,23 +79,23 @@ class TypeC {
         for (const Step& step : steps)
             if (step.b >= 0) vertices.push_back(step.b);
         generate_selected(ds, s, steps, vertices, true, out);
+        foot_edge_ = ds.right().down_edge();
     }
 
+    // The families of C. Their conditions are those of the bottom-left corner on S_theta(u)
+    // only. The right half (the bottom-right corner and the right side below lambda-bar(u))
+    // is not a condition: following the paper, the interval of a family is the one where it
+    // is possibly feasible, and each candidate is checked for containment (`contained`).
+    // So the families depend on the last step of S_{theta+pi/2}(u) only through the edge e
+    // holding lambda-bar(u), except C3 with its bottom contact v the lower end of that step.
     void generate_selected(const DoubleStaircase& ds, const Angle& s, const std::vector<Step>& steps,
                            const std::vector<int>& vertices, bool include_right, std::vector<Family>& out) const {
         const Charts H{P_};
         const int u = u_;
         const int e = ds.right().down_edge();          // holds lambda-bar(u)
-        const int le = ds.low().left_edge(), de = ds.low().down_edge(), rle = ds.right().left_edge();
+        const int le = ds.low().left_edge(), de = ds.low().down_edge();
         const Step rl = ds.right().step_ending_at(Step::down_foot).value();
         const int ra = rl.a, ro = rl.oblique;
-        // (lambda-bar_x, y) in S_{theta+pi/2}(u)'s region: the last step holds y, not cut.
-        auto right_ok = [H, u, e, ra, ro, rle](int c, const Frac& y) {
-            const Frac T = H.Y(u, c), R = H.x_on(e, c, T);
-            std::vector<Poly> g{Charts::ge(y, ra >= 0 ? H.Y(ra, c) : H.y_on(rle, c, H.X(u, c)))};
-            if (ro >= 0) g.push_back(H.side(ro, c, R, y));
-            return g;
-        };
         auto rect_with_corner = [H, u, e](std::function<std::pair<Frac, Frac>(int)> corner) {
             return [H, u, e, corner](int c) {
                 const Frac T = H.Y(u, c), R = H.x_on(e, c, T);
@@ -84,7 +104,7 @@ class TypeC {
             };
         };
         auto reflex = [&](int w) { return w >= 0 && P_.is_reflex(w); };
-        const auto right_last = last_step_anchor(StaircaseSide::Right);
+        const auto foot = last_step_anchor(StaircaseSide::Right);  // invalidated at ray events only
         for (const Step& ls : steps) {
             if (ls.oblique < 0) continue;
             const int ep = ls.oblique, up = ls.a, lo = ls.b;
@@ -97,14 +117,11 @@ class TypeC {
                 };
                 Family f;
                 f.id = {cd_detail::C1, -1, ep, e};
-                f.anchors = {step_anchor(StaircaseSide::Low, ls), right_last};
+                f.anchors = {step_anchor(StaircaseSide::Low, ls), foot};
                 f.rect = rect_with_corner(corner);
-                f.conditions = [corner, up_x, low_y, right_ok](int c) {
+                f.conditions = [corner, up_x, low_y](int c) {
                     const auto [cx, cy] = corner(c);
-                    auto g = right_ok(c, cy);
-                    g.push_back(Charts::ge(cx, up_x(c)));
-                    g.push_back(Charts::ge(cy, low_y(c)));
-                    return g;
+                    return std::vector<Poly>{Charts::ge(cx, up_x(c)), Charts::ge(cy, low_y(c))};
                 };
                 out.push_back(f);
             }
@@ -112,18 +129,18 @@ class TypeC {
                 auto corner = [H, up, ep](int c) { return std::make_pair(H.X(up, c), H.y_on(ep, c, H.X(up, c))); };
                 Family f;
                 f.id = {cd_detail::C2, up, ep, e};
-                f.anchors = {step_anchor(StaircaseSide::Low, ls), right_last};
+                f.anchors = {step_anchor(StaircaseSide::Low, ls), foot};
                 f.rect = rect_with_corner(corner);
-                f.conditions = [corner, right_ok](int c) { return right_ok(c, corner(c).second); };
+                f.conditions = [](int) { return std::vector<Poly>{}; };
                 out.push_back(f);
             }
             if (reflex(lo) && ep != P_.prev(lo)) {  // C3: the bottom contact q = lo, corner eta-bar(q)
                 auto corner = [H, lo, ep](int c) { return std::make_pair(H.x_on(ep, c, H.Y(lo, c)), H.Y(lo, c)); };
                 Family f;
                 f.id = {cd_detail::C3, lo, ep, e};
-                f.anchors = {step_anchor(StaircaseSide::Low, ls), right_last};
+                f.anchors = {step_anchor(StaircaseSide::Low, ls), foot};
                 f.rect = rect_with_corner(corner);
-                f.conditions = [corner, right_ok](int c) { return right_ok(c, corner(c).second); };
+                f.conditions = [](int) { return std::vector<Poly>{}; };
                 out.push_back(f);
             }
         }
@@ -131,9 +148,9 @@ class TypeC {
             auto corner = [H, w](int c) { return std::make_pair(H.X(w, c), H.Y(w, c)); };
             Family f;
             f.id = {cd_detail::C1, w, -1, e};
-            f.anchors = {vertex_anchor(StaircaseSide::Low, w), right_last};
+            f.anchors = {vertex_anchor(StaircaseSide::Low, w), foot};
             f.rect = rect_with_corner(corner);
-            f.conditions = [corner, right_ok](int c) { return right_ok(c, corner(c).second); };
+            f.conditions = [](int) { return std::vector<Poly>{}; };
             out.push_back(f);
         }
         // C3 with the bottom contact v right of u: the last step (v, lambda-bar(u)) of type (A),
@@ -147,7 +164,7 @@ class TypeC {
                 auto up_x = [H, u, up, le](int c) { return up >= 0 ? H.X(up, c) : H.x_on(le, c, H.Y(u, c)); };
                 Family f;
                 f.id = {cd_detail::C3, v, ep, e};
-                f.anchors = {vertex_anchor(StaircaseSide::Right, v), right_last};
+                f.anchors = {vertex_anchor(StaircaseSide::Right, v), foot};
                 f.rect = rect_with_corner(corner);
                 f.conditions = [corner, up_x](int c) { return std::vector<Poly>{Charts::ge(corner(c).first, up_x(c))}; };
                 out.push_back(f);
@@ -157,12 +174,27 @@ class TypeC {
 
     void update(const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) const {
         const size_t start = changes.families.size();
-        if (any_step_changed(ds.right(), [](const Step& st) { return st.b == Step::down_foot; })) {
+        // A ray event (lambda-bar(u) moves to another edge): every family's top-right corner
+        // changes, O(n) at each of O(n) ray events (the paper's case (2)).
+        if (ds.right().down_edge() != foot_edge_) {
             changes.invalidated.push_back(last_step_anchor(StaircaseSide::Right));
             generate(ds, s, changes.families, &changes);
             changes.count_generated(RightStep, start);
             return;
         }
+        // Another change of the last step (lambda-bar(u), v) (the paper's case (3)): only C3
+        // with the bottom contact v depends on it, O(1).
+        bool right_done = false;
+        if (any_step_changed(ds.right(), [](const Step& st) { return st.b == Step::down_foot; })) {
+            for (const Step& st : ds.right().removed_steps())
+                if (st.b == Step::down_foot && st.a >= 0) changes.invalidated.push_back(vertex_anchor(StaircaseSide::Right, st.a));
+            if (const auto rl = ds.right().step_ending_at(Step::down_foot); rl && rl->a >= 0)
+                changes.invalidated.push_back(vertex_anchor(StaircaseSide::Right, rl->a));
+            generate_selected(ds, s, {}, {}, true, changes.families);
+            changes.count_generated(RightStep, start);
+            right_done = true;
+        }
+        const size_t after_right = changes.families.size();
 
         const StaircaseChanges low(ds.low());
         std::vector<Step> steps;
@@ -179,7 +211,7 @@ class TypeC {
 
         const Step rl = ds.right().step_ending_at(Step::down_foot).value();
         bool low_at_contact = false, pair_at_contact = false;
-        if (rl.a >= 0 && P_.is_reflex(rl.a) && rl.oblique < 0) {
+        if (!right_done && rl.a >= 0 && P_.is_reflex(rl.a) && rl.oblique < 0) {
             const auto y = local_at(P_.vertex(rl.a), s).y;
             low_at_contact = any_step_changed(ds.low(), [&](const Step& st) {
                 const auto a = ds.low().position_at(st.a, s).y;
@@ -197,7 +229,7 @@ class TypeC {
         if (!steps.empty() || !vertices.empty() || refresh_right)
             generate_selected(ds, s, steps, vertices, refresh_right, changes.families);
         if (changes.stats)
-            for (size_t i = start; i < changes.families.size(); ++i) {
+            for (size_t i = after_right; i < changes.families.size(); ++i) {
                 const bool right_contact = changes.families[i].anchors.front().side == StaircaseSide::Right;
                 if (!right_contact || low_at_contact) ++changes.stats->updates[LowStep];
                 if (right_contact && pair_at_contact) ++changes.stats->updates[PoppedPair];
@@ -206,7 +238,9 @@ class TypeC {
 
     const prs::SimplePolygon& P_;
     int u_;
+    mutable int foot_edge_ = -1;  // the edge holding lambda-bar(u) at the last full generation
     FamilyEngine E_;
+    std::vector<LocalMaxF> out_;
 };
 
 class TypeD {
