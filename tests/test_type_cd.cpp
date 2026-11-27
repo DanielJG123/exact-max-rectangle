@@ -1,4 +1,4 @@
-// Types C and D (Section 5): a self-check until a brute-force reference for C and D exists.
+// Types C, D (Section 5) and E (Section 6): a self-check until a brute-force reference exists.
 //
 // Every reported local maximum must be a rectangle in P with its top side through u, checked
 // exactly at the reported (algebraic) orientation, independently of the staircases: positive
@@ -117,12 +117,18 @@ int main(int argc, char** argv) {
                 } catch (const std::exception& e) {
                     check(false, where + " type D: " + e.what());
                 }
+                try {
+                    const choi::TypeE E(M, u);
+                    for (const auto& m : E.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];
+                } catch (const std::exception& e) {
+                    check(false, where + " type E: " + e.what());
+                }
             }
         }
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "rotations " << rotations << ", local maxima checked " << n << " (C1 " << count[31] << ", C2 " << count[32]
-              << ", C3 " << count[33] << ", D1 " << count[41] << ", D2 " << count[42] << "), " << secs << " s\n";
+              << ", C3 " << count[33] << ", D1 " << count[41] << ", D2 " << count[42] << ", E1 " << count[51] << ", E2 " << count[52] << ", E3 " << count[53] << "), " << secs << " s\n";
     std::cout << "test_type_cd: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

@@ -203,4 +203,151 @@ class TypeD {
     FamilyEngine E_;
 };
 
+// Type E (Section 6): u the top side contact, the bottom-left corner on an oblique edge e_l of
+// S_theta(u) and the bottom-right corner on an oblique edge e_r of S_{theta+pi/2}(u), joined
+// by the bottom side at height B (spec/03 3.13). Each corner must lie on its staircase's
+// oblique segment, which makes the rectangle feasible:
+// - E1: B maximises (T - B)(x_r(B) - x_l(B)), a quadratic in B (Fig. 9(a)); it is a maximum
+//   when the width grows upwards (k = dx_r/dy - dx_l/dy > 0: the second derivative is -2k). When the optimum is off the
+//   segments, a corner is at a vertex: a corner on an extremal vertex of either staircase.
+// - E2: another side contact: p on the left (B at delta-bar(p) on e_l), or v on the right (B
+//   at the point of e_r below v).
+// - E3: another corner contact at a top corner: the left side through eta-bar(u) with e_l the
+//   oblique edge of the first step of S_theta(u), or the mirror case at lambda-bar(u).
+// E is its own mirror image.
+class TypeE {
+   public:
+    TypeE(const EventMap& M, int u)
+        : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
+              generate(ds, out);
+          }) {}
+    const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
+
+   private:
+    static Frac fadd(const Frac& a, const Frac& b) { return {a.N * b.D + b.N * a.D, a.D * b.D}; }
+    static Frac fmul(const Frac& a, const Frac& b) { return {a.N * b.N, a.D * b.D}; }
+    static Frac fdiv(const Frac& a, const Frac& b) { return {a.N * b.D, a.D * b.N}; }
+
+    void generate(const DoubleStaircase& ds, std::vector<Family>& out) const {
+        const Charts H{P_};
+        const int u = u_;
+        const int le = ds.low().left_edge(), de = ds.low().down_edge(), re = ds.right().down_edge(), rle = ds.right().left_edge();
+        // A low oblique segment: its edge and the limits of the corner on it (x right of the
+        // step's upper end, y above its lower end). A right one: y above its lower end a', x
+        // left of its upper end b'.
+        struct Seg {
+            int e, a, b;  // edge; step ends (vertex, or foot)
+        };
+        std::vector<Seg> lows, rights;
+        std::vector<int> low_vertices, right_vertices;
+        for (const Step& s : ds.low().steps()) {
+            if (s.oblique >= 0) lows.push_back({s.oblique, s.a, s.b});
+            for (int w : {s.a, s.b})
+                if (w >= 0) low_vertices.push_back(w);
+        }
+        for (const Step& s : ds.right().steps()) {
+            if (s.oblique >= 0) rights.push_back({s.oblique, s.a, s.b});
+            for (int w : {s.a, s.b})
+                if (w >= 0) right_vertices.push_back(w);
+        }
+        auto low_ok = [H, u, le, de](Seg g, int c, const Frac& cx, const Frac& y) {
+            const Frac up_x = g.a >= 0 ? H.X(g.a, c) : H.x_on(le, c, H.Y(u, c));
+            const Frac lo_y = g.b >= 0 ? H.Y(g.b, c) : H.y_on(de, c, H.X(u, c));
+            return std::vector<Poly>{Charts::ge(cx, up_x), Charts::ge(y, lo_y)};
+        };
+        auto right_ok = [H, u, re, rle](Seg g, int c, const Frac& cx, const Frac& y) {
+            const Frac lo_y = g.a >= 0 ? H.Y(g.a, c) : H.y_on(rle, c, H.X(u, c));
+            const Frac up_x = g.b >= 0 ? H.X(g.b, c) : H.x_on(re, c, H.Y(u, c));
+            return std::vector<Poly>{Charts::ge(y, lo_y), Charts::ge(up_x, cx)};
+        };
+        auto add = [&](std::vector<int> id, std::function<Frac(int)> B, int el, int er, std::function<std::vector<Poly>(int)> extra) {
+            Family f;
+            f.id = std::move(id);
+            f.rect = [H, u, B, el, er](int c) {
+                const Frac y = B(c);
+                return std::array<Frac, 4>{H.x_on(el, c, y), y, H.x_on(er, c, y), H.Y(u, c)};
+            };
+            f.conditions = std::move(extra);
+            out.push_back(f);
+        };
+        auto reflex = [&](int w) { return w >= 0 && P_.is_reflex(w); };
+        auto incident = [&](int e, int w) { return w >= 0 && (e == w || e == P_.prev(w)); };
+        for (const Seg& L : lows)
+            for (const Seg& R : rights) {
+                const int el = L.e, er = R.e;
+                auto both = [H, low_ok, right_ok, L, R, el, er](int c, const Frac& y) {
+                    auto g = low_ok(L, c, H.x_on(el, c, y), y);
+                    for (const Poly& x : right_ok(R, c, H.x_on(er, c, y), y)) g.push_back(x);
+                    return g;
+                };
+                {  // E1: B at the optimum, (k T - c0) / (2k).
+                    auto slope = [H](int e, int c) {
+                        const LocalLin E1 = local_lin(H.P.vertex(e), c), E2 = local_lin(H.P.vertex(H.P.next(e)), c);
+                        return Frac{E2.X - E1.X, E2.Y - E1.Y};
+                    };
+                    auto k = [slope, el, er](int c) { return b_detail::frac_sub(slope(er, c), slope(el, c)); };
+                    auto B = [H, u, k, el, er](int c) {
+                        const Frac zero{Poly{}, Poly{Rational(1)}};
+                        const Frac c0 = b_detail::frac_sub(H.x_on(er, c, zero), H.x_on(el, c, zero));
+                        const Frac kk = k(c);
+                        return fdiv(b_detail::frac_sub(fmul(kk, H.Y(u, c)), c0), fmul(Frac{Poly{Rational(2)}, Poly{Rational(1)}}, kk));
+                    };
+                    add({51, 0, el, er}, B, el, er, [B, k, both](int c) {
+                        auto g = both(c, B(c));
+                        const Frac kk = k(c);
+                        g.push_back(kk.N * kk.D);  // k > 0 (a maximum in B)
+                        return g;
+                    });
+                }
+                if (reflex(L.a) && !incident(el, L.a)) {  // E2: the left contact p = L.a
+                    const int p = L.a;
+                    auto B = [H, p, el](int c) { return H.y_on(el, c, H.X(p, c)); };
+                    add({52, 0, p, el, er}, B, el, er, [B, both](int c) { return both(c, B(c)); });
+                }
+                if (reflex(R.b) && !incident(er, R.b)) {  // E2: the right contact v = R.b
+                    const int v = R.b;
+                    auto B = [H, v, er](int c) { return H.y_on(er, c, H.X(v, c)); };
+                    add({52, 1, v, el, er}, B, el, er, [B, both](int c) { return both(c, B(c)); });
+                }
+                if (L.a < 0 && el != le) {  // E3: the left side through eta-bar(u)
+                    auto B = [H, u, el, le](int c) { return H.y_on(el, c, H.x_on(le, c, H.Y(u, c))); };
+                    add({53, 0, le, el, er}, B, el, er, [B, both](int c) { return both(c, B(c)); });
+                }
+                if (R.b < 0 && er != re) {  // E3: the right side through lambda-bar(u)
+                    auto B = [H, u, er, re](int c) { return H.y_on(er, c, H.x_on(re, c, H.Y(u, c))); };
+                    add({53, 1, re, el, er}, B, el, er, [B, both](int c) { return both(c, B(c)); });
+                }
+            }
+        // E1 with a corner on a vertex: the bottom side at that vertex's height.
+        for (int w : low_vertices)
+            for (const Seg& R : rights) {
+                const int er = R.e;
+                Family f;
+                f.id = {51, 1, w, er};
+                f.rect = [H, u, w, er](int c) {
+                    const Frac y = H.Y(w, c);
+                    return std::array<Frac, 4>{H.X(w, c), y, H.x_on(er, c, y), H.Y(u, c)};
+                };
+                f.conditions = [H, w, er, R, right_ok](int c) { return right_ok(R, c, H.x_on(er, c, H.Y(w, c)), H.Y(w, c)); };
+                out.push_back(f);
+            }
+        for (int w : right_vertices)
+            for (const Seg& L : lows) {
+                const int el = L.e;
+                Family f;
+                f.id = {51, 2, el, w};
+                f.rect = [H, u, w, el](int c) {
+                    const Frac y = H.Y(w, c);
+                    return std::array<Frac, 4>{H.x_on(el, c, y), y, H.X(w, c), H.Y(u, c)};
+                };
+                f.conditions = [H, w, el, L, low_ok](int c) { return low_ok(L, c, H.x_on(el, c, H.Y(w, c)), H.Y(w, c)); };
+                out.push_back(f);
+            }
+    }
+
+    const prs::SimplePolygon& P_;
+    int u_;
+    FamilyEngine E_;
+};
+
 }  // namespace choi

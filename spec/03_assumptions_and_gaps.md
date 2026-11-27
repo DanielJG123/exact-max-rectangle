@@ -810,3 +810,39 @@ orientation, independently of the staircases:
 On 6 polygons, 572 maxima pass (C1 296, C2 52, C3 66, D1 137, D2 21). This rules out false
 rectangles, not missing ones. Completeness is to be checked against the C and D references
 being built in parallel.
+
+## 3.13 Type E (Section 6): first implementation, awaiting a reference (2026-11-27)
+
+Implemented in `include/choi/type_cd.hpp` (`TypeE`) on the engine of 3.12.
+
+**Readings.**
+- u is the top side contact. The bottom-left corner is on an oblique edge e_l of S_theta(u)
+  and the bottom-right corner on an oblique edge e_r of S_{theta+pi/2}(u), with the bottom
+  side between them at height B.
+- The rectangle lies in P exactly when each corner lies on its staircase's oblique segment
+  (the low one right of its step's upper end and above its lower end; the right one above
+  its lower end and left of its upper end). This is what the paper's
+  "lambda-bar(delta-bar(p)) in ob(t, v) or lambda-bar(q) in ob(t, v)" expresses.
+
+The subtypes:
+- E1: for a fixed theta the area (T - B)(x_r(B) - x_l(B)) is a quadratic in B (Fig. 9(a),
+  "|rx| = |ur| sin(beta + theta) / (2 sin theta)"). Its maximiser B = (k T - c_0) / (2k),
+  with k = dx_r/dy - dx_l/dy and c_0 the width at B = 0, is a maximum when k > 0, and k > 0
+  is a condition of the family. When the optimum is off the segments, a corner is at a
+  vertex: E1 with a corner on an extremal vertex of either staircase (the same rule as for
+  B3 and C1).
+- E2: another side contact p on the left (B at delta-bar(p) on e_l) or v on the right (B at
+  the point of e_r below v). An edge incident to the contact is excluded (the contact would
+  be at the corner).
+- E3: the left side through eta-bar(u) when e_l is the oblique edge of the first step of
+  S_theta(u) ("the step incident to eta-bar(u)"), or the mirror case at lambda-bar(u). An
+  oblique edge that holds the foot itself is excluded.
+- E is its own mirror image: all placements are taken at u.
+
+The paper's case (2) events ("lambda-bar(q) meets delta-bar(t) on an edge", found on v's
+double staircase and inserted into u's queue) are where a corner reaches the end of its
+segment. Here they are roots of the corner conditions, found in each window.
+
+**Check so far** (`test_type_cd`, the self-check of 3.12): on 6 polygons, 5,370 C, D and E
+maxima (E1 4,450, E2 146, E3 202) are all rectangles in P with u on the top side, area
+verified. Completeness is to be checked against the reference.
