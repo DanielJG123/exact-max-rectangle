@@ -145,6 +145,21 @@ class DoubleStaircase {
     // (MaintainedStaircase::removed_steps and added_steps), and the pairs of vertices whose
     // horizontal alignment was popped (every candidate, real or not).
     const std::vector<std::pair<int, int>>& popped_pairs() const { return popped_pairs_; }
+    bool has_step_changes() const {
+        return !low_->removed_steps().empty() || !low_->added_steps().empty() ||
+               !right_->removed_steps().empty() || !right_->added_steps().empty();
+    }
+    // With fixed steps, a horizontal alignment can change which opposite step
+    // holds a contact's height only if both vertices are extremal on opposite sides.
+    bool is_cross_alignment(int a, int b) const {
+        return (low_->is_extremal(a) && right_->is_extremal(b)) ||
+               (low_->is_extremal(b) && right_->is_extremal(a));
+    }
+    bool has_cross_alignment() const {
+        return std::any_of(popped_pairs_.begin(), popped_pairs_.end(), [&](const auto& pair) {
+            return is_cross_alignment(pair.first, pair.second);
+        });
+    }
     void clear_changes() {
         low_->clear_changes();
         right_->clear_changes();

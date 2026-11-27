@@ -47,7 +47,8 @@ struct LocalMaxB {
 
 class TypeB1 {
    public:
-    TypeB1(const EventMap& M, int u, bool recompute = false) : M_(M), P_(M.polygon()), u_(u) {
+    TypeB1(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
+        : M_(M), P_(M.polygon()), u_(u), stats_(stats) {
         if (!recompute) {
             incremental();
             return;
@@ -66,6 +67,7 @@ class TypeB1 {
         for (const auto& [key, iv] : feasible)
             for (const auto& [a, b] : iv.v)
                 if (a < b) maxima_on(std::get<0>(key), std::get<1>(key), std::get<2>(key), a, b);
+        if (stats_) stats_->record_rotation(ds);
     }
     const std::vector<LocalMaxB>& maxima() const { return out_; }
     // Windows of a candidate split by the bottom-right corner reaching an oblique edge.
@@ -88,12 +90,10 @@ class TypeB1 {
     // The candidate of tip q, read from the staircases at orientation s (between events).
     Cand candidate(const DoubleStaircase& ds, int q, const Angle& s) const {
         Cand c;
-        if (q < 0 || !P_.is_reflex(q) || !ds.low().is_extremal(q)) return c;
-        const FieldValue qy = local_at(P_.vertex(q), s).y;
-        std::optional<Step> st;
-        for (const Step& x : ds.low().steps_with_lower_end_in(qy, qy, &s))
-            if (x.b == q) st = x;
+        if (q < 0 || !P_.is_reflex(q)) return c;
+        const auto st = ds.low().step_ending_at(q);
         if (!st || st->oblique >= 0 || st->a < 0 || !P_.is_reflex(st->a)) return c;
+        const FieldValue qy = local_at(P_.vertex(q), s).y;
         const Angle s2 = DoubleStaircase::to_right(s);
         const auto rs = ds.right().step_at_x(qy, &s2);
         if (!rs || rs->b < 0 || !P_.is_reflex(rs->b)) return c;
@@ -111,6 +111,7 @@ class TypeB1 {
         return corner_on_line(frac(V.X), frac(Q.Y), E1, E2);
     }
     bool feasible_after(int q, const Cand& c, const Angle& th) const {
+        SweepTimer timer(stats_ ? &stats_->sign_seconds : nullptr);
         return c.o < 0 || sign_after(cut_poly(q, c, th.q), th.t) >= 0;
     }
     // The first corner cut of candidate c strictly after th and before the end of I.
@@ -119,7 +120,7 @@ class TypeB1 {
         for (int k = th.q; k <= end.q; ++k) {
             const Poly g = cut_poly(q, c, k);
             if (g.size() < 2) continue;
-            for (const auto& r : RealRoot::real_roots(g)) {
+            for (const auto& r : isolate_condition_roots(g, stats_)) {
                 const Angle a(k, r);
                 if (r < RealRoot(Rational(0)) || !(a > th)) continue;
                 if (a < end) return a;
@@ -150,6 +151,10 @@ class TypeB1 {
     // The candidate of q from now on is `fresh` (just after th).
     void transition(int q, Cand fresh, const Angle& th, const Angle& end, std::map<int, Cand>& cand, CutQueue& cuts) {
         ++reevaluations_;
+        if (stats_) {
+            ++stats_->evaluations;
+            stats_->generated += fresh.valid;
+        }
         Cand& c = cand[q];
         if (c.valid && fresh.valid && c.p == fresh.p && c.v == fresh.v) {
             if (c.o != fresh.o) {
@@ -193,6 +198,10 @@ class TypeB1 {
                     cuts.erase(cuts.begin());
                     Cand& c = cand[q];
                     c.cut.reset();
+                    if (stats_) {
+                        ++stats_->updates[ConditionCut];
+                        ++stats_->evaluations;
+                    }
                     refeasible(q, c, th);
                     schedule(c, q, th, end, cuts);
                 }
@@ -201,12 +210,22 @@ class TypeB1 {
             if (!nd) break;
             const Angle th = *nd;
             while (ds.peek() && *ds.peek() == th) ds.process_next();
+            const bool step_changes = ds.has_step_changes();
+            if (!step_changes && !ds.has_cross_alignment()) {
+                ds.clear_changes();
+                continue;
+            }
             const Angle s = sample_after(th);
             std::set<int> affected;
+            std::array<std::set<int>, ConditionCut> sources;
+            auto mark = [&](int q, UpdateSource source) {
+                affected.insert(q);
+                if (stats_) sources[source].insert(q);
+            };
             // Changes of S_theta(u): the lower ends of the steps removed and added.
             for (const auto* log : {&ds.low().removed_steps(), &ds.low().added_steps()})
                 for (const Step& st : *log)
-                    if (st.b >= 0) affected.insert(st.b);
+                    if (st.b >= 0) mark(st.b, LowStep);
             // Changes of S_{theta+pi/2}(u): the tips of S_theta(u) in the height range the changed
             // steps span. That staircase's x is C_theta's y; its left foot is delta-bar(u), its
             // lowest point (shared with S_theta(u)), and its down foot is the foot of u's
@@ -228,19 +247,24 @@ class TypeB1 {
                     const FieldValue a = to_bottom ? ds.low().position_at(MaintainedStaircase::D, s).y : (lo ? *lo : ulo);
                     const FieldValue b = to_top || !hi ? ulo : *hi;
                     for (const Step& st : ds.low().steps_with_lower_end_in(a, b, &s))
-                        if (st.b >= 0) affected.insert(st.b);
+                        if (st.b >= 0) mark(st.b, RightStep);
                 }
             }
             // Double staircase alignments: f(q) may change for either vertex.
+            // When changes coincide, the step logs also cover contacts that just left.
             for (const auto& [a, b] : ds.popped_pairs()) {
-                affected.insert(a);
-                affected.insert(b);
+                if (!step_changes && !ds.is_cross_alignment(a, b)) continue;
+                for (int w : {a, b})
+                    if (P_.is_reflex(w) && ds.low().is_extremal(w)) mark(w, PoppedPair);
             }
+            if (stats_)
+                for (size_t i = 0; i < sources.size(); ++i) stats_->updates[i] += sources[i].size();
             ds.clear_changes();
             for (int q : affected) transition(q, candidate(ds, q, s), th, end, cand, cuts);
         }
         for (auto& [q, c] : cand)
             if (c.valid && c.feasible) close(q, c, c.since, end);
+        if (stats_) stats_->record_rotation(ds);
     }
 
     // ---- recompute ----
@@ -256,8 +280,10 @@ class TypeB1 {
             const auto rs = ds.right().step_at_x(local_at(P_.vertex(q), s).y, &s2);
             if (!rs || rs->b < 0 || !P_.is_reflex(rs->b)) continue;
             const int v = rs->b, o = rs->oblique;
+            if (stats_) ++stats_->generated;
             auto& iv = feasible[{p, q, v}];
             if (o < 0) {
+                if (stats_) ++stats_->evaluations;
                 iv.add(a, b);
                 continue;
             }
@@ -273,11 +299,13 @@ class TypeB1 {
                 const Poly cross = corner_on_line(frac(V.X), frac(Q.Y), E1, E2);
                 std::vector<RealRoot> cuts{lo};
                 if (cross.size() >= 2)
-                    for (const auto& r : RealRoot::real_roots(cross))
+                    for (const auto& r : isolate_condition_roots(cross, stats_))
                         if (r > lo && (!last || r < b.t)) cuts.push_back(r);
                 if (cuts.size() > 1) ++corner_cuts_;
                 for (size_t i = 0; i < cuts.size(); ++i) {
                     const bool tail = i + 1 == cuts.size();
+                    SweepTimer timer(stats_ ? &stats_->sign_seconds : nullptr);
+                    if (stats_) ++stats_->evaluations;
                     const Rational x = tail ? (last ? rational_between(cuts[i], b.t) : b_detail::rational_above(cuts[i]))
                                             : rational_between(cuts[i], cuts[i + 1]);
                     if (sgn(b_detail::eval_poly(cross, x)) < 0) continue;
@@ -291,6 +319,7 @@ class TypeB1 {
 
     // Local maxima of the area of [p_x, v_x] x [q_y, u_y] over the closed interval [a, b].
     void maxima_on(int p, int q, int v, const Angle& a, const Angle& b) {
+        SweepTimer timer(stats_ ? &stats_->maxima_seconds : nullptr);
         auto area = [&](int qq) {
             const int c = ((qq % 4) + 4) % 4;
             const LocalLin Pl = local_lin(P_.vertex(p), c), Ql = local_lin(P_.vertex(q), c);
@@ -325,6 +354,7 @@ class TypeB1 {
     const EventMap& M_;
     const prs::SimplePolygon& P_;
     int u_;
+    SweepStats* stats_;
     std::vector<LocalMaxB> out_;
     long corner_cuts_ = 0;
     long reevaluations_ = 0;
@@ -360,12 +390,12 @@ struct LocalMaxB2 {
 
 class TypeB2 {
    public:
-    TypeB2(const EventMap& M, int u, bool recompute = false) : P_(M.polygon()), u_(u) {
+    TypeB2(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr) : P_(M.polygon()), u_(u) {
         const FamilyEngine engine(M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
             generate(ds, s, out);
         }, [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) {
             update(ds, s, changes);
-        }, recompute);
+        }, recompute, stats);
         for (const auto& m : engine.maxima()) {
             const auto& id = m.id;
             out_.push_back({id[0], u, id[1], id[2], id[3], id[4], m.th, m.area, m.endpoint});
@@ -413,13 +443,16 @@ class TypeB2 {
     void from_low(const DoubleStaircase& ds, const Step& st, const Angle& s, std::vector<Family>& out) const {
         const int p = st.a, q = st.b;
         if (!reflex(q)) return;
+        // An oblique edge ending at q would put q at the corner (type B3).
+        const bool kind0 = st.oblique >= 0 && st.oblique != P_.prev(q);
+        const bool kind2 = st.oblique < 0 && reflex(p);
+        if (!kind0 && !kind2) return;
         const Angle s2 = DoubleStaircase::to_right(s);
         const auto rs = ds.right().step_at_x(local_at(P_.vertex(q), s).y, &s2);
         if (!rs) return;
-        // An oblique edge ending at q would put q at the corner (type B3).
-        if (st.oblique >= 0 && st.oblique != P_.prev(q) && reflex(rs->b))
+        if (kind0 && reflex(rs->b))
             out.push_back(family({0, -1, q, rs->b, st.oblique, rs->oblique}));
-        if (st.oblique < 0 && reflex(p) && rs->b == MaintainedStaircase::D)
+        if (kind2 && rs->b == MaintainedStaircase::D)
             out.push_back(family({2, p, q, -1, ds.right().down_edge(), rs->oblique}));
     }
 
@@ -438,6 +471,11 @@ class TypeB2 {
 
     void update(const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) const {
         std::set<int> low, right;
+        std::array<std::set<std::pair<StaircaseSide, int>>, ConditionCut> sources;
+        auto mark = [&](StaircaseSide side, int q, UpdateSource source) {
+            (side == StaircaseSide::Low ? low : right).insert(q);
+            if (changes.stats) sources[source].emplace(side, q);
+        };
         const Angle s2 = DoubleStaircase::to_right(s);
         auto heights = [&](const Step& st, StaircaseSide side) {
             auto height = [&](int w) {
@@ -451,24 +489,29 @@ class TypeB2 {
         // A change on either side can change the step holding the opposite contact's height.
         for (const auto* log : {&ds.low().removed_steps(), &ds.low().added_steps()})
             for (const Step& step : *log) {
-                if (reflex(step.b)) low.insert(step.b);
+                if (reflex(step.b)) mark(StaircaseSide::Low, step.b, LowStep);
                 const auto [lo, hi] = heights(step, StaircaseSide::Low);
                 for (const Step& rs : ds.right().steps_with_start_in_x(lo, hi, &s2))
-                    if (reflex(rs.a)) right.insert(rs.a);
+                    if (reflex(rs.a)) mark(StaircaseSide::Right, rs.a, LowStep);
             }
         for (const auto* log : {&ds.right().removed_steps(), &ds.right().added_steps()})
             for (const Step& step : *log) {
-                if (reflex(step.a)) right.insert(step.a);
+                if (reflex(step.a)) mark(StaircaseSide::Right, step.a, RightStep);
                 const auto [lo, hi] = heights(step, StaircaseSide::Right);
                 for (const Step& ls : ds.low().steps_with_lower_end_in(lo, hi, &s))
-                    if (reflex(ls.b)) low.insert(ls.b);
+                    if (reflex(ls.b)) mark(StaircaseSide::Low, ls.b, RightStep);
             }
-        for (const auto& [a, b] : ds.popped_pairs())
+        const bool step_changes = ds.has_step_changes();
+        for (const auto& [a, b] : ds.popped_pairs()) {
+            if (!step_changes && !ds.is_cross_alignment(a, b)) continue;
             for (int w : {a, b}) {
                 if (!reflex(w)) continue;
-                if (ds.low().is_extremal(w)) low.insert(w);
-                if (ds.right().is_extremal(w)) right.insert(w);
+                if (ds.low().is_extremal(w)) mark(StaircaseSide::Low, w, PoppedPair);
+                if (ds.right().is_extremal(w)) mark(StaircaseSide::Right, w, PoppedPair);
             }
+        }
+        if (changes.stats)
+            for (size_t i = 0; i < sources.size(); ++i) changes.stats->updates[i] += sources[i].size();
         for (int q : low) {
             changes.invalidated.push_back(vertex_anchor(StaircaseSide::Low, q));
             if (auto st = ds.low().step_ending_at(q)) from_low(ds, *st, s, changes.families);
@@ -512,12 +555,12 @@ struct LocalMaxB3 {
 
 class TypeB3 {
    public:
-    TypeB3(const EventMap& M, int u, bool recompute = false) : P_(M.polygon()), u_(u) {
+    TypeB3(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr) : P_(M.polygon()), u_(u) {
         const FamilyEngine engine(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
             generate(ds, out);
         }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
             update(ds, changes);
-        }, recompute);
+        }, recompute, stats);
         for (const auto& m : engine.maxima())
             out_.push_back({u, m.id[0], m.id[1], m.id[2], m.th, m.area, m.endpoint});
     }
@@ -583,12 +626,15 @@ class TypeB3 {
         }
         // Height alignments are conditions of the pair itself. Only a changed step or vertex
         // needs new pairs, including the ones that were absent before this event.
+        const size_t start = changes.families.size();
         if (!changed_low_segments.empty() || !new_vertices.empty()) {
             for (const Step& rs : ds.right().steps()) {
                 for (const Step& ls : changed_low_segments) pair(ds, ls, -1, rs, changes.families);
                 for (const Step& ls : new_vertices) pair(ds, ls, ls.b, rs, changes.families);
             }
         }
+        changes.count_generated(LowStep, start);
+        const size_t after_low = changes.families.size();
         if (!changed_right.empty()) {
             for (const Step& ls : ds.low().steps()) {
                 const bool midpoint = ls.oblique >= 0 && low.step_starts.count(ls.a) == 0;
@@ -599,6 +645,7 @@ class TypeB3 {
                 }
             }
         }
+        changes.count_generated(RightStep, after_low);
     }
 
     const prs::SimplePolygon& P_;

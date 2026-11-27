@@ -40,12 +40,12 @@ enum Id { C1 = 31, C2 = 32, C3 = 33, D1 = 41, D2 = 42 };
 
 class TypeC {
    public:
-    TypeC(const EventMap& M, int u, bool recompute = false)
+    TypeC(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
         : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
               generate(ds, s, out);
           }, [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) {
               update(ds, s, changes);
-          }, recompute) {}
+          }, recompute, stats) {}
     const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
 
    private:
@@ -152,9 +152,11 @@ class TypeC {
     }
 
     void update(const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) const {
+        const size_t start = changes.families.size();
         if (any_step_changed(ds.right(), [](const Step& st) { return st.b == Step::down_foot; })) {
             changes.invalidated.push_back(last_step_anchor(StaircaseSide::Right));
             generate(ds, s, changes.families);
+            changes.count_generated(RightStep, start);
             return;
         }
 
@@ -172,22 +174,30 @@ class TypeC {
         }
 
         const Step rl = ds.right().step_ending_at(Step::down_foot).value();
-        bool refresh_right = false;
+        bool low_at_contact = false, pair_at_contact = false;
         if (rl.a >= 0 && P_.is_reflex(rl.a) && rl.oblique < 0) {
             const auto y = local_at(P_.vertex(rl.a), s).y;
-            refresh_right = any_step_changed(ds.low(), [&](const Step& st) {
+            low_at_contact = any_step_changed(ds.low(), [&](const Step& st) {
                 const auto a = ds.low().position_at(st.a, s).y;
                 const auto b = ds.low().position_at(st.b, s).y;
                 return (b <= y && y <= a) || (a <= y && y <= b);
             });
             for (const auto& [a, b] : ds.popped_pairs())
                 if ((a == rl.a && ds.low().is_extremal(b)) || (b == rl.a && ds.low().is_extremal(a)))
-                    refresh_right = true;
-            if (refresh_right) changes.invalidated.push_back(vertex_anchor(StaircaseSide::Right, rl.a));
+                    pair_at_contact = true;
+            if (low_at_contact || pair_at_contact)
+                changes.invalidated.push_back(vertex_anchor(StaircaseSide::Right, rl.a));
         }
 
+        const bool refresh_right = low_at_contact || pair_at_contact;
         if (!steps.empty() || !vertices.empty() || refresh_right)
             generate_selected(ds, s, steps, vertices, refresh_right, changes.families);
+        if (changes.stats)
+            for (size_t i = start; i < changes.families.size(); ++i) {
+                const bool right_contact = changes.families[i].anchors.front().side == StaircaseSide::Right;
+                if (!right_contact || low_at_contact) ++changes.stats->updates[LowStep];
+                if (right_contact && pair_at_contact) ++changes.stats->updates[PoppedPair];
+            }
     }
 
     const prs::SimplePolygon& P_;
@@ -197,12 +207,12 @@ class TypeC {
 
 class TypeD {
    public:
-    TypeD(const EventMap& M, int u, bool recompute = false)
+    TypeD(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
         : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
               generate(ds, out);
           }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
               update(ds, changes);
-          }, recompute) {}
+          }, recompute, stats) {}
     const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
 
    private:
@@ -259,7 +269,12 @@ class TypeD {
             changes.invalidated.push_back({StaircaseSide::Low, FamilyAnchor::Kind::Step, Step::left_foot});
         if (any_step_changed(ds.right(), [](const Step& st) { return st.b == Step::down_foot; }))
             changes.invalidated.push_back(last_step_anchor(StaircaseSide::Right));
-        if (!changes.invalidated.empty()) generate(ds, changes.families);
+        if (!changes.invalidated.empty()) {
+            const size_t start = changes.families.size();
+            generate(ds, changes.families);
+            for (const auto& anchor : changes.invalidated)
+                changes.count_generated(anchor.side == StaircaseSide::Low ? LowStep : RightStep, start);
+        }
     }
 
     const prs::SimplePolygon& P_;
@@ -281,12 +296,12 @@ class TypeD {
 // E is its own mirror image.
 class TypeE {
    public:
-    TypeE(const EventMap& M, int u, bool recompute = false)
+    TypeE(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
         : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
               generate(ds, out);
           }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
               update(ds, changes);
-          }, recompute) {}
+          }, recompute, stats) {}
     const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
 
    private:
@@ -439,7 +454,10 @@ class TypeE {
         const StaircaseChanges low(ds.low()), right(ds.right());
         const Items fresh_low = changed_items(ds.low(), StaircaseSide::Low, low, changes);
         const Items fresh_right = changed_items(ds.right(), StaircaseSide::Right, right, changes);
+        const size_t start = changes.families.size();
         if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right()), changes.families);
+        changes.count_generated(LowStep, start);
+        const size_t after_low = changes.families.size();
         if (!fresh_right.empty()) {
             auto unchanged_low = items(ds.low());
             auto& segments = unchanged_low.segments;
@@ -452,6 +470,7 @@ class TypeE {
             }), vertices.end());
             generate_selected(ds, unchanged_low, fresh_right, changes.families);
         }
+        changes.count_generated(RightStep, after_low);
     }
 
     const prs::SimplePolygon& P_;

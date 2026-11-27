@@ -31,6 +31,7 @@
 
 #include "choi/algebraic.hpp"
 #include "choi/rotation.hpp"
+#include "choi/sweep_stats.hpp"
 #include "prs/ray_shooter.hpp"
 
 #include <algorithm>
@@ -300,8 +301,13 @@ class TypeF {
 
     // Maximal configurations (Theta_Z, feasible) and BCs with a cc on an end vertex
     // (feasible) of Z over the full turn.
-    std::vector<FCandidate> evaluate(const FDS& Z) const {
+    std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr) const {
         std::vector<FCandidate> out;
+        auto valid = [&](int q, const RealRoot& t) {
+            const SweepTimer timer(stats ? &stats->sign_seconds : nullptr);
+            if (stats) ++stats->evaluations;
+            return feasible(Z, q, t) && active(Z, q, t);
+        };
         for (int q = 0; q < 4; ++q) {
             const Frac A = area(Z, q);
             const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
@@ -309,12 +315,12 @@ class TypeF {
                 for (const auto& x : roots_in_quadrant(g, q)) {
                     if (x.t == RealRoot(Rational(0))) continue;  // a chart boundary: measure zero
                     if (!(sign_before(g, x.t) > 0 && sign_after(g, x.t) < 0)) continue;
-                    if (!feasible(Z, q, x.t) || !active(Z, q, x.t)) continue;
+                    if (!valid(q, x.t)) continue;
                     out.push_back({Z, x, value_at(A, x.t).to_root(), false});
                 }
             for (const Poly& p : bc_polys(Z, q))
-                for (const auto& x : roots_in_quadrant(p, q)) {
-                    if (!feasible(Z, q, x.t) || !active(Z, q, x.t)) continue;
+                for (const auto& x : isolate_condition_angles(p, q, stats)) {
+                    if (!valid(q, x.t)) continue;
                     out.push_back({Z, x, value_at(A, x.t).to_root(), true});
                 }
         }
@@ -391,7 +397,7 @@ class TypeF {
         return v;
     }
 
-    std::vector<FCandidate> run() {
+    std::vector<FCandidate> run(SweepStats* stats = nullptr) {
         // Leftward and rightward foot edges of every vertex.
         std::vector<Pieces> left(n_), right(n_);
         for (int u = 0; u < n_; ++u) {
@@ -548,7 +554,7 @@ class TypeF {
         stats_.ds = static_cast<long>(found.size());
         std::vector<FCandidate> out;
         for (const FDS& Z : found)
-            for (auto& c : evaluate(Z)) out.push_back(std::move(c));
+            for (auto& c : evaluate(Z, stats)) out.push_back(std::move(c));
         return out;
     }
     const Stats& stats() const { return stats_; }

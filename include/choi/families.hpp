@@ -7,7 +7,7 @@
 // invalidates changed supports and advances feasible intervals at their condition roots.
 #pragma once
 
-#include "choi/double_staircase.hpp"
+#include "choi/sweep_stats.hpp"
 
 #include <functional>
 #include <map>
@@ -142,6 +142,11 @@ struct Family {
 struct FamilyChanges {
     std::vector<FamilyAnchor> invalidated;
     std::vector<Family> families;
+    SweepStats* stats = nullptr;
+
+    void count_generated(UpdateSource source, size_t start) const {
+        if (stats) stats->updates[source] += families.size() - start;
+    }
 };
 
 template <class Predicate>
@@ -205,14 +210,14 @@ struct Charts {
 class FamilyEngine {
    public:
     using Generator = std::function<void(const DoubleStaircase&, const Angle& sample, std::vector<Family>&)>;
+    // Update after step changes or horizontal alignments of opposite extremal vertices.
     using Updater = std::function<void(const DoubleStaircase&, const Angle& sample, FamilyChanges&)>;
-    FamilyEngine(const EventMap& M, int u, const Generator& gen, const Updater& update = {}, bool recompute = false) {
+    FamilyEngine(const EventMap& M, int u, const Generator& gen, const Updater& update = {}, bool recompute = false,
+                 SweepStats* stats = nullptr) : stats_(stats) {
         DoubleStaircase ds(M, u);
-        if (update && !recompute) {
-            incremental(ds, gen, update);
-            return;
-        }
-        recompute_windows(ds, gen);
+        if (update && !recompute) incremental(ds, gen, update);
+        else recompute_windows(ds, gen);
+        if (stats_) stats_->record_rotation(ds);
     }
     const std::vector<LocalMaxF>& maxima() const { return out_; }
 
@@ -270,6 +275,10 @@ class FamilyEngine {
                 const auto it = by_anchor_.find(anchor);
                 if (it != by_anchor_.end()) removed.insert(it->second.begin(), it->second.end());
             }
+            if (engine_.stats_) {
+                engine_.stats_->anchor_fanout += removed.size();
+                engine_.stats_->generated += changes.families.size();
+            }
             for (const Support& key : removed) erase(key);
             for (Family& family : changes.families) insert(std::move(family), at);
 
@@ -278,6 +287,7 @@ class FamilyEngine {
                 const auto& key = event.value().second;
                 Active& current = active_.at(key);
                 ++current.next;
+                if (engine_.stats_) ++engine_.stats_->updates[ConditionCut];
                 evaluate(current, at);
                 schedule(key, current);
             }
@@ -313,9 +323,15 @@ class FamilyEngine {
 
         void evaluate(Active& active, const Angle& at) {
             const auto& conds = active.conditions[static_cast<size_t>(at.q - active.first_chart)];
-            const bool feasible = std::all_of(conds.begin(), conds.end(), [&](const Poly& g) {
-                return sign_after(g, at.t) >= 0;
-            });
+            SweepStats* stats = engine_.stats_;
+            bool feasible;
+            {
+                SweepTimer timer(stats ? &stats->sign_seconds : nullptr);
+                if (stats) ++stats->evaluations;
+                feasible = std::all_of(conds.begin(), conds.end(), [&](const Poly& g) {
+                    return sign_after(g, at.t) >= 0;
+                });
+            }
             if (feasible == active.feasible) return;
             auto& change = changes_[active.family.id];
             if (feasible) {
@@ -356,7 +372,7 @@ class FamilyEngine {
                 auto conds = active.family.conditions(q);
                 for (Poly& cond : conds) {
                     cond = trim(std::move(cond));
-                    for (const Angle& root : roots_in_quadrant(cond, q))
+                    for (const auto& root : isolate_condition_angles(cond, q, engine_.stats_))
                         if (at < root && root < end_) active.cuts.push_back(root);
                 }
                 active.conditions.push_back(std::move(conds));
@@ -396,8 +412,10 @@ class FamilyEngine {
             if (!structural) break;
             while (ds.peek() && *ds.peek() == *structural) ds.process_next();
             FamilyChanges changes;
-            update(ds, sample_after(*structural), changes);
-            sweep.apply(std::move(changes), *structural);
+            changes.stats = stats_;
+            const bool update_families = ds.has_step_changes() || ds.has_cross_alignment();
+            if (update_families) update(ds, sample_after(*structural), changes);
+            if (update_families || (cut && *cut == *structural)) sweep.apply(std::move(changes), *structural);
             ds.clear_changes();
         }
         sweep.finish();
@@ -406,6 +424,7 @@ class FamilyEngine {
     void window(const DoubleStaircase& ds, const Angle& a, const Angle& b, const Generator& gen) {
         std::vector<Family> found;
         gen(ds, angle_between(a, b), found);
+        if (stats_) stats_->generated += found.size();
         for (const Family& f : found) {
             b_detail::Intervals iv;
             for (int qq = a.q; qq <= b.q; ++qq) {
@@ -417,13 +436,15 @@ class FamilyEngine {
                 for (const Poly& g0 : conds) {
                     const Poly g = trim(g0);
                     if (g.size() >= 2)
-                        for (const auto& r : RealRoot::real_roots(g))
+                        for (const auto& r : isolate_condition_roots(g, stats_))
                             if (r > lo && (!last || r < b.t)) cuts.push_back(r);
                 }
                 std::sort(cuts.begin(), cuts.end());
                 cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
                 for (size_t i = 0; i < cuts.size(); ++i) {
                     const bool tail = i + 1 == cuts.size();
+                    SweepTimer timer(stats_ ? &stats_->sign_seconds : nullptr);
+                    if (stats_) ++stats_->evaluations;
                     const Rational x = tail ? (last ? rational_between(cuts[i], b.t) : b_detail::rational_above(cuts[i]))
                                             : rational_between(cuts[i], cuts[i + 1]);
                     bool ok = true;
@@ -448,6 +469,7 @@ class FamilyEngine {
         return reduced(Frac{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}});
     }
     void maxima_on(const Family& f, const Angle& a, const Angle& b) {
+        SweepTimer timer(stats_ ? &stats_->maxima_seconds : nullptr);
         auto push = [&](int qq, const RealRoot& t, bool endpoint) {
             const auto r = sides(f, qq);
             // A limit where a side is undefined (an edge holding a foot turns parallel to the top
@@ -474,6 +496,7 @@ class FamilyEngine {
         }
     }
 
+    SweepStats* stats_;
     std::map<std::vector<int>, Family> families_;
     std::map<std::vector<int>, b_detail::Intervals> feasible_;
     std::vector<LocalMaxF> out_;

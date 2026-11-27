@@ -52,6 +52,8 @@ if(CHOI_BUILD_TESTS)
     add_executable(experiment_largest tests/experiment_largest.cpp)
     target_link_libraries(experiment_largest PRIVATE choi::choi)
     target_include_directories(experiment_largest PRIVATE ${PRS_SOURCE_DIR}/tests)
+    add_executable(experiment_assembly tests/experiment_assembly.cpp)
+    target_link_libraries(experiment_assembly PRIVATE choi::choi)
     # Experiments on the staircase construction, separate from the suite.
     add_executable(experiment_staircase_traversal tests/test_staircase_traversal.cpp)
     target_link_libraries(experiment_staircase_traversal PRIVATE choi::choi)
