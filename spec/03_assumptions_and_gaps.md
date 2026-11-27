@@ -308,6 +308,38 @@ which is not a key of the steps, so each step carries an order label.
   with 62-bit and 20-bit labels, order checked against a list after every operation, 0.2
   to 0.3 relabels per insertion, and exhaustion reported.
 
+**Lemmas 6 and 7, checked on the larger polygons (2026-11-27).** `test_maintained_staircase`
+watches every oblique edge that leaves a step (a, b), a a vertex, by a step event, and
+checks how it comes back. Results, default run / stress run:
+
+| | default | stress |
+|---|---|---|
+| left as in the proof (the oblique segment shrinks to a hinge inside P) | 140 | 229 |
+| left together with an endpoint vertex leaving at the same event | 169 | 214 |
+| came back after a rose above u (as the lemma allows) | 28 | 31 |
+| came back after a ray event in between | 6 | 2 |
+| came back otherwise (reported as a failure) | 0 | 0 |
+
+Two departures from the paper's text:
+1. **Edges leaving with an endpoint.** The proof claims an edge leaves a step only by
+   shrinking to a hinge, and that "for the other types of step events, e remains". That is
+   false: when eta(delta-bar(u)) meets the last tip b, the oblique segment of (b,
+   delta-bar(u)) is b's own edge and shrinks to b as b leaves. Example: polygon 101 of the
+   default run, u = 8, edge 15 at 2.158; it comes back with vertex 15 at 2.277. This is
+   more common than the proof's case.
+2. **Edges back after a ray event, before a rises above u.** This contradicts the lemma
+   as stated. The proof follows the boundary chain between the ends of one step, and a
+   shift event replaces that step. Example: stress polygon 108, u = 11. Edge 18 leaves the
+   last step (16, delta-bar(u)) by its hinge at 2.0106. A delta(u) ray event makes (16, 5)
+   at 2.0244. Its hinge crosses edge 18 at 2.0877.
+
+The form that holds on both corpora is "Lemma 6 between ray events". It would give Lemma
+7's O(n^2) count of oblique appearances if each of the O(n) ray events lets only O(n) edges
+come back. We have not proved that, and the paper does not address it, so the bound is
+observed here, not proved. Lemma 7 measured, maximum per rotation:
+- events: at most 0.16 n^2, falling as n grows (0.07 at n = 28);
+- ray events: at most 1.3 n.
+
 **Coincident events (A4, decision D1(a)).** The queue used to break ties at one orientation
 by source and index, silently. The paper's general position (no three vertices collinear)
 does not prevent two independent events of one staircase from coinciding:

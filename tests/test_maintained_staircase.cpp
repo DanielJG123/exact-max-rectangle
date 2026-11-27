@@ -15,10 +15,13 @@
 
 #include <chrono>
 #include <iostream>
+#include <map>
+#include <set>
 
 using choi::Angle;
 using choi::Rational;
 using choi::RealRoot;
+using choi::Dir;
 
 static long failures = 0, checks = 0;
 static bool check(bool ok, const std::string& what) {
@@ -124,6 +127,11 @@ int main(int argc, char** argv) {
     // catalogue is too expensive here (its foot-based family is O(n^3) per vertex), so the
     // maintained staircase is compared at a rational orientation after every popped
     // candidate, i.e. between every two consecutive queue orientations.
+    long lemma6_as_proof = 0, lemma6_with_vertex = 0, lemma6_foot = 0, lemma6_after_rise = 0, lemma6_after_ray = 0;
+    struct Counts {
+        long rotations = 0, max_events = 0, max_ray = 0;
+    };
+    std::map<int, Counts> lemma7;  // per vertex count n (Lemma 7: O(n^2) events, O(n) ray events)
     const int large = argc > 4 ? std::atoi(argv[4]) : 12;
     const int base = argc > 5 ? std::atoi(argv[5]) : 14;  // vertex count of the smallest large star
     for (int s = 0; s < large; ++s) {
@@ -143,6 +151,35 @@ int main(int argc, char** argv) {
                 ++rotations;
                 Angle prev = ms.start();
                 bool ok = true;
+                // Lemma 6: an edge that leaves a step (a, b) by a step event does not appear on the
+                // staircase again until a_y has become larger than u_y. Checked in the form the test
+                // corpora support (spec/03 3.6): such an edge comes back only after a has risen above
+                // u, or after a ray event (whose shift events replace steps, so the step the proof
+                // follows no longer exists). Edges are also counted by how they leave: as in the
+                // proof (the oblique segment shrinks to a hinge inside P), or together with an
+                // endpoint vertex that leaves the staircase at the same event, a case the proof does
+                // not cover.
+                struct Watch {
+                    int a;     // upper end of the step it left
+                    Angle th;  // when it left
+                };
+                std::map<int, Watch> watch;
+                Angle last_ray = ms.start();  // orientation of the last ray event
+                auto obliques = [&] {
+                    std::map<int, int> m;  // oblique edge -> upper end of its step
+                    for (const auto& st : ms.steps())
+                        if (st.oblique >= 0) m[st.oblique] = st.a;
+                    return m;
+                };
+                // Vertex a crosses u's horizontal line at some orientation in (from, to].
+                auto crosses = [&](int a, const Angle& from, const Angle& to) {
+                    for (Dir d : {Dir::PlusX, Dir::MinusX}) {
+                        const Angle h = choi::alignment_angle(P.vertex(u), P.vertex(a), d);
+                        for (int k = from.q / 4 - 1; k <= to.q / 4 + 1; ++k)
+                            if (h.shifted(k) > from && h.shifted(k) <= to) return true;
+                    }
+                    return false;
+                };
                 while (ok) {
                     const auto nxt = ms.peek();
                     const Angle until = nxt ? *nxt : ms.end();
@@ -158,9 +195,55 @@ int main(int argc, char** argv) {
                     }
                     if (!nxt) break;
                     prev = until;
+                    const auto before = obliques();
+                    std::set<int> ext_before;
+                    for (const auto& st : ms.steps())
+                        for (int w : {st.a, st.b})
+                            if (w >= 0) ext_before.insert(w);
                     while (ms.peek() && *ms.peek() == until) ms.process_next();
+                    if (ms.events().empty() || ms.events().back() != until) continue;
+                    const auto after = obliques();
+                    const int src = ms.last_change_source();
+                    const bool ray_event = src == MS::RayEta || src == MS::RayDelta;
+                    for (const auto& [e, a] : after) {
+                        if (before.count(e)) continue;
+                        auto w = watch.find(e);
+                        if (w == watch.end()) continue;
+                        if (crosses(w->second.a, w->second.th, until)) {
+                            ++lemma6_after_rise;
+                        } else if (ray_event || last_ray > w->second.th) {
+                            ++lemma6_after_ray;
+                        } else {
+                            ok = check(false, where + ": edge " + std::to_string(e) + " left a step with upper end " +
+                                                  std::to_string(w->second.a) + " at " +
+                                                  std::to_string(w->second.th.approx()) + " and reappeared at " +
+                                                  std::to_string(until.approx()) + " by " + MS::src_name(src) +
+                                                  ", before that vertex rose above u and with no ray event between "
+                                                  "(Lemma 6)") &&
+                                 ok;
+                        }
+                        watch.erase(w);
+                    }
+                    if (ray_event) {
+                        last_ray = until;
+                        continue;
+                    }
+                    for (const auto& [e, a] : before) {
+                        if (after.count(e)) continue;
+                        bool with_vertex = false;  // an endpoint of e left the staircase at this event
+                        for (int w : {e, P.next(e)})
+                            if (ext_before.count(w) && !ms.is_extremal(w)) with_vertex = true;
+                        ++(with_vertex ? lemma6_with_vertex : lemma6_as_proof);
+                        if (a >= 0) watch[e] = {a, until};
+                        else ++lemma6_foot;  // upper end eta-bar(u): the lemma is about a vertex
+                    }
                 }
                 events += static_cast<long>(ms.events().size());
+                const long ray = ms.stats().accepted[MS::RayEta] + ms.stats().accepted[MS::RayDelta];
+                const long ev = static_cast<long>(ms.events().size());
+                if (ev > lemma7[n].max_events) lemma7[n].max_events = ev;
+                if (ray > lemma7[n].max_ray) lemma7[n].max_ray = ray;
+                ++lemma7[n].rotations;
                 accumulate(total, ms.stats());
             } catch (const std::exception& e) {
                 check(false, where + ": " + e.what());
@@ -180,6 +263,17 @@ int main(int argc, char** argv) {
     std::cout << "foot hinge edges queried: binary search on V(v) " << total.hinge_by_visibility
               << ", ray shooting from a foot " << total.hinge_by_ray_shooting << "\n";
     std::cout << "tree order labels relabelled: " << total.relabelled << "\n";
+    std::cout << "Lemma 6 (larger polygons): edges leaving a step by a step event: " << lemma6_as_proof
+              << " as in its proof (shrinking to a hinge), " << lemma6_with_vertex
+              << " together with an endpoint vertex; " << lemma6_foot
+              << " of these from a step whose upper end is the foot (not watched)\n";
+    std::cout << "  reappearances: after the upper end rose above u " << lemma6_after_rise
+              << ", after a ray event (none otherwise, or a failure is reported) " << lemma6_after_ray << "\n";
+    std::cout << "Lemma 7 (larger polygons), per n: rotations, max events per rotation (/ n^2), max ray events (/ n)\n";
+    for (const auto& [nn, c] : lemma7)
+        std::cout << "  n " << nn << ": " << c.rotations << ", " << c.max_events << " ("
+                  << static_cast<double>(c.max_events) / (nn * nn) << "), " << c.max_ray << " ("
+                  << static_cast<double>(c.max_ray) / nn << ")\n";
     std::cout << "test_maintained_staircase: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

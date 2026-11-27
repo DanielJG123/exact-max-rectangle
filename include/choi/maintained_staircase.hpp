@@ -115,6 +115,8 @@ class MaintainedStaircase {
     const Stats& stats() const { return stats_; }
     // Orientations at which the staircase changed.
     const std::vector<Angle>& events() const { return events_; }
+    // Source (Src) of the last change. One change at most happens per orientation.
+    int last_change_source() const { return last_src_; }
     std::vector<Step> steps() const {
         std::vector<Step> out;
         for (const Node* x : T_) out.push_back({x->a, x->b, x->o});
