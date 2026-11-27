@@ -553,3 +553,82 @@ Five deliberately planted bugs were each caught: the missing 1/(1 + t^2) area fa
 wrong corner on e for B2, dropped breakpoints, the endpoint test reversed, and a wrong
 B3 midpoint. Default run: 7,824 determining sets, 193 local maxima, every pattern
 feasible somewhere, 754,467 checks, 0 failures, about 145 s.
+
+## 3.9 Type B1 (Section 4.4), readings and evidence (2026-11-27)
+
+Implemented in `include/choi/type_b.hpp` (`TypeB1`); tested by `tests/test_type_b1.cpp`
+against the reference of 3.8. Z = {u, p, q, v}: side contacts u top, p left, q bottom, v
+right. Gamma_theta(Z) = [p_x, v_x] x [q_y, u_y].
+
+**Feasibility from the double staircase.** Split the rectangle at u's vertical line.
+- The left half (diagonal u to (p_x, q_y)) lies in P exactly when (p, q) is a type (A)
+  step of S_theta(u): its hinge is the bottom-left corner.
+- The right half (diagonal u to (v_x, q_y)) lies in P exactly when v = f(q) (3.7) and the
+  point (v_x, q_y) is not cut off by the oblique segment of that step of
+  S_{theta+pi/2}(u).
+
+The paper names neither condition:
+- "type (A)": a type (B) step (p, q) gives a cut bottom-left corner, which is B2's case.
+- The bottom-right corner reaching the oblique edge of f(q)'s step is one of B1's breaking
+  configurations (Fig. 2, third B1 panel). Its orientation (a corner on the line of an
+  edge) is not among the events of the queue: not a staircase event of S_theta(u) or
+  S_{theta+pi/2}(u), and not a double staircase event.
+
+We add it as an event of the candidate: the roots of "(v_x, q_y) on the line of the
+oblique edge", O(1) per candidate. On 30 polygons it splits 29 windows, so it is needed.
+p, q and v are reflex (tips); a foot is never a side contact of B1.
+
+**The paper's delegation, and why it is complete.** Section 4.4: "We process only the case
+that q is a tip on S_theta(u), since the other case can be handled when fixing p as an
+upper side contact." A B1 rectangle is a determining set with each of its four contacts on
+top (at theta + k pi/2):
+- from u (and from q, rotated by pi) it is processed while q_x < u_x;
+- from p (and from v) while v_y < p_y.
+
+Neither covers the pinwheel q_x > u_x and v_y > p_y. With the axes turning by theta,
+W = v_x - p_x and H = u_y - q_y satisfy dW/dtheta = v_y - p_y and dH/dtheta = q_x - u_x,
+so
+
+    dA/dtheta = (v_y - p_y) H + W (q_x - u_x).
+
+In a pinwheel both terms are positive. The area strictly increases, so a pinwheel has no
+maximal configuration. Its only possible local maximum is the end of its interval, a
+breaking configuration with a fifth contact:
+- a corner on an edge: then it is also a breaking configuration of type B2 or B3 (or
+  another type), found by that type's procedure;
+- another side contact w on a side: then there is a second B1 family through the
+  rectangle, with w in place of the contact on that side. The rectangle is a local maximum
+  (an LMR) only if it is a maximum of that family too. If that family is not a pinwheel,
+  B1 finds the rectangle there; if it is a pinwheel, its area also increases, and the
+  rectangle is not an LMR.
+
+So the delegation loses no LMR. This is our reading of Choi's argument; the paper does not
+spell it out.
+
+**Intervals J and reported maxima.** For each Z, the maximal closed intervals of
+orientations on which the conditions above hold are its intervals J. Reported:
+- the critical points of the area inside J that are local maxima;
+- the ends of J where the area does not increase into J.
+
+The paper reports both ends of J as breaking configurations. An end where the area
+increases into J is not a local maximum, and leaving it out changes no maximum. An end of
+J where q crosses u's vertical line is a hand-over to another top vertex, not a breaking
+configuration. It is reported if the area does not increase into J: a feasible rectangle,
+harmless for the maximum (25 such ends on 30 polygons).
+
+**This version** recomputes the candidates between every two consecutive events of the
+double staircase, O(n log n) per event. It checks area maximisation and the intervals J.
+The paper's O(1)-per-event detection is the next step and must give the same output.
+
+**Evidence** (`test_type_b1`; the comparison is over all top vertices together, by
+rectangle: contacts, orientation modulo a quarter turn, exact area). 30 polygons
+(notched squares with 1 or 2 notches per side, 12-vertex stars; 163 rotations):
+- 78 reference local maxima: 64 found directly, and 3 found as the same rectangle under
+  other contacts;
+- the other 11 are pinwheel ends, accounted for as above: 5 with a corner contact
+  (another type's), 6 that are not LMRs;
+- reference pinwheel maxima: 14, all interval ends, none interior, as the formula for
+  dA/dtheta requires;
+- 0 failures, 134 s. The suite runs 9 polygons (26 s).
+
+The 5 corner-contact pinwheel ends are to be checked again once B2 and B3 exist.
