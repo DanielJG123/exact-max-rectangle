@@ -324,8 +324,12 @@ Staircase<FT> staircase_by_sweep(const prs::SimplePolygon& P, int u, int quadran
     return S;
 }
 
+// The traversal with V(u) given: the maintained staircase passes the event map's V(u)
+// (Section 4.2 stores it) instead of computing it again. `vis` must be
+// prs::visibility_from_vertex(P, u).
 template <class FT>
-Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const FT& t) {
+Staircase<FT> staircase(const prs::SimplePolygon& P, const prs::VisibilityPolygon& vis, int u, int quadrant,
+                        const FT& t) {
     using LP = LocalPoint<FT>;
     auto pre = detail::prepare(P, u, quadrant, t);
     const LP U = pre.V[u];
@@ -336,8 +340,7 @@ Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const 
     S.down_edge = pre.de;
 
     // The boundary of V(u): u, s_0, ..., s_m counterclockwise. World coordinates do not
-    // depend on theta, so V(u) could be shared by all orientations (the event map stores it).
-    const auto vis = prs::visibility_from_vertex(P, u);
+    // depend on theta, so V(u) is shared by all orientations (the event map stores it).
     const auto& ch = vis.chain;
     const int m = static_cast<int>(ch.size());
     std::vector<LP> L;
@@ -472,6 +475,12 @@ Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const 
         }
     detail::extract_steps(S);
     return S;
+}
+
+// V(u) computed here, in O(n) (Joe and Simpson).
+template <class FT>
+Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const FT& t) {
+    return staircase(P, prs::visibility_from_vertex(P, u), u, quadrant, t);
 }
 
 }  // namespace choi

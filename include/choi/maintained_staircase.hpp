@@ -89,7 +89,7 @@ class MaintainedStaircase {
         if (until && *until < end_) end_ = *until;
         now_ = start_;
         // Initial staircase, just after the start (Lemma 12: "initially we construct S(u)").
-        const auto S0 = staircase(P_, u_, start_.quadrant(), Infinitesimal::after(start_.t.rational_value()));
+        const auto S0 = staircase(P_, M_.V(u_), u_, start_.quadrant(), Infinitesimal::after(start_.t.rational_value()));
         le_ = S0.left_edge;
         de_ = S0.down_edge;
         std::vector<Step> init;
@@ -652,7 +652,7 @@ class MaintainedStaircase {
     void eta_jump(int q, int p, const std::vector<Node*>& old) {
         if (!now_.t.is_rational()) unexpected("eta ray event at an irrational angle");
         const Rational t = now_.t.rational_value();
-        const auto Sq = staircase(P_, q, now_.quadrant(), Infinitesimal::after(t));
+        const auto Sq = staircase(P_, M_.V(q), q, now_.quadrant(), Infinitesimal::after(t));  // V(q) from the event map
         const int qd = now_.quadrant();
         const Infinitesimal py = p == D ? Infinitesimal::at(foot_y(de_, qd), t)
                                         : Infinitesimal::at(frac(local_lin(P_.vertex(p), qd).Y), t);
