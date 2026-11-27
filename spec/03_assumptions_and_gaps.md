@@ -308,37 +308,79 @@ which is not a key of the steps, so each step carries an order label.
   with 62-bit and 20-bit labels, order checked against a list after every operation, 0.2
   to 0.3 relabels per insertion, and exhaustion reported.
 
-**Lemmas 6 and 7, checked on the larger polygons (2026-11-27).** `test_maintained_staircase`
-watches every oblique edge that leaves a step (a, b), a a vertex, by a step event, and
-checks how it comes back. Results, default run / stress run:
+**Lemma 6: a discrepancy, its correction, and its effect (2026-11-27).**
 
-| | default | stress |
-|---|---|---|
-| left as in the proof (the oblique segment shrinks to a hinge inside P) | 140 | 229 |
-| left together with an endpoint vertex leaving at the same event | 169 | 214 |
-| came back after a rose above u (as the lemma allows) | 28 | 31 |
-| came back after a ray event in between | 6 | 2 |
-| came back otherwise (reported as a failure) | 0 | 0 |
+*The lemma (journal numbering; arXiv Lemma 9).* "Suppose a polygon edge e disappears from a
+step (a, b) of S_theta(u) at theta by a step event. Then e never appears again to the
+staircase during the remaining rotation until a_y becomes larger than u_y." The proof has
+two parts. The first: e leaves only when the oblique segment ob(a, b) shrinks to a point on
+e; at other step events e stays. The second: after theta1, the orientation "that aligns a
+and b vertically", every point of e lies left of a or below b, so e cannot reappear until
+a_y > u_y.
 
-Two departures from the paper's text:
-1. **Edges leaving with an endpoint.** The proof claims an edge leaves a step only by
-   shrinking to a hinge, and that "for the other types of step events, e remains". That is
-   false: when eta(delta-bar(u)) meets the last tip b, the oblique segment of (b,
-   delta-bar(u)) is b's own edge and shrinks to b as b leaves. Example: polygon 101 of the
-   default run, u = 8, edge 15 at 2.158; it comes back with vertex 15 at 2.277. This is
-   more common than the proof's case.
-2. **Edges back after a ray event, before a rises above u.** This contradicts the lemma
-   as stated. The proof follows the boundary chain between the ends of one step, and a
-   shift event replaces that step. Example: stress polygon 108, u = 11. Edge 18 leaves the
-   last step (16, delta-bar(u)) by its hinge at 2.0106. A delta(u) ray event makes (16, 5)
-   at 2.0244. Its hinge crosses edge 18 at 2.0877.
+*Discrepancy.* The statement is true for steps whose two ends are polygon vertices. It is
+false for the first and last steps, whose ends include a foot, eta-bar(u) or delta-bar(u).
+The second part of the proof uses a and b as fixed points. A foot is not fixed: it slides
+along its edge and, at a ray event, jumps to another edge, and the shift events replace
+the steps around it. After a jump the edge can come back while a is still below u.
 
-The form that holds on both corpora is "Lemma 6 between ray events". It would give Lemma
-7's O(n^2) count of oblique appearances if each of the O(n) ray events lets only O(n) edges
-come back. We have not proved that, and the paper does not address it, so the bound is
-observed here, not proved. Lemma 7 measured, maximum per rotation:
-- events: at most 0.16 n^2, falling as n grows (0.07 at n = 28);
-- ray events: at most 1.3 n.
+*Counterexample, checked with the reference staircase alone* (`choi::staircase`, from
+the definition; no maintained staircase involved). `prs_test::star(22, 1008, 0.05)`,
+which is polygon 108 of the stress run, u = 11, edge 18:
+- theta 2.000 to 2.010: step (16, delta-bar(u)) with oblique edge 18;
+- 2.012: the same step is type (A). Edge 18 has left by the proof's own case, the oblique
+  segment shrinking to the hinge;
+- about 2.024: a delta(u) ray event adds vertex 5; the steps become (16, 5), (5,
+  delta-bar(u));
+- from 2.089: edge 18 is back, as the oblique segment of (16, 5).
+
+Throughout, a_y - u_y is between -0.40 and -0.38. Vertex 16 is level with u only at
+theta 2.76 and 5.90.
+
+*Reading considered and rejected.* "Never appears again" could mean only "in step (a, b)",
+and this example would then be no counterexample. But Lemma 7 uses Lemma 6 to bound how
+often an edge appears on the whole staircase, and the same-step reading gives no such
+bound. So the lemma means the whole staircase.
+
+*Correction.* Suppose e leaves a step (a, b) of S_theta(u) by a step event. Then e does not
+appear on the staircase again until either a_y has become larger than u_y, or, if a or b
+is a foot of u, the next ray event.
+
+Status of the correction:
+- Steps between two vertices: the paper's proof applies unchanged. Its first part is loose
+  about two limiting cases. The point the segment shrinks to can be an endpoint of e. And
+  at a merge "delta(a) meets b" the edge can run exactly from a to b and turn vertical; it
+  cannot be oblique again within a rotation range (it would have to turn through about
+  3 pi / 2). Neither case affects the statement.
+- Steps with a foot end: supported by tests, not yet proved.
+- Measured by `test_maintained_staircase`, default and stress runs, with a probe since
+  removed:
+  - steps between two vertices: 14 and 22 reappearances, all after a rose above u;
+  - last steps: 6 and 2 reappearances before a rose, all after a ray event;
+  - first steps (a = eta-bar(u), for which "a_y > u_y" never happens): 10 and 14
+    reappearances, all after a ray event;
+  - no counterexample to the corrected statement.
+
+*Effect.* Lemma 6 is used only for Lemma 7: "a polygon edge appears to the staircase as an
+oblique segment at most O(n) times", hence O(n^2) events per reflex vertex. That still
+follows from the corrected statement:
+1. Fix e. Between each departure of e and its next return lies a reset: some vertex
+   crossing u's horizontal line, or a ray event.
+2. The departure-to-return intervals of e are disjoint, so each reset lies in at most one.
+3. A rotation has O(n) resets: each vertex is level with u O(1) times, and Lemma 7 already
+   counts O(n) ray events.
+4. So e appears O(n) times, and there are O(n^2) oblique appearances in all.
+
+Lemma 7, Lemma 10 and the O(n^3 log n) bound stand. Measured, per rotation: at most
+0.16 n^2 events, falling to 0.07 n^2 at n = 28, and at most 1.3 n ray events.
+
+*Corrections to our own earlier notes.* Two earlier claims of ours were wrong:
+- that the proof misses edges leaving with an endpoint (those are the limiting cases above);
+- that Lemma 7's bound was unproved.
+
+*Test.* `test_maintained_staircase` checks the weaker form "until a rises above u or a ray
+event intervenes" on every step. It does not yet check the stricter form for steps between
+two vertices.
 
 **Coincident events: handled as the paper processes events, one by one (revised
 2026-11-27).** The paper's general position (no three vertices collinear) does not prevent
