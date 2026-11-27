@@ -179,7 +179,15 @@ inline Frac fmul(const Frac& a, const Frac& b) { return {a.N * b.N, a.D * b.D}; 
 // left unreduced, the area has no value there and an interval end that is the maximum is
 // lost (polygon 0, u 6, E1, chart 3, t ~ 0.3732; the same issue as spec/06 F10 and the
 // families' `reduced`, spec/03 3.14).
+// Planted bugs, to check that the tests catch them (CHOI_PREF_PLANT=k, spec/07 7.3):
+// 1 no corner-on-edge breakpoints; 2 a wrong local condition at TL (dx >= 0); 3 no gcd
+// reduction; 4 full-stage vertex breakpoints only for Z's own vertices.
+inline int planted() {
+    static const int k = std::getenv("CHOI_PREF_PLANT") ? std::atoi(std::getenv("CHOI_PREF_PLANT")) : 0;
+    return k;
+}
 inline Frac reduce(const Frac& f) {
+    if (planted() == 3) return f;
     auto to = [](fmpq_poly_t out, const Poly& p) {
         fmpq_poly_zero(out);
         fmpq_t c;
@@ -528,90 +536,141 @@ class Reference {
     //   left of u for TL, right of u for TR;
     // - a cc at BL or BR (not a shape's end vertex): the corner is below u (B < T = u_y) and
     //   left of u for BL (L < u_x), right for BR, so its closed edge has an end below u and
-    //   an end on that side of u.
+    //   an end on that side of u;
+    // - local conditions at each contact: at an sc w strictly inside side s, neither edge at
+    //   w points into the open half-plane of the rectangle's side of s (both neighbours of a
+    //   top contact have y >= w_y, and so on); at a cc in the relative interior of edge e,
+    //   P is locally the half-plane left of e (counterclockwise), so the two directions into
+    //   the rectangle from that corner are on its closed left side: TL needs e's dx <= 0 and
+    //   dy <= 0, TR dx <= 0 and dy >= 0, BR dx >= 0 and dy >= 0, BL dx >= 0 and dy <= 0.
     // Each is decided by the signs of its own polynomials, so it is constant between their
     // roots; if Z is feasible on an interval, all hold on a whole gap of their union. A
     // chart with no gap where all hold is ruled out without solving for the rectangle.
+    //
+    // Implementation: per (u, chart) one table. Its gaps are those of the union of the
+    // positive roots of every coordinate difference of two vertices and of every edge's
+    // crossing polynomial with u's line, a refinement of every condition's own gaps. Each
+    // condition is a bitset over these gaps (computed once, by exact evaluation at the gap's
+    // rational sample), and a DS needs a gap where the AND of its conditions is set.
     bool pairs_possible(const DS& Z, int q) const {
         const int u = Z.sc[T];
-        const choi::LocalLin U = V(u, q);
-        std::vector<Poly> polys;
-        std::vector<std::function<bool(const Rational&)>> preds;
-        auto sg = [](const Poly& p, const Rational& t) { return sgn(eval(p, t)); };
-        auto d = [&](int a, int b, bool x) {  // coordinate of vertex a minus that of vertex b
-            const choi::LocalLin A = V(a, q), Bv = V(b, q);
-            return choi::trim(x ? A.X - Bv.X : A.Y - Bv.Y);
+        const PairTable& tab = pair_table(u, q);
+        const size_t words = (tab.samples.size() + 63) / 64;
+        std::vector<uint64_t> acc(words, ~uint64_t(0));
+        bool any_condition = false;
+        auto apply = [&](int kind, int a, int b) {
+            any_condition = true;
+            const std::vector<uint64_t>& bits = pair_bits(tab, u, kind, a, b);
+            for (size_t i = 0; i < words; ++i) acc[i] &= bits[i];
         };
-        for (int sd : {R, B, L}) {
-            const int w = Z.sc[sd];
-            if (w < 0) continue;
-            const Poly dx = d(w, u, true), dy = d(w, u, false);
-            polys.push_back(dx);
-            polys.push_back(dy);
-            preds.push_back([=](const Rational& t) {
-                if (sg(dy, t) >= 0) return false;
-                if (sd == L) return sg(dx, t) < 0;
-                if (sd == R) return sg(dx, t) > 0;
-                return true;
-            });
-        }
+        for (int sd : {R, B, L})
+            if (Z.sc[sd] >= 0) apply(0, sd, Z.sc[sd]);
         const int wl = Z.sc[L], wr = Z.sc[R], wb = Z.sc[B];
-        if (wl >= 0 && wr >= 0) {
-            const Poly dx = d(wr, wl, true);
-            polys.push_back(dx);
-            preds.push_back([=](const Rational& t) { return sg(dx, t) > 0; });
-        }
-        for (int side_vertex : {wl, wr}) {
-            if (side_vertex < 0 || wb < 0) continue;
-            const bool left = side_vertex == wl;
-            const Poly dx = d(wb, side_vertex, true), dy = d(wb, side_vertex, false);
-            polys.push_back(dx);
-            polys.push_back(dy);
-            preds.push_back([=](const Rational& t) { return sg(dy, t) < 0 && (left ? sg(dx, t) > 0 : sg(dx, t) < 0); });
-        }
-        for (int c : {TL, TR}) {
+        if (wl >= 0 && wr >= 0) apply(1, wl, wr);
+        if (wl >= 0 && wb >= 0) apply(2, wl, 2 * wb + 1);  // b: 2 * bottom vertex + (1: side vertex on L)
+        if (wr >= 0 && wb >= 0) apply(2, wr, 2 * wb);
+        for (int c : {TL, TR, BL, BR}) {
             const int e = Z.cc[c];
             if (e < 0 || (Z.shape >= 0 && Z.shape / 2 == c)) continue;
-            const choi::LocalLin A = V(e, q), Bv = V(P_.next(e), q);
-            const Poly ya = choi::trim(A.Y - U.Y), yb = choi::trim(Bv.Y - U.Y), dy = choi::trim(Bv.Y - A.Y);
-            // (x_int - u_x) (b_y - a_y), x_int on the line y = u_y.
-            const Poly cr = choi::trim((A.X - U.X) * dy + (U.Y - A.Y) * (Bv.X - A.X));
-            for (const Poly* x : {&ya, &yb, &dy, &cr}) polys.push_back(*x);
-            const bool tl = c == TL;
-            preds.push_back([=](const Rational& t) {
-                if (sg(ya, t) * sg(yb, t) > 0) return false;
-                const int sd = sg(dy, t);
-                if (sd == 0) return false;
-                return tl ? sg(cr, t) * sd < 0 : sg(cr, t) * sd > 0;
-            });
+            apply(3, c, e);
+            apply(5, c, e);
         }
-        for (int c : {BL, BR}) {
-            const int e = Z.cc[c];
-            if (e < 0 || (Z.shape >= 0 && Z.shape / 2 == c)) continue;
-            const Poly ya = d(e, u, false), yb = d(P_.next(e), u, false), xa = d(e, u, true), xb = d(P_.next(e), u, true);
-            for (const Poly* x : {&ya, &yb, &xa, &xb}) polys.push_back(*x);
-            const bool bl = c == BL;
-            preds.push_back([=](const Rational& t) {
-                if (!(sg(ya, t) < 0 || sg(yb, t) < 0)) return false;
-                return bl ? (sg(xa, t) < 0 || sg(xb, t) < 0) : (sg(xa, t) > 0 || sg(xb, t) > 0);
-            });
-        }
-        if (preds.empty()) return true;
+        for (int sd : {T, R, B, L})
+            if (Z.sc[sd] >= 0) apply(4, sd, Z.sc[sd]);
+        if (!any_condition) return true;
+        for (size_t i = 0; i < words; ++i)
+            if (acc[i]) return true;
+        return false;
+    }
+    struct PairTable {
+        std::vector<Rational> samples;                              // one per gap
+        std::vector<std::vector<choi::LocalPoint<Rational>>> at;    // local coordinates per sample
+        std::map<std::tuple<int, int, int>, std::vector<uint64_t>> bits;
+    };
+    const PairTable& pair_table(int u, int q) const {
+        auto it = pair_tables_.find({u, q});
+        if (it != pair_tables_.end()) return it->second;
+        PairTable tab;
         std::vector<RealRoot> rs{RealRoot(Rational(0))};
-        for (const Poly& x : polys) {
-            const auto& r = cached_roots(x);
+        auto add = [&](const Poly& p) {
+            const auto& r = cached_roots(p);
             rs.insert(rs.end(), r.begin(), r.end());
+        };
+        const choi::LocalLin U = V(u, q);
+        for (int a = 0; a < n_; ++a) {
+            const choi::LocalLin A = V(a, q);
+            for (int b = a + 1; b < n_; ++b) {
+                const choi::LocalLin Bv = V(b, q);
+                add(choi::trim(A.X - Bv.X));
+                add(choi::trim(A.Y - Bv.Y));
+            }
+            const choi::LocalLin Bv = V(P_.next(a), q);
+            const Poly dy = choi::trim(Bv.Y - A.Y);
+            add(choi::trim((A.X - U.X) * dy + (U.Y - A.Y) * (Bv.X - A.X)));
         }
         std::sort(rs.begin(), rs.end());
         rs.erase(std::unique(rs.begin(), rs.end()), rs.end());
         for (size_t i = 0; i < rs.size(); ++i) {
             const Rational t = i + 1 == rs.size() ? choi::rational_between(rs[i], RealRoot(Rational(static_cast<long>(rs[i].approx()) + 2)))
                                                   : choi::rational_between(rs[i], rs[i + 1]);
-            bool all = true;
-            for (const auto& pr : preds) all = all && pr(t);
-            if (all) return true;
+            tab.samples.push_back(t);
+            std::vector<choi::LocalPoint<Rational>> pts;
+            for (int w = 0; w < n_; ++w) pts.push_back(choi::local_coordinates(P_.vertex(w), q, t));
+            tab.at.push_back(std::move(pts));
         }
-        return false;
+        return pair_tables_.emplace(std::make_pair(u, q), std::move(tab)).first->second;
+    }
+    // kind 0: sc b on side a; 1: scs a on L and b on R; 2: sc a on L or R and sc b / 2 on B
+    // (b odd: a on L); 3: cc at corner a on edge b (position); 4: sc b on side a (its edges);
+    // 5: cc at corner a inside edge b (the edge's direction).
+    const std::vector<uint64_t>& pair_bits(const PairTable& tab_c, int u, int kind, int a, int b) const {
+        PairTable& tab = const_cast<PairTable&>(tab_c);
+        const auto key = std::make_tuple(kind, a, b);
+        auto it = tab.bits.find(key);
+        if (it != tab.bits.end()) return it->second;
+        std::vector<uint64_t> bits((tab.samples.size() + 63) / 64, 0);
+        for (size_t k = 0; k < tab.samples.size(); ++k) {
+            const auto& C = tab.at[k];
+            const auto& Uc = C[static_cast<size_t>(u)];
+            bool ok = false;
+            if (kind == 0) {
+                const auto& W = C[static_cast<size_t>(b)];
+                ok = W.y < Uc.y && (a == L ? W.x < Uc.x : a == R ? W.x > Uc.x : true);
+            } else if (kind == 1) {
+                ok = C[static_cast<size_t>(b)].x > C[static_cast<size_t>(a)].x;
+            } else if (kind == 2) {
+                const auto& S = C[static_cast<size_t>(a)];
+                const auto& Bw = C[static_cast<size_t>(b / 2)];
+                ok = Bw.y < S.y && ((b % 2 == 1) ? Bw.x > S.x : Bw.x < S.x);
+            } else if (kind == 4) {  // sc b on side a: its neighbours on the outer side
+                const auto& W = C[static_cast<size_t>(b)];
+                ok = true;
+                for (int nb : {P_.next(b), P_.prev(b)}) {
+                    const auto& Nb = C[static_cast<size_t>(nb)];
+                    ok = ok && (a == T ? Nb.y >= W.y : a == B ? Nb.y <= W.y : a == L ? Nb.x <= W.x : Nb.x >= W.x);
+                }
+            } else if (kind == 5) {  // cc at corner a inside edge b: the rectangle on e's left
+                const auto& A = C[static_cast<size_t>(b)];
+                const auto& Bv = C[static_cast<size_t>(P_.next(b))];
+                const Rational dx = Bv.x - A.x, dy = Bv.y - A.y;
+                ok = a == TL ? ((planted() == 2 ? dx >= 0 : dx <= 0) && dy <= 0) : a == TR ? (dx <= 0 && dy >= 0) : a == BR ? (dx >= 0 && dy >= 0) : (dx >= 0 && dy <= 0);
+            } else {
+                const auto& A = C[static_cast<size_t>(b)];
+                const auto& Bv = C[static_cast<size_t>(P_.next(b))];
+                if (a == TL || a == TR) {
+                    const Rational ya = A.y - Uc.y, yb = Bv.y - Uc.y, dy = Bv.y - A.y;
+                    if (sgn(ya) * sgn(yb) <= 0 && sgn(dy) != 0) {
+                        const Rational cr = (A.x - Uc.x) * dy + (Uc.y - A.y) * (Bv.x - A.x);
+                        ok = a == TL ? sgn(cr) * sgn(dy) < 0 : sgn(cr) * sgn(dy) > 0;
+                    }
+                } else {
+                    const bool below = A.y < Uc.y || Bv.y < Uc.y;
+                    ok = below && (a == BL ? (A.x < Uc.x || Bv.x < Uc.x) : (A.x > Uc.x || Bv.x > Uc.x));
+                }
+            }
+            if (ok) bits[k / 64] |= uint64_t(1) << (k % 64);
+        }
+        return tab.bits.emplace(key, std::move(bits)).first->second;
     }
     // Positive real roots of p (cached; p normalized to be monic).
     const std::vector<RealRoot>& cached_roots(Poly p) const {
@@ -711,7 +770,21 @@ class Reference {
             for (int w : Z.sc)
                 if (w >= 0) ws.push_back(w);
         } else {
-            for (int w = 0; w < n_; ++w) ws.push_back(w);
+            // Only vertices u can see (and u's neighbours, and Z's contacts); below, only edges
+            // with a part seen from u. Sound: where feasibility changes between a feasible and
+            // an infeasible gap, the limiting rectangle is in P with u on its top side, and the
+            // vertex on its side (or the corner on the edge) is on its boundary. The segment
+            // from u to that point lies in the rectangle and meets no other vertex or edge (an
+            // edge would cross into the rectangle; a vertex on it would be a third vertex on
+            // the top side's line, or inside the rectangle), so the point is visible from u.
+            // Breakpoints between two feasible or two infeasible gaps only split runs, which
+            // are joined again.
+            const int u = Z.sc[T];
+            for (int w = 0; w < n_; ++w) {
+                bool keep = planted() == 4 ? w == u : (w == u || w == P_.next(u) || w == P_.prev(u) || vis_[u][w]);
+                for (int x : Z.sc) keep = keep || x == w;
+                if (keep) ws.push_back(w);
+            }
         }
         for (int w : ws) {
             const auto l = V(w, q);
@@ -721,7 +794,8 @@ class Reference {
         for (int c = 0; c < 4; ++c) {
             const auto [vs, hs] = corner_sides(c);
             if (!contacts_only)
-                for (int e = 0; e < n_; ++e) out.push_back(choi::corner_on_line(r.S[vs], r.S[hs], V(e, q), V(P_.next(e), q)));
+                for (int e = 0; e < n_; ++e)
+                    if (sees_edge_[Z.sc[T]][e] && planted() != 1) out.push_back(choi::corner_on_line(r.S[vs], r.S[hs], V(e, q), V(P_.next(e), q)));
             if (Z.cc[c] >= 0)
                 for (int w : {Z.cc[c], P_.next(Z.cc[c])}) {
                     const auto l = V(w, q);
@@ -930,6 +1004,7 @@ class Reference {
     mutable Stats stats_;
     mutable bool debug_ = false;
     mutable std::map<Poly, std::vector<RealRoot>> pair_cache_;
+    mutable std::map<std::pair<int, int>, PairTable> pair_tables_;  // (u, chart)
 };
 
 }  // namespace pref

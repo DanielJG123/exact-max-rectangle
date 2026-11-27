@@ -366,6 +366,7 @@ int main(int argc, char** argv) {
     long ds = 0, lm = 0;
     std::map<std::string, long> feasible;  // subtype -> (u, placement) with a feasible rectangle
     std::map<std::string, long> placements_found;
+    std::set<Pattern> seen;  // placements with a feasible rectangle in some polygon
     for (int s = 0; s < polygons; ++s) {
         if (only_polygon >= 0 && s != only_polygon) continue;
         const auto ring = s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
@@ -376,13 +377,11 @@ int main(int argc, char** argv) {
         print_stats(name + " main pass", A);
         ds += A.ds;
         lm += A.lm;
-        std::set<Pattern> seen;
         for (const auto& [k, v] : A.best)
             if (v) {
                 ++feasible[k.second.subtype];
                 seen.insert(k.second);
             }
-        for (const auto& p : seen) ++placements_found[p.subtype];
         if (only_u() >= 0) continue;  // debugging one top vertex: no invariance passes
         // Quarter turn.
         std::vector<prs::Point> rot;
@@ -438,6 +437,7 @@ int main(int argc, char** argv) {
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "determining sets " << ds << ", local maxima " << lm << ", " << secs << " s\n";
+    for (const auto& p : seen) ++placements_found[p.subtype];
     std::cout << "placements per subtype (with u on top), feasible somewhere / total:";
     for (const auto& base : pref::canonical_subtypes())
         if (cde.count(base.subtype))
