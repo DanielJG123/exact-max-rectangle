@@ -864,8 +864,8 @@ largest rectangle (area rounded to double, and its type) for each case of its co
 Of 27 cases:
 - 2 have collinear vertices (out of scope);
 - 2 have no recorded exact result;
-- of the other 23, 21 agree to 1e-12 relative, and ours is below every type F optimum;
-- the remaining case, G2-random5-s100, fails in pedestrian-ray-shooting (below).
+- the other 23 all agree to 1e-12 relative where ProjectMIR's optimum is of type A to E,
+  and ours is below every type F optimum (after the library fix below).
 
 **Removable singularities (found by this comparison).**
 - Axis-aligned floor plans failed at first: ours was smaller in 11 of 22 cases.
@@ -881,9 +881,14 @@ Of 27 cases:
 - Many axis-aligned optima are reported here as E3 and by ProjectMIR as B or C. At such an
   optimum the rectangle satisfies several types at once; the comparison is by area.
 
-**pedestrian-ray-shooting: a visibility failure in general position.** Corpus case
-G2-random5-s100 (5 vertices, no three collinear; the library's own
-`visibility_general_position` holds for every vertex) makes `visibility_from_vertex` throw
-"RIGHT at the last vertex" for vertex 4, a convex vertex next to the only reflex vertex.
-- Reproduced with the library alone.
-- Not fixed: changes to that library need the author's approval.
+**pedestrian-ray-shooting: a visibility failure in general position, fixed upstream.**
+Corpus case G2-random5-s100 (5 vertices, no three collinear) made `visibility_from_vertex`
+throw "RIGHT at the last vertex" for vertex 4.
+- Cause: Joe and Simpson's step V3 (the top stack edge crossing the ray z v_n) was checked
+  only after a step, never on the initial stack. A convex viewpoint whose interior angle is
+  smaller than the angle of v_1 was therefore mishandled.
+- Fixed in pedestrian-ray-shooting 1048308 (pushed), with regression cases.
+- On 1,801 small random polygons the old code threw on 0.6% of viewpoints, always as an
+  exception, never as a wrong polygon.
+- With the fix, all 23 in-scope corpus cases with records agree with ProjectMIR
+  (G2-random5-s100: 29.8133, type C there, D here).
