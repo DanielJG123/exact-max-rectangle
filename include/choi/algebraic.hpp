@@ -142,6 +142,42 @@ class RealRoot {
     qqbar_t x_;
 };
 
+// A rational strictly between two real roots a < b (from ball enclosures, then checked exactly).
+inline Rational rational_between(const RealRoot& a, const RealRoot& b) {
+    if (!(a < b)) throw std::invalid_argument("choi: rational_between needs a < b");
+    arb_t x, y;
+    arb_init(x);
+    arb_init(y);
+    arf_t hi, lo, mid;
+    arf_init(hi);
+    arf_init(lo);
+    arf_init(mid);
+    fmpq_t q;
+    fmpq_init(q);
+    Rational r;
+    for (slong prec = 64;; prec *= 2) {
+        a.enclosure(x, prec);
+        b.enclosure(y, prec);
+        arb_get_ubound_arf(hi, x, prec);
+        arb_get_lbound_arf(lo, y, prec);
+        if (arf_cmp(hi, lo) < 0) {
+            arf_add(mid, hi, lo, ARF_PREC_EXACT, ARF_RND_DOWN);
+            arf_mul_2exp_si(mid, mid, -1);
+            arf_get_fmpq(q, mid);
+            r = detail::from_fmpq(q);
+            if (RealRoot(r) > a && RealRoot(r) < b) break;
+        }
+        if (prec > (1L << 20)) throw std::runtime_error("choi: roots not separated");
+    }
+    fmpq_clear(q);
+    arf_clear(hi);
+    arf_clear(lo);
+    arf_clear(mid);
+    arb_clear(x);
+    arb_clear(y);
+    return r;
+}
+
 class FieldValue {
    public:
     FieldValue() { fmpq_poly_init(v_); }

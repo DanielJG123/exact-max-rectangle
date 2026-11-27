@@ -107,3 +107,15 @@ Under D1(a) each of these becomes a run-time check that fails loudly.
   We stopped here. The library builds staircases with the exact sweep (O(n log n) with a
   balanced tree of active edges), which matches the definition in every case and meets
   the cost Lemma 12 needs at ray events.
+- **The §4.2 event list is complete (2026-11-27).** Every combinatorial change of
+  S_θ(u) over the rotation happens at one of three kinds of angle:
+  - two vertices aligned horizontally or vertically (a rational t);
+  - a corner (x of one vertex, y of another) on the line of an edge (quadratic);
+  - a corner built from a foot of u's leftward or downward ray on the line of an edge.
+    These are the hinges of the first and last steps (cubic and quartic).
+
+  `test_event_catalogue` samples exact rational angles between consecutive candidates:
+  102,075 interval pairs over 18 polygons, all four quadrants, no change inside any
+  interval. Leaving out the foot-based corners gives 12 changes, so those hinges must be
+  scheduled too. The paper's list covers them under "the hinge of a step hits a polygon
+  edge".
