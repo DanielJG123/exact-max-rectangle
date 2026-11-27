@@ -12,6 +12,49 @@
 
 namespace choi {
 
+// N/D with the common factor of N and D cancelled (FLINT's polynomial gcd). A side written as
+// a composition, such as the x on an edge of a point taken on the same edge, has a removable
+// singularity where that edge is horizontal; cancelling removes it.
+inline Frac reduced(const Frac& f) {
+    if (f.N.empty()) return {Poly{}, Poly{Rational(1)}};
+    fmpq_poly_t n, d, g;
+    fmpq_poly_init(n);
+    fmpq_poly_init(d);
+    fmpq_poly_init(g);
+    auto load = [](fmpq_poly_t out, const Poly& p) {
+        fmpq_t c;
+        fmpq_init(c);
+        for (size_t i = 0; i < p.size(); ++i) {
+            detail::to_fmpq(c, p[i]);
+            fmpq_poly_set_coeff_fmpq(out, static_cast<slong>(i), c);
+        }
+        fmpq_clear(c);
+    };
+    auto store = [](const fmpq_poly_t in) {
+        Poly p;
+        fmpq_t c;
+        fmpq_init(c);
+        for (slong i = 0; i <= fmpq_poly_degree(in); ++i) {
+            fmpq_poly_get_coeff_fmpq(c, in, i);
+            p.push_back(detail::from_fmpq(c));
+        }
+        fmpq_clear(c);
+        return trim(p);
+    };
+    load(n, f.N);
+    load(d, f.D);
+    fmpq_poly_gcd(g, n, d);
+    if (fmpq_poly_degree(g) > 0) {
+        fmpq_poly_div(n, n, g);
+        fmpq_poly_div(d, d, g);
+    }
+    Frac out{store(n), store(d)};
+    fmpq_poly_clear(n);
+    fmpq_poly_clear(d);
+    fmpq_poly_clear(g);
+    return out;
+}
+
 struct Family {
     std::vector<int> id;                                   // identity: type, contacts, edges
     std::function<std::array<Frac, 4>(int)> rect;          // left, bottom, right, top in chart c
@@ -100,14 +143,19 @@ class FamilyEngine {
             for (const auto& [x, y] : iv.v) feasible_[f.id].add(x, y);
         }
     }
+    std::array<Frac, 4> sides(const Family& f, int c) const {
+        auto r = f.rect(c);
+        for (Frac& x : r) x = reduced(x);
+        return r;
+    }
     Frac area(const Family& f, int c) const {
-        const auto r = f.rect(c);
+        const auto r = sides(f, c);
         const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
-        return {w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}};
+        return reduced(Frac{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}});
     }
     void maxima_on(const Family& f, const Angle& a, const Angle& b) {
         auto push = [&](int qq, const RealRoot& t, bool endpoint) {
-            const auto r = f.rect(qq);
+            const auto r = sides(f, qq);
             // A limit where a side is undefined (an edge holding a foot turns parallel to the top
             // line at an end of I) is not a rectangle.
             for (const Frac& x : r)

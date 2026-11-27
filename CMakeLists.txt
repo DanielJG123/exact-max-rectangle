@@ -44,6 +44,9 @@ if(CHOI_BUILD_TESTS)
     endforeach()
     # Experiment, not part of the suite: the paper's O(n) traversal (Section 4.1) read with
     # end-only updates differs from the definition in one recorded configuration (spec/).
+    add_executable(experiment_largest tests/experiment_largest.cpp)
+    target_link_libraries(experiment_largest PRIVATE choi::choi)
+    target_include_directories(experiment_largest PRIVATE ${PRS_SOURCE_DIR}/tests)
     add_executable(experiment_staircase_traversal tests/test_staircase_traversal.cpp)
     target_link_libraries(experiment_staircase_traversal PRIVATE choi::choi)
     target_include_directories(experiment_staircase_traversal PRIVATE ${PRS_SOURCE_DIR}/tests)

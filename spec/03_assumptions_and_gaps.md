@@ -846,3 +846,44 @@ segment. Here they are roots of the corner conditions, found in each window.
 **Check so far** (`test_type_cd`, the self-check of 3.12): on 6 polygons, 5,370 C, D and E
 maxima (E1 4,450, E2 146, E3 202) are all rectangles in P with u on the top side, area
 verified. Completeness is to be checked against the reference.
+
+## 3.14 Assembly, and a comparison with ProjectMIR's recorded results (2026-11-27)
+
+`include/choi/largest.hpp` (`largest_by_type`) runs types A, B1-B3, C, D and E, with types B2,
+B3 and C also on the mirror image of P, and returns the exact largest area per type. Type F is
+not included yet.
+
+**Comparison with ProjectMIR.** ProjectMIR's dissertation runs recorded the exact solver's
+largest rectangle (area rounded to double, and its type) for each case of its corpus
+(`ProjectMIR/docs/dissertation/experiments/corpus.json` and `final_runs/combined.jsonl`).
+`tools/compare_projectmir_results.py` writes the corpus rings and compares those records with
+`experiment_largest`, without running ProjectMIR again:
+- where ProjectMIR's largest is of type A to E, our largest over A to E must equal it;
+- where it is of type F, ours must not exceed it.
+
+Of 27 cases:
+- 2 have collinear vertices (out of scope);
+- 2 have no recorded exact result;
+- of the other 23, 21 agree to 1e-12 relative, and ours is below every type F optimum;
+- the remaining case, G2-random5-s100, fails in pedestrian-ray-shooting (below).
+
+**Removable singularities (found by this comparison).**
+- Axis-aligned floor plans failed at first: ours was smaller in 11 of 22 cases.
+- Their optimum is axis-aligned. It is the closed end of a family's interval, at theta = 0
+  or a multiple of pi/2: an end of I, since every reflex vertex of an axis-aligned polygon
+  has a right interior angle.
+- There a side written as a composition, for example the x on edge e of the point of e at
+  lambda-bar's x, is 0/0 because e is horizontal. The engine skipped that end as undefined.
+- Sides and areas are now reduced by the gcd of numerator and denominator
+  (`reduced`, families.hpp), and the endpoint is reported.
+- On G1-03-L the optimum is then found as E3 (corners on the left wall, the bottom edge and
+  the right wall, with the top through u), equal to ProjectMIR's (which files it as C).
+- Many axis-aligned optima are reported here as E3 and by ProjectMIR as B or C. At such an
+  optimum the rectangle satisfies several types at once; the comparison is by area.
+
+**pedestrian-ray-shooting: a visibility failure in general position.** Corpus case
+G2-random5-s100 (5 vertices, no three collinear; the library's own
+`visibility_general_position` holds for every vertex) makes `visibility_from_vertex` throw
+"RIGHT at the last vertex" for vertex 4, a convex vertex next to the only reflex vertex.
+- Reproduced with the library alone.
+- Not fixed: changes to that library need the author's approval.
