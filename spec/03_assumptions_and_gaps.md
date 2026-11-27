@@ -1009,3 +1009,9 @@ There can be O(n) pair registrations per changed item and O(n^2) live pairs.
 The incremental scan and queue operations give an O(n^3 log n) upper bound per
 top contact, excluding output storage. Section 6 attains its smaller bound by
 enumerating intersecting oblique segments through routed events.
+
+**Combined verification.** All 16 CTest targets passed in one serial run (502 s).
+The ProjectMIR comparison passed all 23 cases with records, including the five
+stored type F optima. The printed per-type areas across all 25 in-scope rings
+agree with the type F merge baseline. The output-file timestamps span about
+447 s for the final corpus run and 141 s for the baseline run.
