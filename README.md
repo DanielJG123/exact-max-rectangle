@@ -33,7 +33,7 @@ The layers below the types:
 
 | Layer | Where | Tested by |
 |---|---|---|
-| Ray shooting and visibility polygons | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) | its own suite |
+| Ray shooting and visibility polygons, with rational or algebraic coordinates (`FieldRayShooter`, used for type F's feasibility checks in O(log n), spec/06 6.2) | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) | its own suite; `test_type_f` cross-checks F's shots against an exact scan |
 | Exact algebraic numbers | `algebraic.hpp` | `test_algebraic`, `test_algebraic_rays` |
 | Staircase at a fixed angle (Section 4.1), O(n) traversal of the boundary of V(u) | `staircase.hpp` | `test_staircase`, `test_staircase_construction` |
 | Event catalogue through the rotation (Section 4.2) | `tests/event_catalogue.hpp` | `test_event_catalogue` |
@@ -45,9 +45,6 @@ Status and limits:
 - C, D and E are checked for false rectangles only: every reported maximum is verified
   exactly as a rectangle in P. Completeness rests on the corpus comparison. A brute-force
   reference for them is not merged yet.
-- Type F checks feasibility at algebraic orientations by an exact O(n) test, not the
-  paper's O(log n) ray shot. pedestrian-ray-shooting takes rational coordinates only
-  (spec/06 6.2).
 - The incremental detection of B3, C and E has an O(n^3 log n) upper bound per top
   contact, above the paper's (spec/03 3.16).
 
