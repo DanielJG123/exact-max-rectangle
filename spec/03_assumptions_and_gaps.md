@@ -768,3 +768,45 @@ exact area):
 - 5 polygons (notched squares with 1 and 2 notches, 12-vertex stars), both placements: 141
   reference local maxima, all found, no extras;
 - 0 failures, 92 s. The suite runs 2 polygons.
+
+## 3.12 Types C and D (Section 5): first implementation, awaiting a reference (2026-11-27)
+
+Implemented in `include/choi/type_cd.hpp` (`TypeC`, `TypeD`) on a shared engine
+(`include/choi/families.hpp`). Each candidate family gives the rectangle's sides and the sign
+conditions under which it lies in P. The engine solves them exactly in each window between
+events and reports maxima as for B (3.9). This version recomputes per window.
+
+**Readings** (with u the top side contact):
+- C: corner contacts at the top-right, on the edge e holding lambda-bar(u), and at the
+  bottom-left corner c, on S_theta(u). The right half is feasible when
+  S_{theta+pi/2}(u) at c's height is in its last step and (lambda-bar_x, c_y) is not cut.
+  - C1: c at the midpoint of pq on an oblique segment (the B3 rule with v replaced by
+    lambda-bar(u)), or on an extremal vertex. When the midpoint is off the segment, the
+    paper takes "the point on the oblique segment closest to the midpoint": that is an end
+    of the segment, which is the C2 or C3 configuration, or a vertex.
+  - C2: another side contact p on the left; c = delta-bar(p).
+  - C3: another side contact on the bottom: q left of u with c = eta-bar(q), or v right of
+    u, the lower end of S_{theta+pi/2}(u)'s last step, with c on S_theta(u)'s oblique
+    segment at v's height.
+  - The mirror placement (corner contacts top-left and bottom-right) is found on the mirror
+    image of P (3.10).
+- D: corner contacts at both top corners, on the edges holding eta-bar(u) and
+  lambda-bar(u). Only the first step of S_theta(u) and the last of S_{theta+pi/2}(u) are
+  involved.
+  - D1: a bottom corner on one of their oblique edges.
+  - D2: a bottom side contact, the first tip of S_theta(u) or the lower end of the last step
+    of S_{theta+pi/2}(u).
+  - D is its own mirror image. An oblique edge that holds the foot itself puts the corner
+    at u's height (a degenerate rectangle) and is excluded.
+- A limit where a side is undefined is not reported. This happens at an end of I, where an
+  edge holding a foot turns parallel to the top line.
+
+**Check so far** (`test_type_cd`): every reported maximum is verified exactly at its
+orientation, independently of the staircases:
+- positive sides, and u on the closed top side;
+- the area matches the rectangle;
+- no edge of P meets the open rectangle.
+
+On 6 polygons, 572 maxima pass (C1 296, C2 52, C3 66, D1 137, D2 21). This rules out false
+rectangles, not missing ones. Completeness is to be checked against the C and D references
+being built in parallel.
