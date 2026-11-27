@@ -295,6 +295,19 @@ are not on the foot's vertical or horizontal segment, or are hidden behind the c
   applied. (Before hinge candidates took precedence at equal orientations: 637 and 652.)
 - This is within Lemma 10's count: L(u, e) has O(n) entries per edge.
 
+**The tree T: order labels (2026-11-27).** T is ordered by position along the staircase,
+which is not a key of the steps, so each step carries an order label.
+- Labels used to be rational midpoints of their neighbours'. Their size is unbounded in the
+  worst case. Measured maximum: 13 bits on stars of 40 to 50 vertices.
+- They are now 62-bit integers kept by list labelling (Bender, Cole, Demaine,
+  Farach-Colton and Zito, "Two simplified algorithms for maintaining order in a list",
+  ESA 2002; `order_labels.hpp`). This costs O(log n) amortized relabels per insertion,
+  and comparisons are machine integers, as Lemma 12's O(log n) per update assumes.
+- The staircase tests never exhaust a gap with 62 bits (0 relabels). The relabelling is
+  tested on its own (`test_order_labels`): about 38,000 random insertions and deletions
+  with 62-bit and 20-bit labels, order checked against a list after every operation, 0.2
+  to 0.3 relabels per insertion, and exhaustion reported.
+
 **Coincident events (A4, decision D1(a)).** The queue used to break ties at one orientation
 by source and index, silently. The paper's general position (no three vertices collinear)
 does not prevent two independent events of one staircase from coinciding:

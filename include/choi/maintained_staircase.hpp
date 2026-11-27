@@ -35,6 +35,7 @@
 
 #include "choi/event_map.hpp"
 #include "choi/infinitesimal.hpp"
+#include "choi/order_labels.hpp"
 #include "choi/staircase.hpp"
 
 #include <array>
@@ -65,6 +66,7 @@ class MaintainedStaircase {
         long delta_nearer = 0, delta_nearer_tip = 0, delta_farther = 0, delta_edge = 0;  // ray events of delta(u)
         long steps_built_at_ray_events = 0;
         long hinge_by_visibility = 0, hinge_by_ray_shooting = 0;  // hinge edge queries
+        long relabelled = 0;                                     // order labels changed
     };
 
     // The orientations (start, end) over which S_theta(u) is defined.
@@ -232,7 +234,7 @@ class MaintainedStaircase {
     };
     struct Node {
         int a, b, o;
-        Rational label;
+        OrderLabel label;  // order along the staircase (order_labels.hpp)
         Queue::iterator ev;
         bool has_ev = false;
         std::vector<HingeEntry> hinge;  // first and last step only
@@ -470,12 +472,8 @@ class MaintainedStaircase {
     }
     // Replace the consecutive steps `old` by `fresh` (in order), and schedule the new ones.
     void replace(const std::vector<Node*>& old, const std::vector<Step>& fresh) {
-        Rational lo, hi;
-        bool has_lo = false, has_hi = false;
-        if (!old.empty()) {
-            if (Node* p = pred(old.front())) lo = p->label, has_lo = true;
-            if (Node* s = succ(old.back())) hi = s->label, has_hi = true;
-        }
+        Node* before = old.empty() ? nullptr : pred(old.front());
+        Node* after = old.empty() ? nullptr : succ(old.back());
         for (Node* x : old) {
             // A step removed by a change while its own candidate is due at the same orientation:
             // two events coincide, as in process_next.
@@ -489,20 +487,23 @@ class MaintainedStaircase {
             T_.erase(x);
             delete x;
         }
-        if (!has_lo) lo = has_hi ? hi - static_cast<long>(fresh.size() + 1) : Rational(0);
-        if (!has_hi) hi = lo + static_cast<long>(fresh.size() + 1);
         std::vector<Node*> made;
-        for (size_t i = 0; i < fresh.size(); ++i) {
-            Node* x = new Node{fresh[i].a, fresh[i].b, fresh[i].oblique,
-                               lo + (hi - lo) * Rational(static_cast<long>(i + 1), static_cast<long>(fresh.size() + 1)),
-                               Q_.end(), false, {}};
-            T_.insert(x);
+        Node* prev = before;
+        for (const Step& s : fresh) {
+            Node* x = new Node{s.a, s.b, s.oblique, 0, Q_.end(), false, {}};
+            try {
+                stats_.relabelled += insert_labelled(T_, prev, after, x);
+            } catch (const std::length_error& e) {
+                unexpected(e.what());
+            }
             for (int w : {x->a, x->b})
                 if (w >= 0) ++ext_count_[static_cast<size_t>(w)];
             made.push_back(x);
+            prev = x;
         }
         for (Node* x : made) schedule(x, nullptr);
     }
+
     // Reschedule the first or last step after a foot changed edge.
     void refresh(Node* x) { replace({x}, {Step{x->a, x->b, x->o}}); }
 
