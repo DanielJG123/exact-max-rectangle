@@ -272,18 +272,29 @@ class TypeF {
         using namespace fdetail;
         const Rect r = rect(Z, q);
         std::vector<Poly> out;
-        auto at_vertex = [&](const Frac& coord, int w, bool use_x) {
-            const LocalLin l = V(w, q);
-            out.push_back(sub(coord, lin(use_x ? l.X : l.Y)).N);
+        // The corner (X, Y), on the line of edge e, is at its end w exactly when
+        // (corner - w) . (direction of e) = 0. (One coordinate alone is not enough: it
+        // vanishes all along e when e is horizontal or vertical.)
+        auto at_end = [&](const Frac& X, const Frac& Y, int e, int w) {
+            const LocalLin l = V(w, q), a = V(e, q), b = V(P_.next(e), q);
+            const Frac d = add(mul(sub(X, lin(l.X)), lin(b.X - a.X)), mul(sub(Y, lin(l.Y)), lin(b.Y - a.Y)));
+            out.push_back(reduce(d).N);
         };
         if (Z.shape == FDS::Mid || Z.f2()) {  // c at an end of e1
             out.push_back(r.s.N);
             out.push_back(sub(r.s, lin({Rational(1)})).N);
         }
-        for (int w : {Z.e2, P_.next(Z.e2)}) at_vertex(r.T, w, false);  // top-right at an end of e2
-        for (int w : {Z.el, P_.next(Z.el)}) at_vertex(r.L, w, true);   // bottom-left at an end of el
+        for (int w : {Z.e2, P_.next(Z.e2)}) at_end(r.R, r.T, Z.e2, w);  // top-right at an end of e2
+        for (int w : {Z.el, P_.next(Z.el)}) at_end(r.L, r.B, Z.el, w);  // bottom-left at an end of el
         if (Z.f2())
-            for (int w : {Z.er, P_.next(Z.er)}) at_vertex(r.B, w, false);  // bottom-right at an end of er
+            for (int w : {Z.er, P_.next(Z.er)}) at_end(r.R, r.B, Z.er, w);  // bottom-right at an end of er
+        if (!Z.f2()) {
+            // F1 with the free bottom-right corner on an edge of Z itself (reading F11): the
+            // bottom side flush with el (el horizontal) or the right side flush with e2 (e2
+            // vertical). These are the BCs Z1 + {er} with er = el or er = e2.
+            out.push_back(trim(V(P_.next(Z.el), q).Y - V(Z.el, q).Y));
+            out.push_back(trim(V(P_.next(Z.e2), q).X - V(Z.e2, q).X));
+        }
         return out;
     }
 

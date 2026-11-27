@@ -108,6 +108,53 @@ just inside or just outside.
 - **F7. Degenerate interval ends.** Where a feasible interval ends because the rectangle
   shrinks to a segment (for example, two corners meeting at a convex vertex), there is
   no rectangle, and no BC is counted.
+- **F8. The corner at u itself, on either edge at u.** At a case (1) event (u and v
+  aligned horizontally, segment uv in P), the paper finds the pair (e1, e2) that becomes
+  h-misaligned "using ray-shooting queries with eta(u) and lambda(v)". Those rays give
+  the edges beyond u and v. But just before or after the event, a horizontal chord near
+  u ends on an edge at u on one side of the event (always, if u is convex and the ray
+  leaves P at once). So the pair that becomes misaligned can include an edge at u
+  (or v). We therefore take as e1 the foot of eta(u) when it exists, and also each of
+  the two edges at u; likewise for e2 at v.
+  - The corner is then at u, and the downward ray starts at u. If that ray leaves P at
+    once, the side below the corner is, near the event, a short chord at u between its
+    two edges. So el (er) is the other edge at u.
+  - This is O(1) more DSs per event, so the bound is unchanged.
+  - Evidence: on `comb(1, 405)` (polygon 5 of `test_type_f`), Z = {e1 0, e2 5, el 1},
+    with edges meeting pairwise at the convex vertices 0 and 1, is feasible in chart 1
+    for t in about (0.598, 1.718). It has BCs at areas 1.09068 and 1.09845, which
+    `evaluate(Z)` finds. Without F8, `run()` never builds Z: no event even tries the pair
+    (0, 5). With F8 it is built at the event where edge 0 turns horizontal (u = 1,
+    v = 0), and polygon 5 passes.
+- **F9. "A cc on an end vertex" exactly.** The BC orientations, where a corner is at an
+  end w of its edge e, are the roots of (corner - w) . (direction of e). For a corner on
+  the line of e this vanishes only at w. Our first version compared one coordinate
+  (for example T = w_y for the top-right corner). That also vanishes all along e when e
+  is horizontal, so the brute force took an interval end where e turns horizontal for a
+  BC. Evidence: `star(7, 404, 0.3)` (polygon 4), Z = {0, 5, 2, 3} at chart 2,
+  t = 3.329: edge 0 turns horizontal there, and no corner is at a vertex. The same
+  rectangle under its other labellings shows no BC there.
+- **F11. A side flush with an edge of Z.** Section 7 lists the BCs of F1 as Z1 + {u}
+  (types D2 or E3), Z1 + {er} (type F2), and a cc on an end vertex. We read "Z1 + {er}"
+  as allowing er to be an edge already in Z. The free bottom-right corner can reach el
+  itself, when el is horizontal and the bottom side lies along el, or e2, when e2 is
+  vertical. These orientations are isolated (el horizontal, or e2 vertical), so they are
+  BCs. An F2 DS with four distinct edges never contains them.
+  - Evidence: on ProjectMIR's corpus case G2-random5-s101 (a convex pentagon), every
+    F1 and F2 DS with distinct edges gives at most 23.959080618438. ProjectMIR's
+    recorded type-F optimum is 24.16007555247858.
+  - That optimum is F1 Z = {2, 0, 4} at the orientation where edge 4 is horizontal
+    (chart 1, t = 0.577278): 24.160075552479.
+  - Likewise G2-random5-s102: 7.370086 without F11, 7.391549297891 with it; recorded
+    7.391549297890926.
+  - In a convex polygon, the largest rectangle often has a side on an edge, so these
+    configurations are common there.
+- **F10. Sides in lowest terms.** The sides of Gamma_theta(Z) are built as compositions
+  of rational functions. Without cancelling common factors (degree 28 for F2), they read
+  0/0 at common roots, and a real rectangle looked degenerate. Sides and areas are now
+  reduced by the polynomial gcd. Evidence: polygon 6, three F2 DSs whose maximum is at
+  such a point. Main's families.hpp found the same thing for types B to E (spec/03
+  3.14, commit 60873a8).
 
 **Case-(2) events: our method (gap G3).**
 - **Candidates.** For each vertex u, the leftward foot eta-bar(u) stays on one edge
@@ -135,7 +182,36 @@ shooting with algebraic coordinates would need a change to pedestrian-ray-shooti
 is shared, so it is left as a question for the user. All event-related ray shooting
 happens at rational orientations.
 
-**Evidence.** (Filled in after the test run.)
+**Evidence.** `test_type_f` takes its polygons one at a time (`test_type_f 7 P` runs
+polygon P). Each run compares with a brute force over every F1 and F2 DS, which
+canonicalises F2 labellings (reading F1):
+- run()'s maximal configurations equal the brute force's, exactly;
+- every brute-force BC is among run()'s;
+- feasibility agrees with ray shooting at rational samples.
+
+| Polygon | Shape | DSs (feasible) | MCs | BCs | Time | Result |
+|---|---|---|---|---|---|---|
+| 0 | star(6, 400, 0.8) | 720 (51) | 0 | 27 | 153 s | 0 failures |
+| 1 | star(8, 401, 0.3) | 2,688 (30) | 0 | 26 | 348 s | 0 failures |
+| 2 | comb(1, 402) | 720 (14) | 0 | 9 | 48 s | 0 failures |
+| 3 | star(6, 403, 0.8) | 720 (40) | 0 | 21 | 36 s | 0 failures |
+| 4 | star(7, 404, 0.3) | 1,470 (76) | 2 | 46 | 93 s | 0 failures |
+| 5 | comb(1, 405) | 720 (14) | 0 | 9 | 37 s | 0 failures |
+| 6 | star(6, 406, 0.8) | 720 (45) | 0 | 30 | 39 s | 0 failures |
+
+How the failures were resolved:
+- polygon 6 by F10;
+- polygon 5 by F8;
+- polygon 4 by F9 (the brute force was at fault there, sharing `bc_polys` with the
+  algorithm).
+
+**Coverage.** Maximal configurations (interior critical points) are rare on these
+polygons: 2 in all. Almost every F optimum here is a BC.
+
+**Run time.** A whole default run (8 polygons) takes over 25 minutes, so the test is
+run one polygon at a time.
+
+Corpus comparison: see below.
 
 ## 6.3 For spec/03
 
