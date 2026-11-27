@@ -660,7 +660,23 @@ rectangle: contacts, orientation modulo a quarter turn, exact area). 30 polygons
   dA/dtheta requires;
 - 0 failures. With both ways run, 30 polygons take 242 s; the suite runs 9 polygons (41 s).
 
-The 5 corner-contact pinwheel ends are to be checked again once B2 and B3 exist.
+**The 5 corner-contact pinwheel ends, checked against B2 and B3** (2026-11-27,
+`tests/check_b1_pinwheel_ends.cpp`, same 30 polygons, 169 s). For each end, every B2 and
+B3 local maximum was collected, from every reflex top vertex on P and on its mirror image.
+A match needs the same t, the same exact area, side contacts among the end's four, and
+the same touched edge. All 5 are reported by B2 as an interval end, and none by B3:
+
+| Polygon | Sides T, L, B, R | Corner contact | Area | Reported by (top vertex) |
+|---|---|---|---|---|
+| 5 | 12, 16, 26, 5 | BL on edge 18 | 1.774990 | B2 kind 1 (12), sc 12, 26, 5 |
+| 11 | 5, 12, 19, 23 | TR on edge 25 | 1.709177 | B2 kind 1 (19), sc 19, 5, 12 |
+| 15 | 9, 19, 26, 5 | TL on edge 11 | 1.404269 | B2 kind 1 (5), sc 5, 19, 26 |
+| 22 | 4, 6, 8, 10 | BR on edge 9 | 0.048955 | mirror B2 kinds 0 (4) and 2 (8), sc 4, 6, 8 |
+| 23 | 19, 26, 5, 9 | TR on edge 11 | 1.489977 | B2 kind 1 (5), sc 5, 19, 26 |
+
+In each, the B2 rectangle drops one of the two side contacts at the touched corner, and
+the corner contact takes its place. So on these polygons the delegation argument above
+holds: 0 failures.
 
 ## 3.10 Type B2 (Section 4.5), readings and evidence (2026-11-27)
 
