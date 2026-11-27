@@ -24,7 +24,8 @@ returns the exact largest area per type.
 | Type | Paper | Where | Contacts | Tested against |
 |---|---|---|---|---|
 | A | Section 3 | `type_a.hpp` | ccs on two opposite corners at convex vertices (squares) | brute force (`test_type_a`) |
-| B1 to B3 | Sections 4.4 to 4.6 | `type_b.hpp` | B1: four scs; B2: three scs and a cc; B3: two scs and a cc | brute-force reference `tests/b_reference.hpp` (`test_type_b1`, `_b2`, `_b3`) |
+| B1, B2 | Sections 4.4, 4.5 | `type_b.hpp` | B1: four scs; B2: three scs and a cc | brute-force reference `tests/b_reference.hpp` (`test_type_b1`, `_b2`) |
+| B3 | Section 4.6, Lemma 14 | `type_b3.hpp`: the paper's per-pair procedure (spec/03 3.19); the earlier sweep is `TypeB3Sweep` in `type_b.hpp` | two scs and a cc | the same reference (`test_type_b3`): every interior maximum of the clamped area function is required; interval ends caused by other contacts are counted as hand-overs to other types |
 | C, D | Section 5 | `type_cd.hpp`, on `families.hpp` | ccs on two or three corners with one or two scs | exact self-check (`test_type_cd`); corpus |
 | E | Section 6 | `type_cd.hpp` | an sc on one side, ccs at both ends of the opposite side | exact self-check (`test_type_cd`); corpus |
 | F | Section 7 | `type_f.hpp` | F1: ccs on three corners; F2: on all four | brute force over every F1 and F2 determining set (`test_type_f`) |
@@ -33,20 +34,23 @@ The layers below the types:
 
 | Layer | Where | Tested by |
 |---|---|---|
-| Ray shooting and visibility polygons, with rational or algebraic coordinates (`FieldRayShooter`, used for type F's feasibility checks in O(log n), spec/06 6.2) | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) | its own suite; `test_type_f` cross-checks F's shots against an exact scan |
+| Ray shooting and visibility polygons, with rational or algebraic coordinates (`FieldRayShooter`, used for the feasibility checks of types F and B3 in O(log n), spec/06 6.2 and spec/03 3.19) | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) | its own suite; `test_type_f` cross-checks F's shots against an exact scan |
 | Exact algebraic numbers | `algebraic.hpp` | `test_algebraic`, `test_algebraic_rays` |
 | Staircase at a fixed angle (Section 4.1), O(n) traversal of the boundary of V(u) | `staircase.hpp` | `test_staircase`, `test_staircase_construction` |
 | Event catalogue through the rotation (Section 4.2) | `tests/event_catalogue.hpp` | `test_event_catalogue` |
 | Event map, event queue, maintained staircase (Section 4.2) | `event_map.hpp`, `maintained_staircase.hpp` | `test_maintained_staircase`, `test_coincident_events` |
 | Double staircase (Section 4.3) | `double_staircase.hpp` | `test_double_staircase` |
-| Shared family engine and incremental detection for B2 to E | `families.hpp` | each type's test compares incremental and recomputed modes exactly |
+| Shared family engine and incremental detection for B2, C, D, E (and `TypeB3Sweep`) | `families.hpp` | each type's test compares incremental and recomputed modes exactly |
 
 Status and limits:
 - C, D and E are checked for false rectangles only: every reported maximum is verified
   exactly as a rectangle in P. Completeness rests on the corpus comparison. A brute-force
   reference for them is not merged yet.
-- The incremental detection of B3, C and E has an O(n^3 log n) upper bound per top
-  contact, above the paper's (spec/03 3.16).
+- B3 is within Lemma 14's O(nk log n) per top contact (spec/03 3.19). The incremental
+  detection of C and E still has an O(n^3 log n) upper bound per top contact, above the
+  paper's (spec/03 3.16, 3.18).
+- No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
+  contact conditions exclude them, but that is not proved (spec/03 3.19).
 
 ## Building
 
