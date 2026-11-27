@@ -17,7 +17,7 @@
 //   beyond its own determining set's (a hand-over: it belongs to another type there; listed
 //   with the extra contacts). Anything else is a real miss.
 //
-//   test_cde_vs_reference [polygons, default 2] [only polygon]
+//   test_cde_vs_reference [polygons, default 3] [only polygon]
 #include "choi/mirror.hpp"
 #include "choi/type_cd.hpp"
 #include "pattern_reference.hpp"
@@ -37,6 +37,16 @@ static bool check(bool ok, const std::string& what) {
     ++checks;
     if (!ok && ++failures <= 30) std::cerr << "FAILED: " << what << "\n";
     return ok;
+}
+
+// A polygon with a D2 rectangle (none occurs on the other test polygons): a trapezoid
+// narrowing upward, with a notch pointing down from the top (reflex tip 7) and one pointing
+// up from the bottom (reflex tip 2). The rectangle from tip 7 down to tip 2 has its top
+// corners on the slanted walls (edges 4 and 9) and its bottom corners clear of them.
+// Coordinates perturbed so that no three vertices are collinear.
+static prs_test::Ring d2_polygon() {
+    return {{-3.0, -2.0}, {-0.6, -2.1}, {0.1, -0.9}, {0.7, -1.95}, {3.1, -2.05},
+            {1.6, 2.0},   {0.55, 2.1},  {-0.05, 1.3}, {-0.45, 1.95}, {-1.5, 2.05}};
 }
 
 static prs_test::Ring notched(int m, unsigned seed) {  // as in test_pattern_reference.cpp
@@ -133,7 +143,7 @@ static std::string type_of_id(int id0) {
 }
 
 int main(int argc, char** argv) {
-    const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
+    const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;
     const std::set<std::string> cde{"C1", "C2", "C3", "D1", "D2", "E1", "E2", "E3"};
     const auto t0 = std::chrono::steady_clock::now();
@@ -141,7 +151,7 @@ int main(int argc, char** argv) {
     std::map<std::string, long> matched_by;  // "production type / reference subtype"
     for (int s = 0; s < polygons; ++s) {
         if (only_polygon >= 0 && s != only_polygon) continue;
-        const auto ring = s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
+        const auto ring = s == 2 ? d2_polygon() : s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
         const std::string name = "polygon " + std::to_string(s);
         const prs::SimplePolygon P(ring);
         // Reference.

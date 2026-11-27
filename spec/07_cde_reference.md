@@ -111,33 +111,39 @@ contact pattern, not once per type.
 
 ## 7.2 Placements that occur
 
-Placements with u on top that have a feasible rectangle on the two test polygons:
+Placements with u on top that have a feasible rectangle on the three test polygons:
 
 | Subtype | Placements with a feasible rectangle / all | (u, placement) pairs with one |
 |---|---|---|
-| C1 | 2 / 2 | 11 |
+| C1 | 2 / 2 | 15 |
 | C2 | 2 / 2 | 2 |
-| C3 | 2 / 2 | 4 |
-| D1 | 2 / 2 | 9 |
-| D2 | 0 / 2 | 0 |
-| E1 | 1 / 1 | 6 |
-| E2 | 4 / 4 | 16 |
-| E3 | 2 / 2 | 10 |
+| C3 | 2 / 2 | 8 |
+| D1 | 2 / 2 | 13 |
+| D2 | 2 / 2 | 2 |
+| E1 | 1 / 1 | 8 |
+| E2 | 4 / 4 | 24 |
+| E3 | 2 / 2 | 13 |
 
-- **D2 never occurs** on these polygons, so neither the reference nor the comparison
-  tests it.
+- **D2 needed a polygon of its own.** No D2 rectangle occurs on the first two polygons.
+  Polygon 2 (`d2_polygon`, 10 vertices) is a trapezoid narrowing upward, with a notch
+  pointing down from the top (reflex tip 7) and one pointing up from the bottom (reflex
+  tip 2). The rectangle between the two tips has its top corners on the slanted walls
+  (edges 4 and 9) and its bottom corners clear of them. Its coordinates are perturbed so
+  that no three vertices are collinear. Its D2 rectangle occurs in both placements, with
+  u = 7 and with u = 2 on top. These are the same rectangle a half turn apart: one
+  distinct rectangle.
 - **Production placements:** production C matched under C1, C2 and C3 on P, and under
-  C1 and C3 on its mirror image (the mirror placements). D matched only D1. E matched
+  C1 and C3 on its mirror image (the mirror placements). D matched D1 and D2. E matched
   E1, E2 and E3.
 - **Not done:** this file does not compare the occurring placements with the paper's
   figures.
 
 ## 7.3 Evidence
 
-**`test_pattern_reference`.** Default run: notched(1, 500) with 16 vertices, and
-star(10, 501, 0.4).
-- 0 failures, 1,029,441 checks, 115,050 DSs, 229 local maxima, 89 s.
-- Polygon 0 alone: 76 s, 183 local maxima.
+**`test_pattern_reference`.** Default run: notched(1, 500) with 16 vertices,
+star(10, 501, 0.4), and `d2_polygon` (10 vertices).
+- 0 failures, 1,129,183 checks, 125,310 DSs, 311 local maxima, 101 s.
+- Polygon 0 alone: 76 s, 183 local maxima. Polygon 2 alone: 9 s, 82 local maxima.
 - Checks:
   - feasibility at rational samples agrees with an independent test (contacts restated
     exactly, sides by ray shooting in world coordinates);
@@ -167,6 +173,7 @@ star(10, 501, 0.4).
 |---|---|---|
 | Polygon 0, all checks | not finished after 8 min (earlier draft run: 74 min) | 76 s |
 | Default, 2 polygons | over 20 min, unfinished | 89 s |
+| Default, 3 polygons (with `d2_polygon`) | (not run before) | 101 s |
 
 The profile led the changes. Before them, for D1 at u 2 alone:
 - the test's own sampling took 184 s (it re-solved the rectangle for each sample);
@@ -192,14 +199,16 @@ After them, on polygon 0:
   orientation modulo a quarter turn) and the exact area.
 - *Production side:* `TypeC`, `TypeD` and `TypeE` for every reflex u with a nonempty
   interval, and `TypeC` on the mirror image.
-- *Results, default 2 polygons:*
-  - 105 distinct rectangles on each side, all 105 matched with equal areas;
+- *Results, default 3 polygons:*
+  - 134 distinct rectangles on each side, all 134 matched with equal areas;
   - reference hand-over ends: 0;
   - production ends not in the reference: 0;
   - real misses: 0;
-  - 19 s.
-- *Matched by production family:* C1 12, C2 1, C3 1, D1 18, E1 36, E2 5, E3 22, mirror
-  C1 9, mirror C3 1.
+  - 29 s.
+
+  On the first two polygons alone: 105 of 105, in 19 s.
+- *Matched by production family:* C1 17, C2 1, C3 4, D1 21, D2 1, E1 43, E2 9, E3 26,
+  mirror C1 11, mirror C3 1. The D2 match is `d2_polygon`'s rectangle.
 - Production interval ends must also be reference maxima (planted bug 3 is caught this
   way).
 
@@ -218,13 +227,14 @@ top 3, right 0, BL on edge 9, BR on edge 10.
 
 ## 7.4 For spec/03
 
-- **3.12 and 3.13** ("awaiting a reference"): on the two reference polygons, production
-  C, D and E find every reference local maximum, and report nothing else. This includes
-  the C mirror pass. D2 does not occur on them.
+- **3.12 and 3.13** ("awaiting a reference"): on the three reference polygons,
+  production C, D and E find every reference local maximum, and report nothing else. This
+  includes the C mirror pass and one D2 rectangle (on `d2_polygon`).
 - **3.18:** the hand-over reading of the B3 witness is confirmed by the reference (7.3).
 - **Not fixed here, the same latent issue as 7.3's E2 failures:** sample orientations
   built as `Rational(a, b)` without `canonicalize()`, in `tests/test_b_reference.cpp`
   (`k * k / 16`, twice) and `tests/test_type_f.cpp` (`k * k / 9`). Exact comparisons on
   such values can fail spuriously.
-- **Coverage:** two polygons, 16 and 10 vertices. A D2 rectangle and more polygon
-  shapes would strengthen the comparison.
+- **Coverage:** three polygons, of 16, 10 and 10 vertices. Every subtype occurs. D2 occurs
+  only once, as one distinct rectangle. More polygon shapes would strengthen the
+  comparison.

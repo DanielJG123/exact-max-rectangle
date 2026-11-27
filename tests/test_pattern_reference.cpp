@@ -30,6 +30,16 @@ static bool check(bool ok, const std::string& what) {
     return ok;
 }
 
+// A polygon with a D2 rectangle (none occurs on the other test polygons): a trapezoid
+// narrowing upward, with a notch pointing down from the top (reflex tip 7) and one pointing
+// up from the bottom (reflex tip 2). The rectangle from tip 7 down to tip 2 has its top
+// corners on the slanted walls (edges 4 and 9) and its bottom corners clear of them.
+// Coordinates perturbed so that no three vertices are collinear.
+static prs_test::Ring d2_polygon() {
+    return {{-3.0, -2.0}, {-0.6, -2.1}, {0.1, -0.9}, {0.7, -1.95}, {3.1, -2.05},
+            {1.6, 2.0},   {0.55, 2.1},  {-0.05, 1.3}, {-0.45, 1.95}, {-1.5, 2.05}};
+}
+
 static prs_test::Ring notched(int m, unsigned seed) {  // as in test_b_reference.cpp
     std::mt19937_64 g(seed);
     std::uniform_real_distribution<double> jit(-0.03, 0.03), depth(0.15, 0.45);
@@ -355,7 +365,7 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
 }
 
 int main(int argc, char** argv) {
-    const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
+    const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;
     const std::set<std::string> cde = subtypes_from_env({"C1", "C2", "C3", "D1", "D2", "E1", "E2", "E3"}), b{"B1", "B2", "B3"};
     const auto t0 = std::chrono::steady_clock::now();
@@ -369,7 +379,7 @@ int main(int argc, char** argv) {
     std::set<Pattern> seen;  // placements with a feasible rectangle in some polygon
     for (int s = 0; s < polygons; ++s) {
         if (only_polygon >= 0 && s != only_polygon) continue;
-        const auto ring = s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
+        const auto ring = s == 2 ? d2_polygon() : s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
         const std::string name = "polygon " + std::to_string(s);
         const prs::SimplePolygon P(ring);
         const int n = P.size();
