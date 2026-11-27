@@ -173,14 +173,56 @@ just inside or just outside.
 - **Cost.** O(n^2) candidates and shots per u, so O(n^3 log n) in total, as Lemma 22
   requires. The rightward foot lambda-bar(u) is handled the same way, for the edge er.
 
-**Departure.** Lemma 22 checks feasibility by ray shooting in O(log n). The O(1)
-orientations per DS are algebraic, and pedestrian-ray-shooting takes rational
-coordinates only. So `TypeF::feasible` decides it exactly in the number field of that
-orientation: corners on their closed edges, no edge meeting the open rectangle, and the
-centre inside. That costs O(n). The output is the same; only the bound differs. Ray
-shooting with algebraic coordinates would need a change to pedestrian-ray-shooting, which
-is shared, so it is left as a question for the user. All event-related ray shooting
-happens at rational orientations.
+**Feasibility by ray shooting, O(log n) (revised 2026-11-27).** Lemma 22 checks
+feasibility by ray shooting in O(log n). The O(1) orientations per DS are algebraic, so
+the shots have coordinates in Q(t*).
+- **Our first version** decided feasibility by an O(n) scan in Q(t*), because
+  pedestrian-ray-shooting took rational coordinates only. The scan checks that no edge
+  meets the open rectangle and that the centre is inside.
+- **Now:** pedestrian-ray-shooting has `FieldRayShooter<FT>` (c89407d, branch
+  `field-ray-shooting`). It shoots from a known edge or vertex, with coordinates in any
+  exact field. It needs no point location, and a query is the existing walk of O(log n)
+  triangles.
+- **`TypeF::feasible`:**
+  1. O(1) checks: nondegenerate sides, R > L and T > B, and each corner on its closed
+     edge.
+  2. Four shots along the sides: from the top-left corner (on e1) rightward and downward,
+     from the top-right (on e2) downward, and from the bottom-left (on el) rightward.
+     Each shot must reach the next corner (t* >= 1).
+- **Why four shots suffice:** P is simple, so a closed curve in P bounds a region in P.
+  So the closed rectangle is in P exactly when its four sides are.
+- **Other ray shooting:** the event-related shots stay at rational orientations.
+- **The scan is kept** as `feasible_by_scan`:
+  - `set_cross_check(true)` runs both at every check and counts disagreements;
+  - `CHOI_F_FEASIBILITY_SCAN=1` makes `feasible` use the scan alone, for comparisons.
+
+Evidence:
+- **`test_type_f`, polygons 0 to 6,** with the cross-check on: 0 failures. Of the
+  feasibility calls made by run() and the brute force, 568,106 were compared with the
+  scan, with 0 disagreements. In run(), 45,484 checks made 3,251 shots; most checks end
+  at the O(1) stage. The shots crossed 1.8 to 3.1 triangles on average, at most 7. The
+  cross-check roughly doubles the test's time (polygon 3: 108 s, against 41 s before).
+- **Corpus:** `experiment_largest` gives byte-identical output with ray shooting and with
+  `CHOI_F_FEASIBILITY_SCAN=1`. That is 89 per-type results on 25 rings, 25 of them type F.
+  The comparison with ProjectMIR stays at 23 compared, 0 failing. Wall time is unchanged
+  (98 s and 95 s), since feasibility is a small part of F's cost on these small polygons.
+- **Scaling** (`experiment_f_feasibility`, 200 shots per polygon from points of random
+  edges with parameters in Q(t*), along a local axis, quadratic t*):
+
+| Polygon | n | Triangles per shot (mean) | Largest | us per shot | us per O(n) scan |
+|---|---|---|---|---|---|
+| star | 16 | 2.50 | 12 | 43 | 788 |
+| star | 128 | 3.56 | 32 | 65 | 6,138 |
+| star | 1,024 | 2.58 | 46 | 56 | 49,430 |
+| star | 2,048 | 2.64 | 50 | 59 | 99,760 |
+| comb | 18 | 2.40 | 9 | 44 | 854 |
+| comb | 130 | 4.39 | 27 | 73 | 6,350 |
+| comb | 1,026 | 4.84 | 40 | 87 | 49,022 |
+| comb | 2,050 | 6.88 | 44 | 121 | 100,474 |
+
+  From n = 16 to 2,048 the scan's time grows 127 times, linearly. A shot's mean grows at
+  most about 3 times, and its largest grows by about 5 triangles per doubling of n,
+  consistent with O(log n).
 
 **Evidence.** `test_type_f` takes its polygons one at a time (`test_type_f 7 P` runs
 polygon P). Each run compares with a brute force over every F1 and F2 DS, which

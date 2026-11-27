@@ -15,7 +15,9 @@
 // - the largest area of run() is at least the brute force's over these;
 // - at rational samples, TypeF::feasible agrees with an independent test (corners on
 //   their edges, the four sides inside P by pedestrian-ray-shooting), and no feasible
-//   sample has a larger area than the largest local maximum or interval end of its DS.
+//   sample has a larger area than the largest local maximum or interval end of its DS;
+// - at every feasibility check, of run() and of the brute force, the ray-shooting test
+//   (algebraic coordinates) agrees with the earlier O(n) scan in Q(t*) (cross-check mode).
 #include "choi/staircase.hpp"
 #include "choi/type_f.hpp"
 #include "polygons.hpp"
@@ -281,6 +283,7 @@ int main(int argc, char** argv) {
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // debugging
     const auto t0 = std::chrono::steady_clock::now();
     long mcs = 0, bcs = 0, ds = 0, feasible_ds = 0, events1 = 0, events2 = 0, cand2 = 0, shots = 0, found_ds = 0;
+    long fchecks = 0, fshots = 0, ffaces = 0, fmax = 0, all_checks = 0, disagreements = 0;
     for (int s = 0; s < polygons; ++s) {
         // Small polygons: the brute force has n^4 F2 sets. Nearly convex stars have many
         // F rectangles; spiky ones and combs have reflex vertices in the way.
@@ -291,6 +294,7 @@ int main(int argc, char** argv) {
         const std::string name = "polygon " + std::to_string(s);
         const prs::RayShooter R(ring);
         choi::TypeF F(R);
+        F.set_cross_check(true);
         std::vector<choi::FCandidate> got;
         try {
             got = F.run();
@@ -303,7 +307,15 @@ int main(int argc, char** argv) {
         cand2 += F.stats().case2_candidates;
         shots += F.stats().shots;
         found_ds += F.stats().ds;
+        fchecks += F.stats().feasibility_checks;  // run()'s, at algebraic orientations
+        fshots += F.stats().feasibility_shots;
+        ffaces += F.stats().feasibility_faces;
+        fmax = std::max(fmax, F.stats().feasibility_max_faces);
         const Brute B = brute(F, R, name);
+        all_checks += F.stats().feasibility_checks;
+        disagreements += F.stats().scan_disagreements;
+        check(F.stats().scan_disagreements == 0, name + ": " + std::to_string(F.stats().scan_disagreements) +
+                                                     " feasibility checks differ between ray shooting and the scan");
         ds += B.ds;
         feasible_ds += B.feasible_ds;
         std::vector<Key> gmc, gbc;
@@ -347,6 +359,9 @@ int main(int argc, char** argv) {
               << mcs << " maximal configurations, " << bcs << " BCs at interval ends; run(): case (1) events " << events1
               << ", case (2) candidates " << cand2 << " (events " << events2 << "), " << found_ds << " DSs, " << shots
               << " ray shots; " << secs << " s\n";
+    std::cout << "feasibility in run(): " << fchecks << " checks, " << fshots << " shots, " << ffaces
+              << " triangles crossed (" << (fshots ? double(ffaces) / double(fshots) : 0.0) << " per shot, at most " << fmax
+              << "); cross-checked against the scan at " << all_checks << " checks, " << disagreements << " disagreements\n";
     std::cout << "test_type_f: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

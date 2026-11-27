@@ -24,14 +24,17 @@
 // orientation; it cannot change inside a gap. A candidate (u, p) is an event when that
 // edge is incident to p on one side. O(n^2) candidates and shots per u: O(n^3 log n).
 //
-// Departure (spec/06): feasibility at an algebraic orientation is decided exactly in the
-// number field of that orientation, in O(n), because pedestrian-ray-shooting takes
-// rational coordinates only. Ray shooting is used at rational orientations.
+// Feasibility (Lemma 22): at an orientation theta in Q(t*), Gamma_theta(Z) is in P exactly
+// when its four sides are, since P is simple. Each side starts at a corner on a known edge
+// of Z, so it is one ray shot with coordinates in Q(t*) (prs::FieldRayShooter, a walk of
+// O(log n) triangles, no point location). The earlier O(n) scan in the number field is kept
+// as feasible_by_scan, for tests (spec/06).
 #pragma once
 
 #include "choi/algebraic.hpp"
 #include "choi/rotation.hpp"
 #include "choi/sweep_stats.hpp"
+#include "prs/field_ray_shooter.hpp"
 #include "prs/ray_shooter.hpp"
 
 #include <algorithm>
@@ -134,7 +137,9 @@ struct FCandidate {
 
 class TypeF {
    public:
-    explicit TypeF(const prs::RayShooter& R) : R_(R), P_(R.polygon()), n_(P_.size()) {}
+    explicit TypeF(const prs::RayShooter& R) : R_(R), FR_(R), P_(R.polygon()), n_(P_.size()) {}
+    // Tests: also run feasible_by_scan at every feasibility check and count disagreements.
+    void set_cross_check(bool on) { cross_check_ = on; }
 
     // --- Gamma_theta(Z) in chart q ------------------------------------------------
     struct Rect {
@@ -210,6 +215,58 @@ class TypeF {
 
     // Gamma_theta(Z) is a rectangle in P with its contacts on their (closed) edges, exactly.
     bool feasible(const FDS& Z, int q, const RealRoot& t) const {
+        // CHOI_F_FEASIBILITY_SCAN=1: decide by the earlier O(n) scan instead (comparisons).
+        static const bool scan_only = std::getenv("CHOI_F_FEASIBILITY_SCAN") != nullptr;
+        if (scan_only) return feasible_by_scan(Z, q, t);
+        const bool by_rays = feasible_by_rays(Z, q, t);
+        if (cross_check_ && feasible_by_scan(Z, q, t) != by_rays) ++stats_.scan_disagreements;
+        return by_rays;
+    }
+    // Corners on their closed edges (O(1)), then the four sides by ray shooting: from the
+    // top-left corner (on e1) rightward and downward, from the top-right (on e2) downward,
+    // from the bottom-left (on el) rightward. Each must reach the next corner.
+    bool feasible_by_rays(const FDS& Z, int q, const RealRoot& t) const {
+        ++stats_.feasibility_checks;
+        const Rect r = rect(Z, q);
+        for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
+            if (sign_at(f->D, t) == 0) return false;
+        const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
+        if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
+        auto loc = [&](int i) {
+            const LocalLin l = V(i, q);
+            return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
+        };
+        auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
+            const auto a = loc(e), b = loc(P_.next(e));
+            return sgn((x - a.first) * (b.first - a.first) + (y - a.second) * (b.second - a.second)) >= 0 &&
+                   sgn((x - b.first) * (a.first - b.first) + (y - b.second) * (a.second - b.second)) >= 0;
+        };
+        if (!on_edge(Z.e1, L, T) || !on_edge(Z.e2, R, T) || !on_edge(Z.el, L, B)) return false;
+        if (Z.f2() && !on_edge(Z.er, R, B)) return false;
+        // World coordinates: invert local_lin (X = x + t y, Y = y - t x after q quarter turns).
+        const FieldValue tf = FieldValue::generator(t), s = FieldValue(1) + tf * tf;
+        auto world = [&](const FieldValue& X, const FieldValue& Y) {
+            FieldValue x = (X - tf * Y) / s, y = (Y + tf * X) / s;
+            for (int k = 0; k < ((q % 4) + 4) % 4; ++k) {
+                FieldValue nx = -y;
+                y = x;
+                x = nx;
+            }
+            return std::make_pair(x, y);
+        };
+        const auto TL = world(L, T), TR = world(R, T), BL = world(L, B), BR = world(R, B);
+        auto side = [&](int e, const std::pair<FieldValue, FieldValue>& a, const std::pair<FieldValue, FieldValue>& b) {
+            const auto h = FR_.shoot_from_edge(P_.input_edge(e), a.first, a.second, b.first - a.first, b.second - a.second);
+            ++stats_.feasibility_shots;
+            stats_.feasibility_faces += h.faces_visited;
+            stats_.feasibility_max_faces = std::max(stats_.feasibility_max_faces, h.faces_visited);
+            return h.reaches(FieldValue(1));
+        };
+        return side(Z.e1, TL, TR) && side(Z.e1, TL, BL) && side(Z.e2, TR, BR) && side(Z.el, BL, BR);
+    }
+    // The earlier test: O(n) exact scan in Q(t*). No edge meets the open box, and its
+    // centre is inside.
+    bool feasible_by_scan(const FDS& Z, int q, const RealRoot& t) const {
         const Rect r = rect(Z, q);
         for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
             if (sign_at(f->D, t) == 0) return false;
@@ -336,6 +393,10 @@ class TypeF {
     // --- the events ----------------------------------------------------------------
     struct Stats {
         long case1_candidates = 0, case1_events = 0, case2_candidates = 0, case2_events = 0, shots = 0, ds = 0;
+        // Feasibility at the candidate orientations: checks, ray shots, triangles crossed by
+        // those shots (total and largest), and disagreements with feasible_by_scan (cross-check).
+        long feasibility_checks = 0, feasibility_shots = 0, feasibility_faces = 0, feasibility_max_faces = 0,
+             scan_disagreements = 0;
     };
 
     // Edge hit by the ray from vertex u along local direction d at rational t in chart q,
@@ -567,9 +628,11 @@ class TypeF {
 
    private:
     const prs::RayShooter& R_;
+    prs::FieldRayShooter<FieldValue> FR_;
     const prs::SimplePolygon& P_;
     int n_;
     mutable Stats stats_;
+    bool cross_check_ = false;
 };
 
 }  // namespace choi
