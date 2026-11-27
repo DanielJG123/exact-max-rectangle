@@ -9,6 +9,7 @@
 #include "choi/mirror.hpp"
 #include "choi/type_a.hpp"
 #include "choi/type_b.hpp"
+#include "choi/type_b3.hpp"
 #include "choi/type_cd.hpp"
 #include "choi/type_f.hpp"
 

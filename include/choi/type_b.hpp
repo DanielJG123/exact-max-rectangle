@@ -544,6 +544,9 @@ class TypeB2 {
 // rectangles per triple (u, e, v), with a binary search on C(u, v) and ray shooting; the
 // mirror placement (c = TL) is found on the mirror image of P.
 //
+// TypeB3Sweep is the earlier sweep version: it reports every one-sided end of each shape's
+// feasible interval, which the per-DS reference compares exactly. The solver used for the
+// largest rectangle is TypeB3 (type_b3.hpp), the paper's per-pair procedure (spec/03 3.19).
 // Incremental by default, with a mode that recomputes between consecutive events.
 struct LocalMaxB3 {
     int u = -1, edge = -1, right = -1;
@@ -553,9 +556,9 @@ struct LocalMaxB3 {
     bool endpoint = false;
 };
 
-class TypeB3 {
+class TypeB3Sweep {
    public:
-    TypeB3(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr) : P_(M.polygon()), u_(u) {
+    TypeB3Sweep(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr) : P_(M.polygon()), u_(u) {
         const FamilyEngine engine(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
             generate(ds, out);
         }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {

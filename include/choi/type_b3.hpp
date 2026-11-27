@@ -1,0 +1,272 @@
+// Type B3 by the paper's procedure (Section 4.6, Lemma 14; spec/03 3.19).
+//
+// Z = {u, e, v}: u the top side contact, v a reflex vertex as the right side contact, and the
+// bottom-left corner c on the edge e. For a fixed orientation the area over c on the line of
+// e is a quadratic, largest at the midpoint of pq (p, q: the line of e with the top line and
+// with the right side); when that midpoint is off e, c is the endpoint of e closer to it.
+// Gamma_theta(Z) is that rectangle. Following the paper, for the fixed top u and every pair
+// (e, v):
+// 1. Theta_Z: the orientations in I at which the area of Gamma_theta(Z) is locally maximal.
+//    The area is piecewise (midpoint, or one endpoint), continuously differentiable across
+//    the switches, so these are the critical points of the pieces where the derivative
+//    turns from positive to negative.
+// 2. For each theta_Z, if the top-right corner (v_x, u_y) is contained (the top side from u
+//    and the right side from v reach it, two ray shots), theta_Z itself; otherwise the two
+//    orientations theta_1 <= theta_Z <= theta_2 closest to it at which the corner meets the
+//    boundary, by binary search on the event map's list for the pair (C(v, u), whose step
+//    corner is this corner a half turn later).
+// 3. Each such orientation is kept if Gamma_theta(Z) lies in P: its four sides by six ray
+//    shots (from u along the top, from v along the right side, from c along the bottom and
+//    the left side). P is simple, so a rectangle whose boundary lies in P lies in P.
+//
+// O(1) orientations per pair, O(log n) each: O(nk log n) per top, within Lemma 14.
+//
+// Ends of B3 intervals caused by the other corners (bottom-right, top-left) or by the side
+// contacts are breaking configurations of other types and are not reported here; the
+// corner ends at theta_1 and theta_2 are reported as endpoints (spec/03 3.18, 3.19).
+#pragma once
+
+#include "choi/families.hpp"
+#include "choi/type_b.hpp"
+#include "prs/field_ray_shooter.hpp"
+
+#include <algorithm>
+#include <optional>
+#include <set>
+#include <tuple>
+
+namespace choi {
+
+class TypeB3 {
+   public:
+    struct Stats {
+        long pairs = 0, theta_z = 0, searches = 0, checks = 0, shots = 0, faces = 0, max_faces = 0;
+    };
+
+    // `recompute` is accepted for interface compatibility with the sweep solvers: this
+    // procedure keeps no state between orientations, so there is one mode.
+    TypeB3(const EventMap& M, int u, bool /*recompute*/ = false, SweepStats* sweep_stats = nullptr,
+           Stats* stats = nullptr)
+        : M_(M), P_(M.polygon()), u_(u), FR_(M.ray_shooter()), stats_(stats ? stats : &own_) {
+        const auto I = DoubleStaircase::tangent_range(P_, u);
+        if (!I) throw std::invalid_argument("choi: empty tangent interval");
+        I_ = *I;
+        for (int v = 0; v < P_.size(); ++v) {
+            if (v == u || !P_.is_reflex(v) || !M.sees_vertex(u, v)) continue;
+            for (int e = 0; e < P_.size(); ++e) run_pair(e, v);
+        }
+        std::sort(out_.begin(), out_.end(), [](const LocalMaxB3& a, const LocalMaxB3& b) {
+            return std::tie(a.edge, a.right, a.corner, a.th) < std::tie(b.edge, b.right, b.corner, b.th);
+        });
+        out_.erase(std::unique(out_.begin(), out_.end(),
+                               [](const LocalMaxB3& a, const LocalMaxB3& b) {
+                                   return a.edge == b.edge && a.right == b.right && a.corner == b.corner && a.th == b.th;
+                               }),
+                   out_.end());
+        if (sweep_stats) {
+            ++sweep_stats->rotations;
+            sweep_stats->generated += static_cast<size_t>(stats_->pairs);
+            sweep_stats->evaluations += static_cast<size_t>(stats_->checks);
+        }
+    }
+    const std::vector<LocalMaxB3>& maxima() const { return out_; }
+    const Stats& stats() const { return *stats_; }
+
+   private:
+    enum class Shape { Mid, EndA, EndB };
+
+    struct Sides {
+        Frac L, B, R, T;
+    };
+    static int chart(int q) { return ((q % 4) + 4) % 4; }
+    Charts H() const { return Charts{P_}; }
+
+    // The midpoint of pq and its parameter s along e (0 at e's first endpoint, 1 at its second).
+    std::pair<Sides, Frac> midpoint(int e, int v, int c) const {
+        const Charts h = H();
+        const Frac T = h.Y(u_, c), R = h.X(v, c);
+        Sides r{Charts::mid(h.x_on(e, c, T), R), Charts::mid(T, h.y_on(e, c, R)), R, T};
+        const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
+        const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+        // s = ((mid - E1) . (E2 - E1)) / |E2 - E1|^2.
+        const Frac sx = b_detail::frac_sub(r.L, frac(E1.X)), sy = b_detail::frac_sub(r.B, frac(E1.Y));
+        const Frac num{sx.N * sy.D * dX + sy.N * sx.D * dY, sx.D * sy.D};
+        const Frac s{num.N, num.D * (dX * dX + dY * dY)};
+        return {r, reduced(s)};
+    }
+    Sides sides(int e, int v, int c, Shape S) const {
+        auto [r, s] = midpoint(e, v, c);
+        if (S != Shape::Mid) {
+            const Charts h = H();
+            const int w = S == Shape::EndA ? e : P_.next(e);
+            r.L = h.X(w, c);
+            r.B = h.Y(w, c);
+        }
+        for (Frac* f : {&r.L, &r.B, &r.R, &r.T}) *f = reduced(*f);
+        return r;
+    }
+    static Frac area(const Sides& r) {
+        const Frac w = b_detail::frac_sub(r.R, r.L), h = b_detail::frac_sub(r.T, r.B);
+        return reduced(Frac{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}});
+    }
+    // Which piece is active, from the signs of s and s - 1.
+    static Shape shape_of(int s_sign, int s1_sign) {
+        if (s_sign < 0) return Shape::EndA;
+        if (s1_sign > 0) return Shape::EndB;
+        return Shape::Mid;
+    }
+    static int frac_sign_before(const Frac& f, const RealRoot& x) {
+        return b_detail::sign_before(f.N, x) * b_detail::sign_before(f.D, x);
+    }
+
+    void run_pair(int e, int v) {
+        ++stats_->pairs;
+        for (int qq = I_.first.q; qq <= I_.second.q; ++qq) {
+            const int c = chart(qq);
+            const bool first = qq == I_.first.q, last = qq == I_.second.q;
+            const RealRoot lo = first ? I_.first.t : RealRoot(Rational(0));
+            if (last && !(lo < I_.second.t)) continue;
+            const Frac s = midpoint(e, v, c).second;
+            const Frac s1 = reduced(b_detail::frac_sub(s, frac(Poly{Rational(1)})));
+            std::array<Poly, 3> g;
+            std::array<Frac, 3> A;
+            for (int k = 0; k < 3; ++k) {
+                A[k] = area(sides(e, v, c, static_cast<Shape>(k)));
+                g[k] = trim(derivative(A[k].N) * A[k].D - A[k].N * derivative(A[k].D));
+            }
+            std::set<RealRoot> seen;
+            for (int k = 0; k < 3; ++k) {
+                if (g[k].size() < 2) continue;
+                for (const auto& x : RealRoot::real_roots(g[k])) {
+                    if (first ? !(x > lo) : !(x >= lo)) continue;  // the open interval I
+                    if (last && !(x < I_.second.t)) continue;
+                    if (!seen.insert(x).second) continue;
+                    if (sign_at(s.D, x) == 0) continue;  // p or q undefined: no rectangle
+                    const Shape before = shape_of(frac_sign_before(s, x), frac_sign_before(s1, x));
+                    const Shape after = shape_of(sign_after(s, x), sign_after(s1, x));
+                    if (static_cast<int>(before) != k && static_cast<int>(after) != k) continue;
+                    if (!(b_detail::sign_before(g[static_cast<int>(before)], x) > 0 &&
+                          sign_after(g[static_cast<int>(after)], x) < 0))
+                        continue;
+                    ++stats_->theta_z;
+                    candidate(e, v, Angle(qq, x));
+                }
+            }
+        }
+    }
+
+    // Step 2 for one theta_Z.
+    void candidate(int e, int v, const Angle& th) {
+        if (corner_contained(v, th)) {
+            check(e, v, th, false);
+            return;
+        }
+        ++stats_->searches;
+        const auto& list = M_.C(v, u_);
+        if (list.empty()) return;
+        // phi = th + pi in [0, 2pi) and k full turns.
+        const int q2 = th.q + 2, k = (q2 >= 0 ? q2 / 4 : -((-q2 + 3) / 4));
+        const Angle phi(q2 - 4 * k, th.t);
+        auto it = std::lower_bound(list.begin(), list.end(), phi,
+                                   [](const EventMap::CEntry& a, const Angle& b) { return a.th < b; });
+        auto back = [&](const Angle& a, int turns) { return Angle(a.q - 2 + 4 * (k + turns), a.t); };
+        const Angle next = it == list.end() ? back(list.front().th, 1) : back(it->th, 0);
+        const Angle prev = it == list.begin() ? back(list.back().th, -1) : back(std::prev(it)->th, 0);
+        for (const Angle& a : {prev, next})
+            if (I_.first < a && a < I_.second) check(e, v, a, true);
+    }
+
+    // The FieldValues of a local point and of a vertex at th, and world coordinates.
+    struct At {
+        const TypeB3& self;
+        const Angle& th;
+        FieldValue tf, s;
+        At(const TypeB3& b, const Angle& a)
+            : self(b), th(a), tf(FieldValue::generator(a.t)), s(FieldValue(1) + tf * tf) {}
+        std::pair<FieldValue, FieldValue> world(const FieldValue& X, const FieldValue& Y) const {
+            FieldValue x = (X - tf * Y) / s, y = (Y + tf * X) / s;
+            for (int i = 0; i < chart(th.q); ++i) {
+                FieldValue nx = -y;
+                y = x;
+                x = nx;
+            }
+            return {x, y};
+        }
+        std::pair<FieldValue, FieldValue> vertex(int w) const {
+            const prs::Point& p = self.P_.vertex(w);
+            return {FieldValue(p.x), FieldValue(p.y)};
+        }
+    };
+    bool reaches_from_vertex(int w, const std::pair<FieldValue, FieldValue>& a,
+                             const std::pair<FieldValue, FieldValue>& b) const {
+        const auto h = FR_.shoot_from_vertex(w, b.first - a.first, b.second - a.second);
+        count_shot(h.faces_visited);
+        return h.reaches(FieldValue(1));
+    }
+    bool reaches_from_edge(int e, const std::pair<FieldValue, FieldValue>& a,
+                           const std::pair<FieldValue, FieldValue>& b) const {
+        const auto h = FR_.shoot_from_edge(e, a.first, a.second, b.first - a.first, b.second - a.second);
+        count_shot(h.faces_visited);
+        return h.reaches(FieldValue(1));
+    }
+    void count_shot(long faces) const {
+        ++stats_->shots;
+        stats_->faces += faces;
+        stats_->max_faces = std::max(stats_->max_faces, faces);
+    }
+
+    // The corner (v_x, u_y): u left of it, v below it, and both sides reach it.
+    bool corner_contained(int v, const Angle& th) const {
+        const int c = chart(th.q);
+        const LocalLin U = local_lin(P_.vertex(u_), c), V = local_lin(P_.vertex(v), c);
+        const FieldValue ux = value_at(U.X, th.t), uy = value_at(U.Y, th.t), vx = value_at(V.X, th.t),
+                         vy = value_at(V.Y, th.t);
+        if (sgn(vx - ux) <= 0 || sgn(uy - vy) <= 0) return false;
+        const At at(*this, th);
+        const auto tr = at.world(vx, uy);
+        return reaches_from_vertex(u_, at.vertex(u_), tr) && reaches_from_vertex(v, at.vertex(v), tr);
+    }
+
+    // Step 3: Gamma_theta(Z) at th, with the piece active there, lies in P with its contacts.
+    void check(int e, int v, const Angle& th, bool endpoint) {
+        ++stats_->checks;
+        const int c = chart(th.q);
+        const Frac s = midpoint(e, v, c).second;
+        if (sign_at(s.D, th.t) == 0) return;
+        const FieldValue sv = value_at(s, th.t);
+        const Shape S = shape_of(sgn(sv), sgn(sv - FieldValue(1)));
+        const Sides r = sides(e, v, c, S);
+        for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
+            if (sign_at(f->D, th.t) == 0) return;
+        const FieldValue L = value_at(r.L, th.t), B = value_at(r.B, th.t), R = value_at(r.R, th.t),
+                         T = value_at(r.T, th.t);
+        if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return;
+        const LocalLin U = local_lin(P_.vertex(u_), c), V = local_lin(P_.vertex(v), c);
+        const FieldValue ux = value_at(U.X, th.t), vy = value_at(V.Y, th.t);
+        // Side contacts strictly inside their sides.
+        if (!(sgn(ux - L) > 0 && sgn(R - ux) > 0 && sgn(vy - B) > 0 && sgn(T - vy) > 0)) return;
+        const int w = S == Shape::Mid ? -1 : S == Shape::EndA ? e : P_.next(e);
+        if (w == u_ || w == v) return;
+        const At at(*this, th);
+        const auto TL = at.world(L, T), TR = at.world(R, T), BL = at.world(L, B), BR = at.world(R, B);
+        const auto Uw = at.vertex(u_), Vw = at.vertex(v);
+        const bool ok = reaches_from_vertex(u_, Uw, TR) && reaches_from_vertex(u_, Uw, TL) &&
+                        reaches_from_vertex(v, Vw, TR) && reaches_from_vertex(v, Vw, BR) &&
+                        (w >= 0 ? reaches_from_vertex(w, BL, BR) && reaches_from_vertex(w, BL, TL)
+                                : reaches_from_edge(e, BL, BR) && reaches_from_edge(e, BL, TL));
+        if (!ok) return;
+        const FieldValue a = (R - L) * (T - B) / at.s;
+        out_.push_back({u_, w >= 0 ? -1 : e, v, w, th, a.to_root(), endpoint});
+    }
+
+    const EventMap& M_;
+    const prs::SimplePolygon& P_;
+    int u_;
+    std::pair<Angle, Angle> I_;
+    prs::FieldRayShooter<FieldValue> FR_;
+    Stats own_;
+    Stats* stats_;
+    std::vector<LocalMaxB3> out_;
+};
+
+}  // namespace choi

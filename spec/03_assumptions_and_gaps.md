@@ -776,7 +776,8 @@ neither of its edges oblique; the rectangle is still B3.
 procedure on the mirror image of P (3.10). Both have interior maxima.
 
 **This version** recomputes candidates between events. The paper's per-triple procedure, and
-an incremental version, are left to the incremental pass at the end.
+an incremental version, are left to the incremental pass at the end. (The solver now uses the
+paper's per-pair procedure, 3.19; this sweep is kept as `TypeB3Sweep`.)
 
 **Evidence** (`test_type_b3`; over all top vertices together, by rectangle: the two side
 contacts, the edge (midpoint) or the corner vertex, the orientation modulo a quarter turn,
@@ -1186,3 +1187,66 @@ E. C's full rescans at ray events are allowed by the paper (case 2, O(n) at each
 of O(n) ray events). Its rescans at other changes of the last right step (case
 3) are not: the paper takes O(1) DSs there and leaves the other O(n) to the
 rotations at p or q.
+
+## 3.19 Type B3 by the paper's per-pair procedure (2026-11-27)
+
+`include/choi/type_b3.hpp` (`TypeB3`) now follows Section 4.6 and Lemma 14 literally; the
+earlier sweep (3.11, 3.15, 3.16) is kept as `TypeB3Sweep` in `type_b.hpp` for measurements
+and cross-checks. `largest_by_type` uses `TypeB3`. For the fixed top u and every pair (e, v),
+v a reflex vertex seen from u:
+
+1. **Theta_Z.** Gamma_theta(Z) has its bottom-left corner at the midpoint of pq, clamped to
+   e. Its area is piecewise (midpoint, first endpoint, second endpoint). At a switch the
+   corner is on both pieces, and the largest value of a quadratic over a segment changes
+   continuously with a continuous derivative, so the local maxima in I are the critical
+   points of the active piece where the derivative goes from positive to negative (taken
+   from the piece active just before and just after the point).
+2. **The top-right corner.** If (v_x, u_y) is contained at theta_Z (the top side from u and
+   the right side from v reach it: two ray shots), theta_Z is kept. Otherwise the paper's
+   theta_1 <= theta_Z <= theta_2, the closest orientations at which the corner meets the
+   boundary, by binary search on the event map. The corner of (u, v) is the step corner of
+   C(v, u) a half turn later. Checked on `star(12, 201, 0.05)`: for u = 3, v = 0 the corner
+   meets edge 2 at theta ~ 1.04442 by direct computation, and C(0, 3) lists edge 2 at
+   4.18601 = 1.04442 + pi. For v = 9 the edge 11 crossing at 5.90556 is C(9, 3)'s 2.76396 + pi.
+   The direct computation also finds edge 0 at 6.0578, which C(9, 3) does not list. Before
+   it, C(9, 3) has the vertex entry 0 at 2.84097 + pi = 5.98256, where the right side from v
+   stops reaching the corner. So the list holds the changes of the corner's containment.
+3. **Containment.** Each kept orientation is checked exactly: positive sides, the side
+   contacts strictly inside their sides, then six shots with coordinates in Q(t)
+   (`prs::FieldRayShooter`): from u along the top side both ways, from v along the right
+   side both ways, from c along the bottom and left sides. P is simple, so a rectangle whose
+   boundary lies in P lies in P.
+
+Work per top: at most n k pairs, O(1) fixed-degree root isolations per pair and chart, at
+most three checks per theta_Z, each O(log n) shots. This is Lemma 14's O(nk log n) per top.
+
+**What it reports, and the test.** The procedure reports the local maxima of the clamped
+area function and the corner ends theta_1, theta_2. It does not report ends caused by the
+other corners or by the side contacts: those are breaking configurations of other types
+(3.18). `test_type_b3` now requires every interior reference maximum of the clamped
+function (the midpoint shape, or an endpoint shape where the midpoint lies off e beyond
+that endpoint), and counts the rest:
+
+| Polygons | Reference maxima | Required | Required found | Ends also found | Ends not reported | Endpoint-shape maxima off the clamped function | Corner ends beyond the reference | Failures |
+|---|---|---|---|---|---|---|---|---|
+| 2 (default) | 20 | 3 | 3 | 2 | 15 | 0 | 0 | 0 |
+| 8 | 255 | 41 | 41 | 13 | 198 | 3 | 8 | 0 |
+
+Every reported rectangle's area is checked against the reference's area function at its
+orientation. A reported rectangle not in the reference must be a corner end; all 8 are.
+On the 8 polygons: 8,480 pairs, 3,847 theta_Z, 2,535 corner searches, 2,729 containment
+checks, 6,920 shots, at most 16 triangles crossed by one shot.
+
+**Cross-check with the sweep** (12 more polygons: stars with 10 to 18 points and notched
+squares, no reference): of 71 interior vertex-corner maxima of `TypeB3Sweep`, `TypeB3`
+reports 67. In the other 4 the midpoint is not off e beyond the corner vertex for either of
+its edges, so the corner can slide along e to a larger rectangle: not LMRs.
+
+**Not covered.** No polygon in either set has an interior maximum of the midpoint shape:
+they occur only as interval ends. So a fault confined to the midpoint piece of step 1 would
+not be caught by these tests. Disabling the endpoint pieces is caught (3 required maxima
+missed on the default polygons). Why the midpoint shape has no interior maxima here is not
+explained.
+
+**Assembly.** `tools/compare_projectmir_results.py`: 23 cases compared, 0 failing (the
+corpus run took 136 s).

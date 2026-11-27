@@ -20,6 +20,7 @@
 #include "b_reference.hpp"
 #include "choi/mirror.hpp"
 #include "choi/type_b.hpp"
+#include "choi/type_b3.hpp"
 #include "polygons.hpp"
 
 #include <array>

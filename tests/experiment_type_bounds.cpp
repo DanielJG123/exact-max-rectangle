@@ -2,6 +2,7 @@
 // midpoint endpoints with the independent polygon-boundary reference.
 #include "b_reference.hpp"
 #include "choi/type_b.hpp"
+#include "choi/type_b3.hpp"
 #include "choi/type_cd.hpp"
 #include "notched_ring.hpp"
 
@@ -20,6 +21,15 @@ void measure(const choi::EventMap& map, int u, const char* type, const std::stri
               << ',' << s.full_ray_scans << ',' << s.full_other_scans << ',' << solver.maxima().size() << std::endl;
 }
 
+// The paper's B3 (type_b3.hpp) in the same columns: families = theta_Z found, scanned =
+// containment checks, pairs = (e, v) pairs, peak_pairs = most triangles crossed by one shot.
+void measure_b3(const choi::EventMap& map, int u, const std::string& label, int k) {
+    choi::TypeB3::Stats s;
+    const choi::TypeB3 solver(map, u, false, nullptr, &s);
+    std::cout << label << ',' << map.polygon().size() << ',' << k << ',' << u << ",B3,0," << s.theta_z << ",0,"
+              << s.checks << ",0," << s.pairs << ',' << s.max_faces << ",0,0," << solver.maxima().size() << std::endl;
+}
+
 bool on_edge(const prs::SimplePolygon& p, int e, const choi::Angle& at, const choi::LocalValue& point) {
     const auto a = choi::local_at(p.vertex(e), at), b = choi::local_at(p.vertex(p.next(e)), at);
     return sgn((b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x)) == 0 &&
@@ -31,7 +41,7 @@ bool witness(const choi::EventMap& map, const bref::Reference& reference, int u)
     using choi::operator-;
     const auto& p = map.polygon();
     const auto interval = *choi::DoubleStaircase::tangent_range(p, u);
-    const choi::TypeB3 solver(map, u, true);
+    const choi::TypeB3Sweep solver(map, u, true);
     for (const auto& m : solver.maxima()) {
         if (!m.endpoint || m.edge < 0 || !(interval.first < m.th && m.th < interval.second)) continue;
         const int q = m.th.quadrant();
@@ -108,7 +118,8 @@ int main(int argc, char** argv) {
         std::cout << "shape,n,k,u,type,batches,families,peak_families,scanned,peak_scanned,pairs,peak_pairs,"
                      "C_foot_edge_scans,C_other_scans,maxima\n";
         for (int u : tops) {
-            measure<choi::TypeB3>(map, u, "B3", shape, k);
+            measure<choi::TypeB3Sweep>(map, u, "B3 sweep", shape, k);
+            measure_b3(map, u, shape, k);
             measure<choi::TypeE>(map, u, "E", shape, k);
             measure<choi::TypeC>(map, u, "C", shape, k);
             if (mode == "first") break;
