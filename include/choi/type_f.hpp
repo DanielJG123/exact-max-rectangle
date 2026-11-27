@@ -147,7 +147,17 @@ class TypeF {
         Frac s;  // parameter of c along e1 (0 at e1's start, 1 at its end)
     };
     LocalLin V(int i, int q) const { return local_lin(P_.vertex(i), q); }
-    Rect rect(const FDS& Z, int q) const {
+    // Gamma_theta(Z)'s sides as rational functions of t: deterministic, so memoized. One
+    // evaluation asks for the same (Z, q) many times (area, its BC polynomials, feasibility
+    // and the shape test at every candidate angle). The cache is cleared when it is large.
+    const Rect& rect(const FDS& Z, int q) const {
+        const auto key = std::make_pair(Z, q);
+        auto it = rect_cache_.find(key);
+        if (it != rect_cache_.end()) return it->second;
+        if (rect_cache_.size() >= 4096) rect_cache_.clear();
+        return rect_cache_.emplace(key, compute_rect(Z, q)).first->second;
+    }
+    Rect compute_rect(const FDS& Z, int q) const {
         using namespace fdetail;
         const LocalLin A = V(Z.e1, q), Bv = V(P_.next(Z.e1), q);
         const LocalLin E2a = V(Z.e2, q), E2b = V(P_.next(Z.e2), q), Ela = V(Z.el, q), Elb = V(P_.next(Z.el), q);
@@ -368,10 +378,12 @@ class TypeF {
         for (int q = 0; q < 4; ++q) {
             const Frac A = area(Z, q);
             const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
+            std::vector<RealRoot> g_roots;  // isolated once, for sign_before
+            if (!g.empty()) g_roots = RealRoot::real_roots(g);
             if (!g.empty())
                 for (const auto& x : roots_in_quadrant(g, q)) {
                     if (x.t == RealRoot(Rational(0))) continue;  // a chart boundary: measure zero
-                    if (!(sign_before(g, x.t) > 0 && sign_after(g, x.t) < 0)) continue;
+                    if (!(sign_before(g, x.t, g_roots) > 0 && sign_after(g, x.t) < 0)) continue;
                     if (!valid(q, x.t)) continue;
                     out.push_back({Z, x, value_at(A, x.t).to_root(), false});
                 }
@@ -383,9 +395,11 @@ class TypeF {
         }
         return out;
     }
-    static int sign_before(const Poly& g, const RealRoot& t) {
+    static int sign_before(const Poly& g, const RealRoot& t) { return sign_before(g, t, RealRoot::real_roots(g)); }
+    // roots: RealRoot::real_roots(g).
+    static int sign_before(const Poly& g, const RealRoot& t, const std::vector<RealRoot>& roots) {
         RealRoot lo(Rational(0));
-        for (const auto& x : RealRoot::real_roots(g))
+        for (const auto& x : roots)
             if (x < t && x > lo) lo = x;
         return sgn(fdetail::eval(g, rational_between(lo, t)));
     }
@@ -633,6 +647,7 @@ class TypeF {
     int n_;
     mutable Stats stats_;
     bool cross_check_ = false;
+    mutable std::map<std::pair<FDS, int>, Rect> rect_cache_;
 };
 
 }  // namespace choi

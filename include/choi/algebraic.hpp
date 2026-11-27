@@ -24,6 +24,7 @@
 #include <gmpxx.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -87,8 +88,34 @@ class RealRoot {
         fmpz_poly_init(z);
         fmpq_poly_get_numerator(z, q);
         fmpq_poly_clear(q);
+        // Same roots for the primitive part with a positive leading coefficient: the key of
+        // the memo below. The same polynomials recur across determining sets and events.
+        fmpz_poly_primitive_part(z, z);
+        if (fmpz_sgn(fmpz_poly_lead(z)) < 0) fmpz_poly_neg(z, z);
+        std::vector<mpz_class> key(static_cast<size_t>(fmpz_poly_length(z)));
+        for (slong i = 0; i < fmpz_poly_length(z); ++i) fmpz_get_mpz(key[static_cast<size_t>(i)].get_mpz_t(), z->coeffs + i);
+        auto& memo = roots_memo();
+        if (auto it = memo.find(key); it != memo.end()) {
+            fmpz_poly_clear(z);
+            return it->second;
+        }
+        if (memo.size() >= 200000) memo.clear();
         std::vector<RealRoot> out;
         const slong d = fmpz_poly_degree(z);
+        if (d == 1) {  // a z1 x + z0: the rational root -z0 / z1, without qqbar root finding
+            fmpq_t r;
+            fmpq_init(r);
+            fmpz_neg(fmpq_numref(r), z->coeffs + 0);
+            fmpz_set(fmpq_denref(r), z->coeffs + 1);
+            fmpq_canonicalise(r);
+            RealRoot x;
+            qqbar_set_fmpq(x.x_, r);
+            fmpq_clear(r);
+            fmpz_poly_clear(z);
+            out.push_back(std::move(x));
+            memo.emplace(std::move(key), out);
+            return out;
+        }
         if (d > 0) {
             qqbar_ptr r = _qqbar_vec_init(d);
             qqbar_roots_fmpz_poly(r, z, 0);
@@ -103,6 +130,7 @@ class RealRoot {
         fmpz_poly_clear(z);
         std::sort(out.begin(), out.end());
         out.erase(std::unique(out.begin(), out.end()), out.end());
+        memo.emplace(std::move(key), out);
         return out;
     }
 
@@ -139,6 +167,10 @@ class RealRoot {
     friend bool operator!=(const RealRoot& a, const RealRoot& b) { return !qqbar_equal(a.x_, b.x_); }
 
    private:
+    static std::map<std::vector<mpz_class>, std::vector<RealRoot>>& roots_memo() {
+        static std::map<std::vector<mpz_class>, std::vector<RealRoot>> m;
+        return m;
+    }
     qqbar_t x_;
 };
 
@@ -214,13 +246,27 @@ class FieldValue {
         return g;
     }
     // p(r) for the polynomial c[0] + c[1] r + ... .
+    // The result is the remainder of c modulo r's minimal polynomial, as the earlier Horner
+    // scheme (a reduction after every multiplication) gave: the remainder is unique.
     static FieldValue polynomial(const std::vector<Rational>& c, const RealRoot& r) {
-        const FieldValue x = generator(r);
-        FieldValue acc(0);
-        for (auto it = c.rbegin(); it != c.rend(); ++it) acc = acc * x + FieldValue(*it);
-        return acc;
+        if (r.is_rational()) {
+            const Rational x = r.rational_value();
+            Rational acc = 0;
+            for (auto it = c.rbegin(); it != c.rend(); ++it) acc = acc * x + *it;
+            return FieldValue(acc);
+        }
+        FieldValue out = generator(r);
+        fmpq_poly_zero(out.v_);
+        fmpq_t f;
+        fmpq_init(f);
+        for (size_t i = 0; i < c.size(); ++i) {
+            detail::to_fmpq(f, c[i]);
+            fmpq_poly_set_coeff_fmpq(out.v_, static_cast<slong>(i), f);
+        }
+        fmpq_clear(f);
+        fmpq_poly_rem(out.v_, out.v_, out.K_->modulus);
+        return out;
     }
-
     bool is_rational() const { return !K_ || fmpq_poly_degree(v_) <= 0; }
     Rational rational_value() const {
         if (!is_rational()) throw std::logic_error("choi: value is irrational");
