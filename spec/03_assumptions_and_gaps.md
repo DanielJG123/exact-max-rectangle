@@ -912,3 +912,31 @@ mirrors passed all 38 rotations (88 B2 and 242 B3 maxima). It compared contacts,
 angles, areas and endpoint flags. The default `test_type_b2` and `test_type_b3` runs
 also passed against the brute-force reference. Candidate enumeration still follows 3.10
 and 3.11.
+
+## 3.16 Incremental family detection (2026-11-27)
+
+### Shared sweep and B2
+
+`FamilyEngine` associates each candidate with the staircase features that generated it.
+Each candidate has a queue entry for its next condition root or chart boundary. Exact
+one-sided signs decide feasibility just after each event. All staircase changes and
+condition roots at one angle are applied together. An interval for a family id stays open
+while any of its candidates remains feasible, and both modes use the same rule for
+maxima on the closed interval.
+
+B2 tracks the bottom contact on the low staircase (kinds 0 and 2) or the right staircase
+(kind 1). Its own step changes, a popped height alignment, and opposite step changes
+spanning its height can all change its candidate. The opposite steps are queried by
+height range in either direction. This handles changes at the current top contact,
+including those Section 4.5 delegates to another rotation. The corner conditions
+remain those of 3.10.
+
+Beyond maintaining the staircases, a batch costs O((r + h + p + c) log n), with r changed
+steps, h contacts returned by the range queries (including repeats), p popped pairs,
+and c condition events. The sweep uses O(n) active B2 candidates and O(n) queue space.
+The tree and queue updates and the height lookups can cost O(log n) per regenerated
+candidate, so this does not give the O(1) work per candidate change target.
+
+The default `test_type_b2` compares the full maxima exactly on 22 rotations and matches
+all nine brute-force maxima. With condition events disabled, the two modes disagree on
+polygon 1, mirrored, u = 2, and a brute-force maximum is missed (2 failed checks).

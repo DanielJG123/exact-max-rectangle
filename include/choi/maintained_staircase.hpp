@@ -83,7 +83,8 @@ class MaintainedStaircase {
     // The rotation of u over its whole range, or from `from` (a rational orientation in
     // the range) and up to `until`.
     MaintainedStaircase(const EventMap& M, int u, const Angle* from = nullptr, const Angle* until = nullptr)
-        : M_(M), P_(M.polygon()), u_(u), n_(P_.size()), ext_count_(static_cast<size_t>(P_.size()), 0) {
+        : M_(M), P_(M.polygon()), u_(u), n_(P_.size()), ext_count_(static_cast<size_t>(n_), 0),
+          starts_(static_cast<size_t>(n_), nullptr), ends_(static_cast<size_t>(n_), nullptr) {
         if (!P_.is_reflex(u)) throw std::invalid_argument("choi: maintained staircase of a convex vertex");
         std::tie(start_, end_) = rotation_range(P_, u);
         if (from) {
@@ -181,6 +182,16 @@ class MaintainedStaircase {
 
     // Polygon vertex v is an extremal vertex of the staircase now (O(1)).
     bool is_extremal(int v) const { return ext_count_[static_cast<size_t>(v)] > 0; }
+    std::optional<Step> step_starting_at(int a) const {
+        const Node* x = a == L ? first_node() : starts_[static_cast<size_t>(a)];
+        if (!x) return std::nullopt;
+        return Step{x->a, x->b, x->o};
+    }
+    std::optional<Step> step_ending_at(int b) const {
+        const Node* x = b == D ? last_node() : ends_[static_cast<size_t>(b)];
+        if (!x) return std::nullopt;
+        return Step{x->a, x->b, x->o};
+    }
     // The step (a, b) with a_x <= x < b_x at orientation `at` (by default now), by binary
     // search on T. `at` must not be past the next queued event, so the steps are current.
     std::optional<Step> step_at_x(const FieldValue& x, const Angle* at = nullptr) const {
@@ -209,6 +220,19 @@ class MaintainedStaircase {
         for (auto it = T_.lower_bound(HeightQuery{hi}); it != T_.end(); ++it) {
             if (sgn(position((*it)->b).y - lo) < 0) break;
             out.push_back(Step{(*it)->a, (*it)->b, (*it)->o});
+        }
+        eval_ = nullptr;
+        return out;
+    }
+    // The steps whose starting end a has lo <= a_x <= hi, in staircase order.
+    std::vector<Step> steps_with_start_in_x(const FieldValue& lo, const FieldValue& hi, const Angle* at) const {
+        eval_ = at;
+        std::vector<Step> out;
+        for (auto it = T_.lower_bound(XQuery{lo}); it != T_.end(); ++it) {
+            const Node* x = *it;
+            const auto a_x = position(x->a).x;
+            if (a_x > hi) break;
+            if (a_x >= lo) out.push_back({x->a, x->b, x->o});
         }
         eval_ = nullptr;
         return out;
@@ -517,6 +541,8 @@ class MaintainedStaircase {
         for (Node* x : old) {
             removed_.push_back(Step{x->a, x->b, x->o});
             if (x->has_ev) Q_.erase(x->ev);
+            if (x->a >= 0) starts_[static_cast<size_t>(x->a)] = nullptr;
+            if (x->b >= 0) ends_[static_cast<size_t>(x->b)] = nullptr;
             for (int w : {x->a, x->b})
                 if (w >= 0) --ext_count_[static_cast<size_t>(w)];
             T_.erase(x);
@@ -535,6 +561,8 @@ class MaintainedStaircase {
             }
             for (int w : {x->a, x->b})
                 if (w >= 0) ++ext_count_[static_cast<size_t>(w)];
+            if (x->a >= 0) starts_[static_cast<size_t>(x->a)] = x;
+            if (x->b >= 0) ends_[static_cast<size_t>(x->b)] = x;
             added_.push_back(Step{x->a, x->b, x->o});
             made.push_back(x);
             prev = x;
@@ -816,6 +844,7 @@ class MaintainedStaircase {
     bool started_ = false;  // the initial staircase is built
     long same_angle_ = 0;   // candidates popped at the current orientation so far
     std::vector<int> ext_count_;  // steps having each vertex as an end
+    std::vector<Node*> starts_, ends_;
     mutable const Angle* eval_ = nullptr;  // orientation for queries other than now
 };
 

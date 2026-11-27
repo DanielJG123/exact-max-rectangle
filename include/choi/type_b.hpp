@@ -349,7 +349,7 @@ class TypeB1 {
 // The placements of the mirror family (spec/03 3.10) are found by the same procedure on the
 // mirror image of P.
 //
-// This version recomputes the candidates between every two consecutive events.
+// Incremental by default, with a mode that recomputes between consecutive events.
 struct LocalMaxB2 {
     int kind = -1;
     int u = -1, left = -1, bottom = -1, right = -1, edge = -1;
@@ -360,10 +360,12 @@ struct LocalMaxB2 {
 
 class TypeB2 {
    public:
-    TypeB2(const EventMap& M, int u) : P_(M.polygon()), u_(u) {
+    TypeB2(const EventMap& M, int u, bool recompute = false) : P_(M.polygon()), u_(u) {
         const FamilyEngine engine(M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
             generate(ds, s, out);
-        });
+        }, [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) {
+            update(ds, s, changes);
+        }, recompute);
         for (const auto& m : engine.maxima()) {
             const auto& id = m.id;
             out_.push_back({id[0], u, id[1], id[2], id[3], id[4], m.th, m.area, m.endpoint});
@@ -385,6 +387,7 @@ class TypeB2 {
         Family f;
         // Preserve the original interval key, including the conditions for the placement.
         f.id = {k.kind, k.p, k.q, k.v, k.edge, k.cut, k.upper, k.left_edge};
+        f.anchors = {vertex_anchor(k.kind == 1 ? StaircaseSide::Right : StaircaseSide::Low, k.q)};
         f.rect = [H, u, k](int c) {
             const Frac T = H.Y(u, c), B = H.Y(k.q, c);
             if (k.kind == 2) return std::array<Frac, 4>{H.X(k.p, c), B, H.x_on(k.edge, c, T), T};
@@ -431,6 +434,49 @@ class TypeB2 {
     void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) const {
         for (const Step& st : ds.low().steps()) from_low(ds, st, s, out);
         for (const Step& st : ds.right().steps()) from_right(ds, st, s, out);
+    }
+
+    void update(const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) const {
+        std::set<int> low, right;
+        const Angle s2 = DoubleStaircase::to_right(s);
+        auto heights = [&](const Step& st, StaircaseSide side) {
+            auto height = [&](int w) {
+                if (w >= 0) return local_at(P_.vertex(w), s).y;
+                const bool bottom = side == StaircaseSide::Low ? w == Step::down_foot : w == Step::left_foot;
+                return bottom ? ds.low().position_at(Step::down_foot, s).y : local_at(P_.vertex(u_), s).y;
+            };
+            const auto a = height(st.a), b = height(st.b);
+            return a <= b ? std::make_pair(a, b) : std::make_pair(b, a);
+        };
+        // A change on either side can change the step holding the opposite contact's height.
+        for (const auto* log : {&ds.low().removed_steps(), &ds.low().added_steps()})
+            for (const Step& step : *log) {
+                if (reflex(step.b)) low.insert(step.b);
+                const auto [lo, hi] = heights(step, StaircaseSide::Low);
+                for (const Step& rs : ds.right().steps_with_start_in_x(lo, hi, &s2))
+                    if (reflex(rs.a)) right.insert(rs.a);
+            }
+        for (const auto* log : {&ds.right().removed_steps(), &ds.right().added_steps()})
+            for (const Step& step : *log) {
+                if (reflex(step.a)) right.insert(step.a);
+                const auto [lo, hi] = heights(step, StaircaseSide::Right);
+                for (const Step& ls : ds.low().steps_with_lower_end_in(lo, hi, &s))
+                    if (reflex(ls.b)) low.insert(ls.b);
+            }
+        for (const auto& [a, b] : ds.popped_pairs())
+            for (int w : {a, b}) {
+                if (!reflex(w)) continue;
+                if (ds.low().is_extremal(w)) low.insert(w);
+                if (ds.right().is_extremal(w)) right.insert(w);
+            }
+        for (int q : low) {
+            changes.invalidated.push_back(vertex_anchor(StaircaseSide::Low, q));
+            if (auto st = ds.low().step_ending_at(q)) from_low(ds, *st, s, changes.families);
+        }
+        for (int q : right) {
+            changes.invalidated.push_back(vertex_anchor(StaircaseSide::Right, q));
+            if (auto st = ds.right().step_starting_at(q)) from_right(ds, *st, s, changes.families);
+        }
     }
 
     const prs::SimplePolygon& P_;

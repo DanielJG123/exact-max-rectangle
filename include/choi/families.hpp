@@ -3,13 +3,16 @@
 // the candidate rectangle families, each with its sides and the sign conditions under which
 // it lies in P; the engine finds the closed intervals on which each family is feasible (exact
 // roots of the conditions), merges them across windows per family, and reports the local
-// maxima of the area on each interval as for type B (spec/03 3.9).
+// maxima of the area on each interval as for type B (spec/03 3.9). The incremental sweep
+// invalidates changed supports and advances feasible intervals at their condition roots.
 #pragma once
 
 #include "choi/double_staircase.hpp"
 
 #include <functional>
 #include <map>
+#include <set>
+#include <tuple>
 
 namespace choi {
 
@@ -104,10 +107,37 @@ inline Frac reduced(const Frac& f) {
     return out;
 }
 
+enum class StaircaseSide { Low, Right };
+
+struct FamilyAnchor {
+    enum class Kind { Step, Vertex };
+    StaircaseSide side;
+    Kind kind;
+    int index;  // step's starting endpoint, or polygon vertex
+
+    bool operator<(const FamilyAnchor& other) const {
+        return std::tie(side, kind, index) < std::tie(other.side, other.kind, other.index);
+    }
+};
+
+inline FamilyAnchor step_anchor(StaircaseSide side, const Step& step) {
+    return {side, FamilyAnchor::Kind::Step, step.a};
+}
+
+inline FamilyAnchor vertex_anchor(StaircaseSide side, int vertex) {
+    return {side, FamilyAnchor::Kind::Vertex, vertex};
+}
+
 struct Family {
     std::vector<int> id;                                   // identity: type, contacts, edges
     std::function<std::array<Frac, 4>(int)> rect;          // left, bottom, right, top in chart c
     std::function<std::vector<Poly>(int)> conditions;      // each >= 0 within the window
+    std::vector<FamilyAnchor> anchors;
+};
+
+struct FamilyChanges {
+    std::vector<FamilyAnchor> invalidated;
+    std::vector<Family> families;
 };
 
 struct LocalMaxF {
@@ -140,8 +170,19 @@ struct Charts {
 class FamilyEngine {
    public:
     using Generator = std::function<void(const DoubleStaircase&, const Angle& sample, std::vector<Family>&)>;
-    FamilyEngine(const EventMap& M, int u, const Generator& gen) {
+    using Updater = std::function<void(const DoubleStaircase&, const Angle& sample, FamilyChanges&)>;
+    FamilyEngine(const EventMap& M, int u, const Generator& gen, const Updater& update = {}, bool recompute = false) {
         DoubleStaircase ds(M, u);
+        if (update && !recompute) {
+            incremental(ds, gen, update);
+            return;
+        }
+        recompute_windows(ds, gen);
+    }
+    const std::vector<LocalMaxF>& maxima() const { return out_; }
+
+   private:
+    void recompute_windows(DoubleStaircase& ds, const Generator& gen) {
         Angle th = ds.start();
         for (;;) {
             const auto nx = ds.peek();
@@ -155,9 +196,178 @@ class FamilyEngine {
             for (const auto& [a, b] : iv.v)
                 if (a < b) maxima_on(families_.at(id), a, b);
     }
-    const std::vector<LocalMaxF>& maxima() const { return out_; }
 
-   private:
+    using Id = std::vector<int>;
+    using Support = std::pair<Id, std::vector<FamilyAnchor>>;
+    using Cut = std::pair<Angle, Support>;
+    struct Active {
+        Family family;
+        std::vector<std::vector<Poly>> conditions;
+        std::vector<Angle> cuts;
+        size_t next = 0;
+        int first_chart;
+        bool feasible = false;
+    };
+    struct OpenInterval {
+        int count;
+        Angle start;
+        std::function<std::array<Frac, 4>(int)> rect;
+    };
+    struct FeasibilityChange {
+        int count = 0;
+        std::function<std::array<Frac, 4>(int)> rect;
+    };
+
+    // The feasible set for one id is the union over its supports. Apply changes at
+    // a single angle together so a handover between supports keeps the interval open.
+    class Sweep {
+       public:
+        Sweep(FamilyEngine& engine, const Angle& end) : engine_(engine), end_(end) {}
+
+        std::optional<Angle> next_cut() const {
+            if (queue_.empty()) return std::nullopt;
+            return queue_.begin()->first;
+        }
+
+        void apply(FamilyChanges changes, const Angle& at) {
+            std::set<Support> removed;
+            for (const FamilyAnchor& anchor : changes.invalidated) {
+                const auto it = by_anchor_.find(anchor);
+                if (it != by_anchor_.end()) removed.insert(it->second.begin(), it->second.end());
+            }
+            for (const Support& key : removed) erase(key);
+            for (Family& family : changes.families) insert(std::move(family), at);
+
+            while (!queue_.empty() && queue_.begin()->first == at) {
+                const auto event = queue_.extract(queue_.begin());
+                const auto& key = event.value().second;
+                Active& current = active_.at(key);
+                ++current.next;
+                evaluate(current, at);
+                schedule(key, current);
+            }
+            for (const auto& [id, change] : changes_) {
+                if (change.count == 0) continue;
+                const auto it = open_.find(id);
+                if (it == open_.end()) {
+                    open_.emplace(id, OpenInterval{change.count, at, change.rect});
+                } else {
+                    it->second.count += change.count;
+                    if (it->second.count == 0) {
+                        close(id, it->second, at);
+                        open_.erase(it);
+                    }
+                }
+            }
+            changes_.clear();
+        }
+
+        void finish() {
+            for (const auto& [id, open] : open_) close(id, open, end_);
+        }
+
+       private:
+        void close(const Id& id, const OpenInterval& interval, const Angle& at) {
+            if (interval.start < at) {
+                Family f;
+                f.id = id;
+                f.rect = interval.rect;
+                engine_.maxima_on(f, interval.start, at);
+            }
+        }
+
+        void evaluate(Active& active, const Angle& at) {
+            const auto& conds = active.conditions[static_cast<size_t>(at.q - active.first_chart)];
+            const bool feasible = std::all_of(conds.begin(), conds.end(), [&](const Poly& g) {
+                return sign_after(g, at.t) >= 0;
+            });
+            if (feasible == active.feasible) return;
+            auto& change = changes_[active.family.id];
+            if (feasible) {
+                ++change.count;
+                change.rect = active.family.rect;
+            } else {
+                --change.count;
+            }
+            active.feasible = feasible;
+        }
+
+        void schedule(const Support& key, const Active& active) {
+            if (active.next < active.cuts.size()) queue_.emplace(active.cuts[active.next], key);
+        }
+
+        void erase(const Support& key) {
+            const Active& active = active_.at(key);
+            if (active.feasible) --changes_[active.family.id].count;
+            if (active.next < active.cuts.size()) queue_.erase({active.cuts[active.next], key});
+            for (const FamilyAnchor& anchor : key.second) {
+                auto it = by_anchor_.find(anchor);
+                it->second.erase(key);
+                if (it->second.empty()) by_anchor_.erase(it);
+            }
+            active_.erase(key);
+        }
+
+        void insert(Family family, const Angle& at) {
+            std::sort(family.anchors.begin(), family.anchors.end());
+            Support key{family.id, family.anchors};
+            auto [it, added] = active_.try_emplace(key, Active{std::move(family), {}, {}, 0, at.q});
+            if (!added) return;
+            Active& active = it->second;
+            for (const FamilyAnchor& anchor : key.second) by_anchor_[anchor].insert(key);
+            for (int q = at.q; q <= end_.q; ++q) {
+                const Angle chart_start(q, Rational(0));
+                if (at < chart_start && chart_start < end_) active.cuts.push_back(chart_start);
+                auto conds = active.family.conditions(q);
+                for (Poly& cond : conds) {
+                    cond = trim(std::move(cond));
+                    for (const Angle& root : roots_in_quadrant(cond, q))
+                        if (at < root && root < end_) active.cuts.push_back(root);
+                }
+                active.conditions.push_back(std::move(conds));
+            }
+            std::sort(active.cuts.begin(), active.cuts.end());
+            active.cuts.erase(std::unique(active.cuts.begin(), active.cuts.end()), active.cuts.end());
+            evaluate(active, at);
+            schedule(key, active);
+        }
+
+        FamilyEngine& engine_;
+        const Angle& end_;
+        std::map<Support, Active> active_;
+        std::map<FamilyAnchor, std::set<Support>> by_anchor_;
+        std::set<Cut> queue_;
+        std::map<Id, OpenInterval> open_;
+        std::map<Id, FeasibilityChange> changes_;
+    };
+
+    void incremental(DoubleStaircase& ds, const Generator& gen, const Updater& update) {
+        auto sample_after = [&ds](const Angle& at) {
+            const auto next = ds.peek();
+            return angle_between(at, next ? *next : ds.end());
+        };
+        Sweep sweep(*this, ds.end());
+        FamilyChanges init;
+        gen(ds, sample_after(ds.start()), init.families);
+        sweep.apply(std::move(init), ds.start());
+        ds.clear_changes();
+        for (;;) {
+            const auto structural = ds.peek();
+            const auto cut = sweep.next_cut();
+            if (cut && (!structural || *cut < *structural)) {
+                sweep.apply({}, *cut);
+                continue;
+            }
+            if (!structural) break;
+            while (ds.peek() && *ds.peek() == *structural) ds.process_next();
+            FamilyChanges changes;
+            update(ds, sample_after(*structural), changes);
+            sweep.apply(std::move(changes), *structural);
+            ds.clear_changes();
+        }
+        sweep.finish();
+    }
+
     void window(const DoubleStaircase& ds, const Angle& a, const Angle& b, const Generator& gen) {
         std::vector<Family> found;
         gen(ds, angle_between(a, b), found);
