@@ -31,6 +31,25 @@ static bool check(bool ok, const std::string& what) {
     return ok;
 }
 
+// The k-th sample orientation, k^2 / 16 + 1 / 997, in canonical form. gmpxx does not reduce
+// a quotient built from two integers, and GMP's comparisons need canonical operands; an
+// unreduced sample made exact comparisons fail spuriously in test_pattern_reference
+// (spec/07 7.3).
+static Rational sample_t(int k) {
+    Rational t = Rational(k * k, 16) + Rational(1, 997);
+    t.canonicalize();
+    return t;
+}
+// Regression: every sample used is canonical.
+static void check_samples_canonical() {
+    for (int k = 0; k < 24; ++k) {
+        const Rational t = sample_t(k);
+        Rational c = t;
+        c.canonicalize();
+        check(t.get_num() == c.get_num() && t.get_den() == c.get_den(), "sample " + std::to_string(k) + " is not canonical");
+    }
+}
+
 static std::string show(const DS& Z) {
     return std::string(bref::name(Z.pattern)) + " {u " + std::to_string(Z.top) + ", L " + std::to_string(Z.left) +
            ", B " + std::to_string(Z.bottom) + ", R " + std::to_string(Z.right) + ", e " + std::to_string(Z.edge) +
@@ -153,7 +172,7 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
                 // Sampling against the independent containment test.
                 for (int q = 0; q < 4; ++q)
                     for (int k = 0; k < 24; ++k) {
-                        const Rational t = Rational(k * k, 16) + Rational(1, 997);
+                        const Rational t = sample_t(k);
                         const bool f = ref.feasible_at(Z, q, t);
                         const auto r = ref.rectangle(Z, q);
                         const auto Lx = bref::eval(r.L, t), Bx = bref::eval(r.B, t), Rx = bref::eval(r.R, t),
@@ -222,7 +241,7 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
                     const DS Z{pat, u, lv, -1, rv, e};
                     for (int q = 0; q < 4; ++q)
                         for (int k = 0; k < 24; ++k) {
-                            const Rational t = Rational(k * k, 16) + Rational(1, 997);
+                            const Rational t = sample_t(k);
                             auto loc = [&](int w) { return choi::local_coordinates(P.vertex(w), q, t); };
                             const Rational T = loc(u).y, S = loc(tr ? rv : lv).x;  // top, vertical side
                             const auto a = loc(e), b = loc(P.next(e));
@@ -259,6 +278,7 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
 }
 
 int main(int argc, char** argv) {
+    check_samples_canonical();
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
     const auto t0 = std::chrono::steady_clock::now();
     long ds = 0, lm = 0;
