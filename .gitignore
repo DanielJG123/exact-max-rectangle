@@ -1,3 +1,16 @@
 build/
 build-*/
 *.exe
+*.o
+*.obj
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+# Local run outputs (rings files, results) and local copies of the papers
+*.log
+/rings*.txt
+/ours*.txt
+/results*.csv
+/corpus*.csv
+*.pdf

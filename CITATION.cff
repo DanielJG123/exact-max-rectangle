@@ -1,0 +1,38 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it, and the paper whose algorithm it implements, as below."
+title: "ChoiExact: an exact implementation of Choi, Lee and Ahn's maximum-area rectangle algorithm"
+authors:
+  - family-names: Goodstein
+    given-names: Daniel
+license: MIT
+version: 0.1.0
+repository-code: "https://github.com/DanielJG123/ChoiExact"
+preferred-citation:
+  type: article
+  title: "Maximum-area and maximum-perimeter rectangles in polygons"
+  authors:
+    - family-names: Choi
+      given-names: Yujin
+    - family-names: Lee
+      given-names: Seungjun
+    - family-names: Ahn
+      given-names: Hee-Kap
+  journal: "Computational Geometry: Theory and Applications"
+  volume: 94
+  start: 101710
+  year: 2021
+  doi: "10.1016/j.comgeo.2020.101710"
+references:
+  - type: article
+    title: "A pedestrian approach to ray shooting: Shoot a ray, take a walk"
+    authors:
+      - family-names: Hershberger
+        given-names: John
+      - family-names: Suri
+        given-names: Subhash
+    journal: "Journal of Algorithms"
+    volume: 18
+    issue: 3
+    start: 403
+    end: 431
+    year: 1995

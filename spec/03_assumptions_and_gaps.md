@@ -881,9 +881,9 @@ three polygons.
 B3 and C also on the mirror image of P, and returns the exact largest area per type. Type F is
 not included yet.
 
-**Comparison with ProjectMIR.** ProjectMIR's dissertation runs recorded the exact solver's
+**Comparison with ProjectMIR.** ProjectMIR's recorded runs give its exact solver's
 largest rectangle (area rounded to double, and its type) for each case of its corpus
-(`ProjectMIR/docs/dissertation/experiments/corpus.json` and `final_runs/combined.jsonl`).
+(`corpus.json` and `combined.jsonl`, not public).
 `tools/compare_projectmir_results.py` writes the corpus rings and compares those records with
 `experiment_largest`, without running ProjectMIR again:
 - where ProjectMIR's largest is of type A to E, our largest over A to E must equal it;

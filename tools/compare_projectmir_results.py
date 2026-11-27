@@ -1,6 +1,6 @@
 """Compare ChoiExact with ProjectMIR's recorded exact results on ProjectMIR's corpus.
 
-ProjectMIR's dissertation runs recorded, for each corpus case, the exact solver's largest
+ProjectMIR's recorded runs give, for each corpus case, the exact solver's largest
 rectangle (method "E": its area rounded to double, and its type). This uses those records
 instead of running ProjectMIR again.
 

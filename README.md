@@ -1,15 +1,23 @@
 # ChoiExact
 
-An exact implementation of Choi, Lee and Ahn's algorithm for the largest rectangle in a
-simple polygon (*Maximum-area and maximum-perimeter rectangles in polygons*,
-Comput. Geom. 94:101710, 2021; arXiv:1910.08686). It is built as the paper describes:
+An exact implementation of Yujin Choi, Seungjun Lee and Hee-Kap Ahn's algorithm for the
+largest rectangle, in any orientation, inside a simple polygon (*Maximum-area and
+maximum-perimeter rectangles in polygons*, Comput. Geom. 94:101710, 2021,
+[doi:10.1016/j.comgeo.2020.101710](https://doi.org/10.1016/j.comgeo.2020.101710);
+arXiv:1910.08686). This is an independent implementation, not written or reviewed by the
+paper's authors; any errors are its own. It is built as the paper describes:
 - staircases maintained with the event map and event queues;
 - rectangles detected at the paper's events;
 - feasibility checked by ray shooting.
 
 All arithmetic is exact. Orientations and areas are real algebraic numbers (FLINT `qqbar`),
 and every sign is decided exactly. Input polygons are simple, in boundary order, with no
-three vertices collinear (the paper's general position).
+three vertices collinear (the paper's general position). The paper also covers polygons
+with holes and the maximum-perimeter rectangle; neither is implemented here.
+
+**Status: work in progress.** Every type is implemented and tested, and the results
+agree with an independent exact solver on a corpus of test polygons. Performance work is
+ongoing: type F dominates the running time, and the API may still change.
 
 The plan, the paper inventory and every reading or departure from the text are in
 `spec/`, mainly `spec/03_assumptions_and_gaps.md` and `spec/06_types_A_F.md`.
@@ -18,8 +26,8 @@ The plan, the paper inventory and every reading or departure from the text are i
 
 The paper classifies a largest rectangle by its contacts with the polygon. A side contact
 (sc) is a reflex vertex on a side; a corner contact (cc) is a corner on an edge. Each type
-has its own procedure. `largest_by_type` (`include/choi/largest.hpp`) runs them all and
-returns the exact largest area per type.
+has its own procedure. `largest_rectangles_by_type` (`include/choi/largest.hpp`) runs them
+all and returns the largest rectangle of each type, exactly.
 
 | Type | Paper | Where | Contacts | Tested against |
 |---|---|---|---|---|
@@ -123,17 +131,17 @@ Separate experiment targets, not in the suite: `experiment_largest`,
 `experiment_largest_f`, `experiment_assembly` (per-type profiles),
 `experiment_staircase_traversal` and `experiment_staircase_witness`.
 
-## Comparing with ProjectMIR's corpus
+## Comparing with an independent solver
 
-ProjectMIR's dissertation runs recorded the exact solver's largest rectangle (area as a
-double, and its type) for each case of its corpus. `tools/compare_projectmir_results.py`
-compares those records with `experiment_largest`, without running ProjectMIR again.
-From the repository root, with ProjectMIR checked out next to it:
+The results were also checked against ProjectMIR, an earlier exact solver for the same
+problem by the same author, built on different methods (not public). Its runs recorded
+the largest rectangle (area as a double, and its type) for each polygon of a test corpus.
+`tools/compare_projectmir_results.py` compares those records with `experiment_largest`,
+given the corpus file (`corpus.json`) and the recorded runs (`combined.jsonl`):
 
-    C=../ProjectMIR/docs/dissertation/experiments
-    python tools/compare_projectmir_results.py rings $C/corpus.json > rings.txt
+    python tools/compare_projectmir_results.py rings corpus.json > rings.txt
     build/experiment_largest rings.txt > ours.txt
-    python tools/compare_projectmir_results.py compare ours.txt $C/corpus.json $C/final_runs/combined.jsonl
+    python tools/compare_projectmir_results.py compare ours.txt corpus.json combined.jsonl
 
 Cases with collinear vertex triples are out of scope and skipped. Our largest area over
 all types must agree with the recorded area to 1e-12 relative. Where ProjectMIR's optimum
@@ -151,9 +159,9 @@ other 23 all agree, including all five type F optima.
     python tools/benchmark.py rings --family star --sizes 8 16 32 --seeds 3 > rings.txt
     python tools/benchmark.py run build/choi_benchmark rings.txt --repeats 3 > results.csv
     python tools/benchmark.py summary results.csv          # median seconds per family and n
-    python tools/benchmark.py rings --corpus $C/corpus.json > corpus_rings.txt
+    python tools/benchmark.py rings --corpus corpus.json > corpus_rings.txt
     python tools/benchmark.py run build/choi_benchmark corpus_rings.txt > corpus.csv
-    python tools/benchmark.py projectmir corpus.csv $C/final_runs/combined.jsonl
+    python tools/benchmark.py projectmir corpus.csv combined.jsonl
 
 The CSV has one row per polygon and part: each type (time and its largest rectangle with
 corners), `setup` (ray shooters, event maps, mirror image) and `total`. Families are random
@@ -215,6 +223,14 @@ Other readings worth knowing, also in spec/03 and spec/06:
   optima (3.14);
 - the type F readings F1 to F11 (spec/06 6.2).
 
+## Citing
+
+If you use this library, please cite the paper whose algorithm it implements (above);
+`CITATION.cff` gives both the paper and this software.
+
 ## License
 
-MIT; see `LICENSE`.
+MIT; see `LICENSE`. Ray shooting comes from
+[pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) (MIT).
+The arithmetic links against [FLINT](https://flintlib.org) (LGPL-3.0) and GMP (LGPL-3.0
+or GPL-2.0).

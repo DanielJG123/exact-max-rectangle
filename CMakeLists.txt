@@ -1,11 +1,11 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.18)
 project(choi_exact VERSION 0.1.0 LANGUAGES CXX)
 
 option(CHOI_BUILD_TESTS "Build the tests" ON)
 set(PRS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pedestrian-ray-shooting" CACHE PATH
     "Local checkout of pedestrian-ray-shooting (fetched from GitHub if absent)")
 set(PROJECTMIR_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../ProjectMIR/cpp/src" CACHE PATH
-    "ProjectMIR sources, used only by cross-check tests if present")
+    "Optional: sources of ProjectMIR, an earlier exact solver (not public), for a cross-check in test_algebraic")
 
 find_path(GMP_INCLUDE_DIR NAMES gmpxx.h REQUIRED)
 find_library(GMP_LIBRARY NAMES gmp REQUIRED)
@@ -19,8 +19,9 @@ if(EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
     add_subdirectory("${PRS_SOURCE_DIR}" prs EXCLUDE_FROM_ALL)
 else()
     include(FetchContent)
-    FetchContent_Declare(prs GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git GIT_TAG main)
+    FetchContent_Declare(prs GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git GIT_TAG c89407d71affd08bfeba2b2096d952a3436de470)
     FetchContent_MakeAvailable(prs)
+    set(PRS_SOURCE_DIR "${prs_SOURCE_DIR}")  # its tests/ holds helpers the tests include
 endif()
 
 add_library(choi INTERFACE)
