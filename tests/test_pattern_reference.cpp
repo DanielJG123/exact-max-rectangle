@@ -91,6 +91,120 @@ static bool independent(const pref::Reference& ref, const prs::RayShooter& shoot
     return true;
 }
 
+// Why the two tests disagree: the sides, each side's ray shot, the edges meeting the open
+// box and whether the centre is inside (in local coordinates).
+static void explain(const pref::Reference& ref, const prs::RayShooter& shooter, const DS& Z, int q, const Rational& t) {
+    const prs::SimplePolygon& P = ref.polygon();
+    const auto r = ref.rectangle(Z, q);
+    std::optional<Rational> s[4];
+    for (int j = 0; j < 4; ++j) s[j] = pref::eval(r.S[j], t);
+    if (!s[0] || !s[1] || !s[2] || !s[3]) {
+        std::cerr << "    a side is undefined\n";
+        return;
+    }
+    const Rational &T = *s[pref::T], &R = *s[pref::R], &B = *s[pref::B], &L = *s[pref::L];
+    std::cerr << "    sc";
+    for (int k = 0; k < 4; ++k) std::cerr << " " << Z.sc[k];
+    std::cerr << " cc";
+    for (int k = 0; k < 4; ++k) std::cerr << " " << Z.cc[k];
+    std::cerr << " shape " << Z.shape << "; L " << L.get_d() << " B " << B.get_d() << " R " << R.get_d() << " T " << T.get_d()
+              << "\n";
+    const prs::Point w[4] = {choi::world_of(L, B, q, t), choi::world_of(R, B, q, t), choi::world_of(R, T, q, t),
+                             choi::world_of(L, T, q, t)};
+    static const char* nm[4] = {"bottom", "right", "top", "left"};
+    for (int i = 0; i < 4; ++i) {
+        try {
+            const prs::Hit h = shooter.shoot(w[i], prs::Point(w[(i + 1) % 4].x - w[i].x, w[(i + 1) % 4].y - w[i].y));
+            std::cerr << "    " << nm[i] << " side: shot t " << h.t.get_d() << (h.kind == prs::Hit::Edge ? " edge " : " vertex ")
+                      << h.index << "\n";
+        } catch (const std::exception& e) {
+            std::cerr << "    " << nm[i] << " side: " << e.what() << "\n";
+        }
+    }
+    auto loc = [&](int v) { return choi::local_coordinates(P.vertex(v), q, t); };
+    for (int side = 0; side < 4; ++side) {
+        if (Z.sc[side] < 0) continue;
+        const auto a = loc(Z.sc[side]);
+        const bool horiz = side == pref::T || side == pref::B;
+        std::cerr << "    sc residual " << Rational((horiz ? a.y : a.x) - *s[side]).get_str().substr(0, 60) << "\n";
+        std::cerr << "    sc " << Z.sc[side] << " on side " << side << ": on its line " << ((horiz ? a.y : a.x) == *s[side])
+                  << ", strictly inside " << (horiz ? (L < a.x && a.x < R) : (B < a.y && a.y < T)) << " (" << a.x.get_d() << ", "
+                  << a.y.get_d() << ")\n";
+    }
+    for (int c = 0; c < 4; ++c) {
+        if (Z.cc[c] < 0) continue;
+        const auto [vs, hs] = pref::corner_sides(c);
+        const Rational cx = *s[vs], cy = *s[hs];
+        const auto a = loc(Z.cc[c]), b = loc(P.next(Z.cc[c]));
+        std::cerr << "    cc corner " << c << " on edge " << Z.cc[c] << ": on its line "
+                  << ((b.x - a.x) * (cy - a.y) - (b.y - a.y) * (cx - a.x) == 0) << ", within "
+                  << ((cx - a.x) * (b.x - a.x) + (cy - a.y) * (b.y - a.y) >= 0 && (cx - b.x) * (a.x - b.x) + (cy - b.y) * (a.y - b.y) >= 0)
+                  << "\n";
+    }
+    for (int i = 0; i < 4; ++i) {
+        try {
+            std::cerr << "    " << nm[i] << " side segment_inside " << shooter.segment_inside(w[i], w[(i + 1) % 4]) << "\n";
+        } catch (const std::exception& e) {
+            std::cerr << "    " << nm[i] << " side segment_inside threw " << e.what() << "\n";
+        }
+    }
+    std::vector<choi::LocalPoint<Rational>> W;
+    for (int i = 0; i < P.size(); ++i) W.push_back(choi::local_coordinates(P.vertex(i), q, t));
+    std::cerr << "    edges meeting the open box:";
+    for (int i = 0; i < P.size(); ++i)
+        if (pref::Reference::segment_meets_open_box(W[i], W[P.next(i)], L, B, R, T)) std::cerr << " " << i;
+    std::cerr << "; box_in_polygon " << ref.box_in_polygon(L, B, R, T, q, t) << "\n";
+}
+
+// The k-th sample orientation, k^2 / 9 + 1 / 997. canonicalize(): gmpxx does not reduce a
+// quotient built from two integers, and GMP's comparisons need canonical operands. Without it,
+// for k a multiple of 3 the exact "vertex on its side" checks of independent() failed
+// (polygon 0, u 2, E2, t = 35901/8973 = 3989/997; see the regression in main).
+static Rational sample_t(int k) {
+    Rational t = Rational(k * k, 9) + Rational(1, 997);
+    t.canonicalize();
+    return t;
+}
+
+// The E2 disagreement of polygon 0 (notched(1, 500)), u 2, at q 1, t = 3989/997: the
+// rectangle is in P with all four contacts, and both tests must say so, with t built
+// canonical or not (the latter canonicalized as sample_t does).
+static void regression_e2(const prs::SimplePolygon& P) {
+    for (int k = 0; k < 16; ++k) {  // every sample orientation is canonical
+        const Rational t = sample_t(k);
+        Rational c = t;
+        c.canonicalize();
+        check(t.get_num() == c.get_num() && t.get_den() == c.get_den(), "sample " + std::to_string(k) + " is not canonical");
+    }
+    const pref::Reference ref(P);
+    const prs::RayShooter shooter(P.vertices());
+    const Pattern* e2 = nullptr;
+    const auto subtypes = pref::canonical_subtypes();
+    for (const auto& b : subtypes)
+        if (b.subtype == "E2") e2 = &b;
+    for (const Pattern& pl : pref::placements(*e2)) {
+        DS Z;
+        Z.pattern = pl;
+        if (pl.sc[pref::T] && pl.sc[pref::L] && pl.cc[pref::BR] && pl.cc[pref::BL]) {
+            Z.sc = {2, -1, -1, 6};
+            Z.cc = {-1, -1, 9, 7};
+        } else if (pl.sc[pref::T] && pl.sc[pref::R] && pl.cc[pref::TL] && pl.cc[pref::BL]) {
+            Z.sc = {2, 14, -1, -1};
+            Z.cc = {3, -1, -1, 5};
+        } else {
+            continue;
+        }
+        Rational raw(35901, 8973);  // not canonical
+        Rational t = raw;
+        t.canonicalize();
+        const auto r = ref.rectangle(Z, 1);
+        const std::string where = "regression E2 " + pl.str();
+        check(t == Rational(3989, 997), where + ": canonical sample");
+        check(ref.feasible_at(Z, r, 1, t), where + ": reference rejects the rectangle");
+        check(independent(ref, shooter, Z, 1, t), where + ": independent test rejects the rectangle");
+    }
+}
+
 struct Result {
     std::map<std::pair<int, Pattern>, std::vector<std::pair<DS, RealRoot>>> maxima;  // (u, placement)
     std::map<std::pair<int, Pattern>, std::optional<RealRoot>> best;
@@ -98,12 +212,33 @@ struct Result {
     long ds = 0, lm = 0;
 };
 
+static int only_u() {
+    const char* v = std::getenv("CHOI_PREF_U");
+    return v ? std::atoi(v) : -1;
+}
+static std::set<std::string> subtypes_from_env(const std::set<std::string>& all) {
+    const char* v = std::getenv("CHOI_PREF_SUBTYPES");  // e.g. "E2,C1"
+    if (!v) return all;
+    std::set<std::string> out;
+    std::string cur;
+    for (const char* c = v;; ++c) {
+        if (*c == ',' || *c == 0) {
+            if (all.count(cur)) out.insert(cur);
+            cur.clear();
+            if (*c == 0) break;
+        } else {
+            cur += *c;
+        }
+    }
+    return out;
+}
+
 static Result run(const prs::SimplePolygon& P, bool sample, const std::string& name, const std::set<std::string>& only) {
     const pref::Reference ref(P);
     const prs::RayShooter shooter(P.vertices());
     Result res;
     for (int u = 0; u < P.size(); ++u) {
-        if (!P.is_reflex(u)) continue;
+        if (!P.is_reflex(u) || (only_u() >= 0 && u != only_u())) continue;
         for (const Pattern& base : pref::canonical_subtypes()) {
             if (!only.count(base.subtype)) continue;
             for (const Pattern& pl : pref::placements(base)) {
@@ -126,10 +261,13 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
                     for (int q = 0; q < 4; ++q) {
                         const auto r = ref.rectangle(Z, q);
                         for (int k = 0; k < 16; ++k) {
-                            const Rational t = Rational(k * k, 9) + Rational(1, 997);
+                            const Rational t = sample_t(k);
                             const bool f = ref.feasible_at(Z, r, q, t), g = independent(ref, shooter, Z, q, t);
-                            if (!check(f == g, where + ": feasibility differs at q " + std::to_string(q) + " t " + t.get_str()))
+                            if (!check(f == g, where + ": feasibility differs at q " + std::to_string(q) + " t " + t.get_str() +
+                                                   " (reference " + std::to_string(f) + ", independent " + std::to_string(g) + ")")) {
+                                explain(ref, shooter, Z, q, t);
                                 continue;
+                            }
                             if (!f) continue;
                             const Rational a = *pref::eval(ref.area(r), t);
                             std::optional<Rational> s[4];
@@ -167,12 +305,18 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
 
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
-    const std::set<std::string> cde{"C1", "C2", "C3", "D1", "D2", "E1", "E2", "E3"}, b{"B1", "B2", "B3"};
+    const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;
+    const std::set<std::string> cde = subtypes_from_env({"C1", "C2", "C3", "D1", "D2", "E1", "E2", "E3"}), b{"B1", "B2", "B3"};
     const auto t0 = std::chrono::steady_clock::now();
+    {
+        const prs::SimplePolygon P0(notched(1, 500));
+        regression_e2(P0);
+    }
     long ds = 0, lm = 0;
     std::map<std::string, long> feasible;  // subtype -> (u, placement) with a feasible rectangle
     std::map<std::string, long> placements_found;
     for (int s = 0; s < polygons; ++s) {
+        if (only_polygon >= 0 && s != only_polygon) continue;
         const auto ring = s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
         const std::string name = "polygon " + std::to_string(s);
         const prs::SimplePolygon P(ring);
@@ -187,6 +331,7 @@ int main(int argc, char** argv) {
                 seen.insert(k.second);
             }
         for (const auto& p : seen) ++placements_found[p.subtype];
+        if (only_u() >= 0) continue;  // debugging one top vertex: no invariance passes
         // Quarter turn.
         std::vector<prs::Point> rot;
         for (const auto& p : P.vertices()) rot.emplace_back(-p.y, p.x);
