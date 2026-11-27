@@ -231,10 +231,14 @@ top 3, right 0, BL on edge 9, BR on edge 10.
   production C, D and E find every reference local maximum, and report nothing else. This
   includes the C mirror pass and one D2 rectangle (on `d2_polygon`).
 - **3.18:** the hand-over reading of the B3 witness is confirmed by the reference (7.3).
-- **Not fixed here, the same latent issue as 7.3's E2 failures:** sample orientations
-  built as `Rational(a, b)` without `canonicalize()`, in `tests/test_b_reference.cpp`
-  (`k * k / 16`, twice) and `tests/test_type_f.cpp` (`k * k / 9`). Exact comparisons on
-  such values can fail spuriously.
+- **The same latent issue as 7.3's E2 failures, now fixed:** the sample orientations of
+  `tests/test_b_reference.cpp` (`k * k / 16`, twice) and `tests/test_type_f.cpp`
+  (`k * k / 9`) were built as `Rational(a, b)` without `canonicalize()`.
+  - Both now use a canonical `sample_t(k)`, with a regression check that every sample is
+    canonical. With `canonicalize()` removed, the check fails in both tests.
+  - Neither test had failed because of it.
+  - After the fix, `test_b_reference` (default): 754,491 checks, 0 failures, 143 s.
+    `test_type_f 7 3`: 0 failures, the same results as before, 56 s.
 - **Coverage:** three polygons, of 16, 10 and 10 vertices. Every subtype occurs. D2 occurs
   only once, as one distinct rectangle. More polygon shapes would strengthen the
   comparison.
