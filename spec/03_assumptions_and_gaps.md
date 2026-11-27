@@ -892,3 +892,9 @@ throw "RIGHT at the last vertex" for vertex 4.
   exception, never as a wrong polygon.
 - With the fix, all 23 in-scope corpus cases with records agree with ProjectMIR
   (G2-random5-s100: 29.8133, type C there, D here).
+
+**Assembly after merging type F.** `largest_by_type` evaluates F with the ray shooter
+used for A. The corpus comparison now requires agreement with the recorded double area
+for all types, and also checks the F result itself for the five recorded F optima.
+All 23 cases with records pass. CTest runs polygon 3 of `test_type_f` (`7 3`),
+which passed 2,049 checks in 41 s. The type F feasibility cost is recorded in spec/06 6.2.

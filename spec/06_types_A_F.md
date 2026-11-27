@@ -59,10 +59,171 @@ stars, combs and spirals. On a circle, the square on any chord has its other two
 corners on the circle, so the nearly circular stars give many squares that are only
 just inside or just outside.
 
-## 6.2 Type F
+## 6.2 Type F (Section 7, Lemmas 19 to 22)
 
-(Next.)
+`include/choi/type_f.hpp`, tested by `tests/test_type_f.cpp`.
+
+**What the paper says.**
+- **DSs.** F1 is Z = {e1, el, e2}: ccs on three corners. F2 is {e1, el, er, e2}: ccs on
+  all four corners.
+- **Gamma_theta(Z) for F1.** The top-left corner is at the midpoint c of wt, or at the
+  endpoint of e1 closest to it. Here w and t are the intersections of the line of e1
+  with the lines of el and e2.
+- **Alignment.** An edge pair is h-aligned (v-aligned) when a horizontal (vertical)
+  segment in P joins them. A triplet (e1, el, e2) is t-aligned when a point x of e1 has
+  lambda-bar(x) on e2 and delta-bar(x) on el, at theta or one of its quarter-turn shifts.
+- **Lemma 20.** A triplet becomes t-misaligned only when (e1, e2) or (e1, el) becomes
+  h- or v-misaligned, or when delta-bar(eta-bar(u)) meets p.
+- **Events.** Case (1): two vertices aligned horizontally or vertically. Case (2):
+  delta-bar(eta-bar(u)) meets p.
+- **What happens at an event.** It gives O(1) DSs, found by ray shooting. For each DS we
+  compute Theta_Z (the orientations of locally maximal area) and the BCs with a cc on an
+  end vertex of an edge in Z, and check them for feasibility.
+
+**Readings.**
+- **F1. Orientations and roles (G1).** We take theta over the full turn, with fixed
+  roles: the middle corner of F1 is top-left. A vertical-alignment event is a horizontal
+  one a quarter turn away, and the quarter-turn shifts of case (2) are the four charts.
+  So case (1) is every horizontal alignment over the full turn, with the chord as the
+  top side.
+  - An F2 rectangle has four labellings a quarter turn apart. At chart q+1, the new
+    top-left corner is the old bottom-left: (e1, e2, el, er) becomes (el, e1, er, e2).
+    The test compares DSs in a canonical labelling.
+  - F1 has a single labelling: the middle corner is unique.
+- **F2. Theta_Z over the full turn.** For each DS found, its local maxima are computed
+  over all orientations, not only near the event.
+- **F3. F1 shapes.** The paper's rule (midpoint, else closest endpoint) is piecewise. We
+  compute each piece (midpoint, start of e1, end of e1) and keep a critical point only
+  where its piece is the one in force. The switch between pieces happens where the
+  midpoint passes an endpoint of e1, which is the BC "c on an end vertex of e1".
+- **F4. Corners at vertices.** If the leftward (rightward) ray from u leaves P at once,
+  the corner is u itself, and e1 (e2) is one of the two edges at u; both are tried. The
+  downward ray then starts at u. This is the situation of the paper's convex case
+  (Section 9, rays from the corner vertex), which Section 7 does not spell out.
+- **F5. Which side of an event.** Lemma 21 detects a DS at the event where it first
+  becomes misaligned, so we take the edges just before the event. Also taking those just
+  after (`CHOI_F_BOTH_SIDES=1`) found nothing more on the first test polygon.
+- **F6. Case (1) validity.** u and v count as an event when the segment uv is in P: the
+  rightward ray from u reaches v just before or just after, or uv is an edge of P.
+- **F7. Degenerate interval ends.** Where a feasible interval ends because the rectangle
+  shrinks to a segment (for example, two corners meeting at a convex vertex), there is
+  no rectangle, and no BC is counted.
+- **F8. The corner at u itself, on either edge at u.** At a case (1) event (u and v
+  aligned horizontally, segment uv in P), the paper finds the pair (e1, e2) that becomes
+  h-misaligned "using ray-shooting queries with eta(u) and lambda(v)". Those rays give
+  the edges beyond u and v. But just before or after the event, a horizontal chord near
+  u ends on an edge at u on one side of the event (always, if u is convex and the ray
+  leaves P at once). So the pair that becomes misaligned can include an edge at u
+  (or v). We therefore take as e1 the foot of eta(u) when it exists, and also each of
+  the two edges at u; likewise for e2 at v.
+  - The corner is then at u, and the downward ray starts at u. If that ray leaves P at
+    once, the side below the corner is, near the event, a short chord at u between its
+    two edges. So el (er) is the other edge at u.
+  - This is O(1) more DSs per event, so the bound is unchanged.
+  - Evidence: on `comb(1, 405)` (polygon 5 of `test_type_f`), Z = {e1 0, e2 5, el 1},
+    with edges meeting pairwise at the convex vertices 0 and 1, is feasible in chart 1
+    for t in about (0.598, 1.718). It has BCs at areas 1.09068 and 1.09845, which
+    `evaluate(Z)` finds. Without F8, `run()` never builds Z: no event even tries the pair
+    (0, 5). With F8 it is built at the event where edge 0 turns horizontal (u = 1,
+    v = 0), and polygon 5 passes.
+- **F9. "A cc on an end vertex" exactly.** The BC orientations, where a corner is at an
+  end w of its edge e, are the roots of (corner - w) . (direction of e). For a corner on
+  the line of e this vanishes only at w. Our first version compared one coordinate
+  (for example T = w_y for the top-right corner). That also vanishes all along e when e
+  is horizontal, so the brute force took an interval end where e turns horizontal for a
+  BC. Evidence: `star(7, 404, 0.3)` (polygon 4), Z = {0, 5, 2, 3} at chart 2,
+  t = 3.329: edge 0 turns horizontal there, and no corner is at a vertex. The same
+  rectangle under its other labellings shows no BC there.
+- **F11. A side flush with an edge of Z.** Section 7 lists the BCs of F1 as Z1 + {u}
+  (types D2 or E3), Z1 + {er} (type F2), and a cc on an end vertex. We read "Z1 + {er}"
+  as allowing er to be an edge already in Z. The free bottom-right corner can reach el
+  itself, when el is horizontal and the bottom side lies along el, or e2, when e2 is
+  vertical. These orientations are isolated (el horizontal, or e2 vertical), so they are
+  BCs. An F2 DS with four distinct edges never contains them.
+  - Evidence: on ProjectMIR's corpus case G2-random5-s101 (a convex pentagon), every
+    F1 and F2 DS with distinct edges gives at most 23.959080618438. ProjectMIR's
+    recorded type-F optimum is 24.16007555247858.
+  - That optimum is F1 Z = {2, 0, 4} at the orientation where edge 4 is horizontal
+    (chart 1, t = 0.577278): 24.160075552479.
+  - Likewise G2-random5-s102: 7.370086 without F11, 7.391549297891 with it; recorded
+    7.391549297890926.
+  - In a convex polygon, the largest rectangle often has a side on an edge, so these
+    configurations are common there.
+- **F10. Sides in lowest terms.** The sides of Gamma_theta(Z) are built as compositions
+  of rational functions. Without cancelling common factors (degree 28 for F2), they read
+  0/0 at common roots, and a real rectangle looked degenerate. Sides and areas are now
+  reduced by the polynomial gcd. Evidence: polygon 6, three F2 DSs whose maximum is at
+  such a point. Main's families.hpp found the same thing for types B to E (spec/03
+  3.14, commit 60873a8).
+
+**Case-(2) events: our method (gap G3).**
+- **Candidates.** For each vertex u, the leftward foot eta-bar(u) stays on one edge
+  between consecutive horizontal alignments of u with other vertices. Those are O(n)
+  intervals, each with one ray shot at a rational orientation. On such an interval the
+  foot is the intersection of the horizontal line through u with the line of that edge,
+  so its x is a rational function of t. The foot's vertical line passes a vertex p at
+  the roots of a polynomial of degree at most 2. That gives O(n^2) candidates (u, p).
+- **Sorting.** The candidates of u are sorted, together with the foot's edge changes.
+- **Ray shots.** The edge hit by the downward ray from the foot changes only at a
+  candidate, or when the foot changes edge. So one ray shot per gap, from the foot at a
+  rational orientation, gives that edge everywhere.
+- **The test.** A candidate (u, p) is an event exactly when the edge hit just before or
+  just after is incident to p. Just before or after, the downward ray passes next to p,
+  and on at least one side it ends on an edge at p.
+- **Cost.** O(n^2) candidates and shots per u, so O(n^3 log n) in total, as Lemma 22
+  requires. The rightward foot lambda-bar(u) is handled the same way, for the edge er.
+
+**Departure.** Lemma 22 checks feasibility by ray shooting in O(log n). The O(1)
+orientations per DS are algebraic, and pedestrian-ray-shooting takes rational
+coordinates only. So `TypeF::feasible` decides it exactly in the number field of that
+orientation: corners on their closed edges, no edge meeting the open rectangle, and the
+centre inside. That costs O(n). The output is the same; only the bound differs. Ray
+shooting with algebraic coordinates would need a change to pedestrian-ray-shooting, which
+is shared, so it is left as a question for the user. All event-related ray shooting
+happens at rational orientations.
+
+**Evidence.** `test_type_f` takes its polygons one at a time (`test_type_f 7 P` runs
+polygon P). Each run compares with a brute force over every F1 and F2 DS, which
+canonicalises F2 labellings (reading F1):
+- run()'s maximal configurations equal the brute force's, exactly;
+- every brute-force BC is among run()'s;
+- feasibility agrees with ray shooting at rational samples.
+
+| Polygon | Shape | DSs (feasible) | MCs | BCs | Time | Result |
+|---|---|---|---|---|---|---|
+| 0 | star(6, 400, 0.8) | 720 (51) | 0 | 27 | 153 s | 0 failures |
+| 1 | star(8, 401, 0.3) | 2,688 (30) | 0 | 26 | 348 s | 0 failures |
+| 2 | comb(1, 402) | 720 (14) | 0 | 9 | 48 s | 0 failures |
+| 3 | star(6, 403, 0.8) | 720 (40) | 0 | 21 | 36 s | 0 failures |
+| 4 | star(7, 404, 0.3) | 1,470 (76) | 2 | 46 | 93 s | 0 failures |
+| 5 | comb(1, 405) | 720 (14) | 0 | 9 | 37 s | 0 failures |
+| 6 | star(6, 406, 0.8) | 720 (45) | 0 | 30 | 39 s | 0 failures |
+
+How the failures were resolved:
+- polygon 6 by F10;
+- polygon 5 by F8;
+- polygon 4 by F9 (the brute force was at fault there, sharing `bc_polys` with the
+  algorithm).
+
+**Coverage.** Maximal configurations (interior critical points) are rare on these
+polygons: 2 in all. Almost every F optimum here is a BC.
+
+**Run time.** A whole default run (8 polygons) takes over 25 minutes, so the test is
+run one polygon at a time.
+
+**Corpus.** `experiment_largest_f` (main's `largest_by_type` plus type F) against
+ProjectMIR's recorded exact results (`tools/compare_projectmir_results.py`): 23 cases
+compared, 0 failing. All five cases whose recorded optimum is type F match to double
+precision:
+- G1-01-taper 146.01;
+- G1-02-chamfer 197.12;
+- G2-triangle64 6;
+- G2-random5-s101 24.16007555247858;
+- G2-random5-s102 7.391549297890926.
+
+The last two needed F11.
 
 ## 6.3 For spec/03
 
-- G3 (type F case-(2) events): see 6.2 when done.
+- G3: answered by the case-(2) method in 6.2.
+- G1 for type F: full turn with fixed roles (reading F1).

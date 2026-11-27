@@ -1,5 +1,4 @@
-// The largest rectangle of each type found so far (A, B1-B3, C, D, E; F is not yet included),
-// and the largest over them (spec/03 3.14).
+// The largest rectangle of each type A to F (spec/03 3.14 and spec/06 6.2).
 //
 // Types B2, B3 and C are also run on the mirror image of P, for their mirror placements
 // (spec/03 3.10). Every reflex vertex u with a nonempty interval I is taken as the top side
@@ -11,6 +10,7 @@
 #include "choi/type_a.hpp"
 #include "choi/type_b.hpp"
 #include "choi/type_cd.hpp"
+#include "choi/type_f.hpp"
 
 #include <map>
 #include <string>
@@ -22,7 +22,7 @@ inline void keep_best(std::map<std::string, RealRoot>& best, const std::string& 
     if (it == best.end() || a > it->second) best[type] = a;
 }
 
-// Largest area per type in {"A", "B1", "B2", "B3", "C", "D", "E"} (absent: no rectangle).
+// Largest area per type in {"A", "B1", "B2", "B3", "C", "D", "E", "F"} (absent: no rectangle).
 inline std::map<std::string, RealRoot> largest_by_type(const prs::SimplePolygon& P) {
     std::map<std::string, RealRoot> best;
     {
@@ -31,6 +31,8 @@ inline std::map<std::string, RealRoot> largest_by_type(const prs::SimplePolygon&
         const prs::RayShooter R(P.vertices(), opt);
         const auto A = type_a(R);
         if (A.best) keep_best(best, "A", RealRoot(*A.best));
+        TypeF f(R);
+        for (const auto& candidate : f.run()) keep_best(best, "F", candidate.area);
     }
     const Mirror Mi(P);
     for (const prs::SimplePolygon* Q : {&P, &Mi.polygon()}) {

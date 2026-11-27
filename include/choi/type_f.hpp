@@ -1,0 +1,569 @@
+// Largest rectangles of type F (journal Section 7, Lemmas 19 to 22; arXiv Lemmas 22 to 25):
+// corner contacts on three corners (F1) or on all four (F2), on polygon edges.
+//
+// Orientations are taken over the full turn, theta = q*pi/2 + atan t (chart q, t >= 0),
+// with fixed roles in the axes C_theta, so the paper's "theta' in {theta, theta + pi/2,
+// theta + pi, theta + 3pi/2}" is covered by the four charts:
+// - F1, Z = {e1, el, e2}: the top-left corner c (the middle one) on e1, the top-right on
+//   e2, the bottom-left on el. Gamma_theta(Z) puts c at the midpoint of wt, with w and t
+//   the intersections of the line of e1 with those of el and e2, or at the endpoint of e1
+//   closer to it (Section 7, Fig. 10(a)).
+// - F2, Z = {e1, el, er, e2}: also the bottom-right corner on er, which fixes c (Fig. 10(b)).
+//
+// Events (Section 7): (1) two vertices aligned horizontally (vertical alignments are the
+// same events a quarter turn away); (2) delta-bar(eta-bar(u)) meets p. At each event the
+// procedure finds O(1) DSs by ray shooting, computes the orientations Theta_Z at which
+// the area is locally maximal, and the breaking configurations with a cc on an end vertex
+// of an edge in Z, and keeps those whose rectangle is in P.
+//
+// Case-(2) events (gap G3, our method; spec/06): for each vertex u, the leftward and
+// rightward feet of u lie on fixed edges between consecutive horizontal alignments of u
+// with other vertices. On each such interval the foot's vertical line passes a vertex p
+// at the roots of a quadratic. All these candidates of u are sorted, and the edge hit by
+// the downward ray from the foot is found once per gap, by ray shooting at a rational
+// orientation; it cannot change inside a gap. A candidate (u, p) is an event when that
+// edge is incident to p on one side. O(n^2) candidates and shots per u: O(n^3 log n).
+//
+// Departure (spec/06): feasibility at an algebraic orientation is decided exactly in the
+// number field of that orientation, in O(n), because pedestrian-ray-shooting takes
+// rational coordinates only. Ray shooting is used at rational orientations.
+#pragma once
+
+#include "choi/algebraic.hpp"
+#include "choi/rotation.hpp"
+#include "prs/ray_shooter.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+#include <optional>
+#include <set>
+#include <tuple>
+#include <vector>
+
+namespace choi {
+
+namespace fdetail {
+inline Frac sub(const Frac& a, const Frac& b) {
+    if (a.D == b.D) return {a.N - b.N, a.D};
+    return {a.N * b.D - b.N * a.D, a.D * b.D};
+}
+inline Frac add(const Frac& a, const Frac& b) {
+    if (a.D == b.D) return {a.N + b.N, a.D};
+    return {a.N * b.D + b.N * a.D, a.D * b.D};
+}
+inline Frac mul(const Frac& a, const Frac& b) { return {a.N * b.N, a.D * b.D}; }
+inline Frac div(const Frac& a, const Frac& b) { return {a.N * b.D, a.D * b.N}; }
+inline Frac half(const Frac& a) { return {a.N, a.D * Poly{Rational(2)}}; }
+inline Frac lin(const Poly& p) { return frac(p); }
+// N/D in lowest terms (gcd cancelled), so that no removable 0/0 is mistaken for a
+// degenerate rectangle.
+inline Frac reduce(const Frac& f) {
+    auto to = [](fmpq_poly_t out, const Poly& p) {
+        fmpq_poly_zero(out);
+        fmpq_t c;
+        fmpq_init(c);
+        for (size_t i = 0; i < p.size(); ++i) {
+            choi::detail::to_fmpq(c, p[i]);
+            fmpq_poly_set_coeff_fmpq(out, static_cast<slong>(i), c);
+        }
+        fmpq_clear(c);
+    };
+    auto from = [](const fmpq_poly_t in) {
+        Poly p;
+        fmpq_t c;
+        fmpq_init(c);
+        for (slong i = 0; i < fmpq_poly_length(in); ++i) {
+            fmpq_poly_get_coeff_fmpq(c, in, i);
+            p.push_back(choi::detail::from_fmpq(c));
+        }
+        fmpq_clear(c);
+        return trim(p);
+    };
+    if (trim(f.N).empty()) return {Poly{}, Poly{Rational(1)}};
+    fmpq_poly_t N, D, G, Q;
+    fmpq_poly_init(N), fmpq_poly_init(D), fmpq_poly_init(G), fmpq_poly_init(Q);
+    to(N, f.N);
+    to(D, f.D);
+    fmpq_poly_gcd(G, N, D);
+    Frac out = f;
+    if (fmpq_poly_degree(G) > 0) {
+        fmpq_poly_div(Q, N, G);
+        out.N = from(Q);
+        fmpq_poly_div(Q, D, G);
+        out.D = from(Q);
+    }
+    fmpq_poly_clear(N), fmpq_poly_clear(D), fmpq_poly_clear(G), fmpq_poly_clear(Q);
+    return out;
+}
+inline Rational eval(const Poly& p, const Rational& t) {
+    Rational r = 0;
+    for (auto it = p.rbegin(); it != p.rend(); ++it) r = r * t + *it;
+    return r;
+}
+// x on the line E1 E2 at height Y; y on it at abscissa X.
+inline Frac x_at(const LocalLin& E1, const LocalLin& E2, const Frac& Y) {
+    const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+    return {E1.X * dY * Y.D + (Y.N - E1.Y * Y.D) * dX, dY * Y.D};
+}
+inline Frac y_at(const LocalLin& E1, const LocalLin& E2, const Frac& X) {
+    const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+    return {E1.Y * dX * X.D + (X.N - E1.X * X.D) * dY, dX * X.D};
+}
+}  // namespace fdetail
+
+// A DS of type F in canonical roles. F1: br == -1. shape (F1 only): where c is on e1.
+struct FDS {
+    enum Shape { Mid = 0, EndA = 1, EndB = 2, Fixed = 3 };
+    int e1 = -1, e2 = -1, el = -1, er = -1;
+    Shape shape = Mid;
+    bool f2() const { return er >= 0; }
+    bool operator<(const FDS& o) const {
+        return std::tie(e1, e2, el, er, shape) < std::tie(o.e1, o.e2, o.el, o.er, o.shape);
+    }
+    bool operator==(const FDS& o) const { return !(*this < o) && !(o < *this); }
+};
+
+struct FCandidate {
+    FDS Z;
+    Angle th;
+    RealRoot area;
+    bool bc;  // a breaking configuration (cc on an end vertex), else a maximal configuration
+};
+
+class TypeF {
+   public:
+    explicit TypeF(const prs::RayShooter& R) : R_(R), P_(R.polygon()), n_(P_.size()) {}
+
+    // --- Gamma_theta(Z) in chart q ------------------------------------------------
+    struct Rect {
+        Frac L, B, R, T;
+        Frac s;  // parameter of c along e1 (0 at e1's start, 1 at its end)
+    };
+    LocalLin V(int i, int q) const { return local_lin(P_.vertex(i), q); }
+    Rect rect(const FDS& Z, int q) const {
+        using namespace fdetail;
+        const LocalLin A = V(Z.e1, q), Bv = V(P_.next(Z.e1), q);
+        const LocalLin E2a = V(Z.e2, q), E2b = V(P_.next(Z.e2), q), Ela = V(Z.el, q), Elb = V(P_.next(Z.el), q);
+        // c(s) = A + s (Bv - A): X = aX + s dX, Y = aY + s dY.
+        const Frac aX = lin(A.X), aY = lin(A.Y), dX = lin(Bv.X - A.X), dY = lin(Bv.Y - A.Y);
+        // Width W(s) = x_e2(c_y) - c_x and height H(s) = c_y - y_el(c_x) are linear in s:
+        // value at s = 0 and slope.
+        auto at_s = [&](const Frac& s) { return std::make_pair(add(aX, mul(s, dX)), add(aY, mul(s, dY))); };
+        auto W = [&](const Frac& s) {
+            const auto [cx, cy] = at_s(s);
+            return sub(x_at(E2a, E2b, cy), cx);
+        };
+        auto H = [&](const Frac& s) {
+            const auto [cx, cy] = at_s(s);
+            return sub(cy, y_at(Ela, Elb, cx));
+        };
+        const Frac zero = lin({}), one = lin({Rational(1)});
+        Frac s;
+        if (!Z.f2()) {
+            if (Z.shape == FDS::EndA) s = zero;
+            else if (Z.shape == FDS::EndB) s = one;
+            else {
+                // s_t: W = 0; s_w: H = 0; the midpoint of wt is at their mean.
+                const Frac W0 = W(zero), W1 = sub(W(one), W0), H0 = H(zero), H1 = sub(H(one), H0);
+                const Frac st = div(sub(zero, W0), W1), sw = div(sub(zero, H0), H1);
+                s = half(add(st, sw));
+            }
+        } else {
+            // The bottom-right corner (x_e2(c_y), y_el(c_x)) on the line of er: linear in s.
+            const LocalLin Ea = V(Z.er, q), Eb = V(P_.next(Z.er), q);
+            auto G = [&](const Frac& s0) {
+                const auto [cx, cy] = at_s(s0);
+                return corner_gap(x_at(E2a, E2b, cy), y_at(Ela, Elb, cx), Ea, Eb);
+            };
+            const Frac G0 = G(zero), G1 = sub(G(one), G0);
+            s = div(sub(zero, G0), G1);
+        }
+        s = reduce(s);
+        const auto [cx, cy] = at_s(s);
+        return {reduce(cx), reduce(y_at(Ela, Elb, cx)), reduce(x_at(E2a, E2b, cy)), reduce(cy), s};
+    }
+    // (X - E1x) dY - (Y - E1y) dX: zero when (X, Y) is on the line E1 E2.
+    static Frac corner_gap(const Frac& X, const Frac& Y, const LocalLin& E1, const LocalLin& E2) {
+        using namespace fdetail;
+        return sub(mul(sub(X, lin(E1.X)), lin(E2.Y - E1.Y)), mul(sub(Y, lin(E1.Y)), lin(E2.X - E1.X)));
+    }
+    Frac area(const FDS& Z, int q) const {
+        using namespace fdetail;
+        const Rect r = rect(Z, q);
+        const Frac a = reduce(mul(reduce(sub(r.R, r.L)), reduce(sub(r.T, r.B))));
+        return {a.N, a.D * Poly{Rational(1), Rational(0), Rational(1)}};  // true area: / (1 + t^2)
+    }
+    // F1: the shape is Gamma's (the midpoint on e1, else the closer endpoint) at (q, t).
+    bool active(const FDS& Z, int q, const RealRoot& t) const {
+        if (Z.f2()) return true;
+        FDS M = Z;
+        M.shape = FDS::Mid;
+        const Frac sf = rect(M, q).s;
+        if (sign_at(sf.D, t) == 0) return false;
+        const FieldValue s = value_at(sf, t);
+        if (Z.shape == FDS::Mid) return sgn(s) >= 0 && sgn(s - FieldValue(1)) <= 0;
+        if (Z.shape == FDS::EndA) return sgn(s) < 0;
+        return sgn(s - FieldValue(1)) > 0;
+    }
+
+    // Gamma_theta(Z) is a rectangle in P with its contacts on their (closed) edges, exactly.
+    bool feasible(const FDS& Z, int q, const RealRoot& t) const {
+        const Rect r = rect(Z, q);
+        for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
+            if (sign_at(f->D, t) == 0) return false;
+        const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
+        if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
+        auto loc = [&](int i) {
+            const LocalLin l = V(i, q);
+            return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
+        };
+        auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
+            const auto a = loc(e), b = loc(P_.next(e));
+            return sgn((x - a.first) * (b.first - a.first) + (y - a.second) * (b.second - a.second)) >= 0 &&
+                   sgn((x - b.first) * (a.first - b.first) + (y - b.second) * (a.second - b.second)) >= 0;
+        };
+        if (!on_edge(Z.e1, L, T) || !on_edge(Z.e2, R, T) || !on_edge(Z.el, L, B)) return false;
+        if (Z.f2() && !on_edge(Z.er, R, B)) return false;
+        // No edge meets the open box, and its centre is inside.
+        std::vector<std::pair<FieldValue, FieldValue>> P;
+        for (int i = 0; i < n_; ++i) P.push_back(loc(i));
+        for (int i = 0; i < n_; ++i)
+            if (meets_open_box(P[i], P[P_.next(i)], L, B, R, T)) return false;
+        const FieldValue cx = (L + R) / FieldValue(2), cy = (B + T) / FieldValue(2);
+        bool inside = false;
+        for (int i = 0; i < n_; ++i) {
+            const auto &a = P[i], &b = P[P_.next(i)];
+            const int sa = sgn(a.second - cy), sb = sgn(b.second - cy);
+            if ((sa > 0) == (sb > 0)) continue;
+            const FieldValue den = b.second - a.second;
+            const FieldValue num = (a.first - cx) * den + (cy - a.second) * (b.first - a.first);
+            if (sgn(num) * sgn(den) > 0) inside = !inside;
+        }
+        return inside;
+    }
+    static bool meets_open_box(const std::pair<FieldValue, FieldValue>& a, const std::pair<FieldValue, FieldValue>& b,
+                               const FieldValue& L, const FieldValue& B, const FieldValue& R, const FieldValue& T) {
+        FieldValue lo(0), hi(1);
+        bool lo_open = false, hi_open = false;
+        auto clip = [&](const FieldValue& p0, const FieldValue& d, const FieldValue& lim, bool upper) {
+            if (sgn(d) == 0) return upper ? sgn(lim - p0) > 0 : sgn(p0 - lim) > 0;
+            const FieldValue s = (lim - p0) / d;
+            if (upper == (sgn(d) > 0)) {
+                const int c = sgn(s - hi);
+                if (c < 0 || (c == 0 && !hi_open)) hi = s, hi_open = true;
+            } else {
+                const int c = sgn(s - lo);
+                if (c > 0 || (c == 0 && !lo_open)) lo = s, lo_open = true;
+            }
+            return true;
+        };
+        const FieldValue dx = b.first - a.first, dy = b.second - a.second;
+        if (!clip(a.first, dx, L, false) || !clip(a.first, dx, R, true) || !clip(a.second, dy, B, false) ||
+            !clip(a.second, dy, T, true))
+            return false;
+        const int c = sgn(lo - hi);
+        return c < 0 || (c == 0 && !lo_open && !hi_open);
+    }
+
+    // Polynomials whose roots are the orientations (chart q) of the BCs with a cc on an
+    // end vertex of an edge in Z.
+    std::vector<Poly> bc_polys(const FDS& Z, int q) const {
+        using namespace fdetail;
+        const Rect r = rect(Z, q);
+        std::vector<Poly> out;
+        // The corner (X, Y), on the line of edge e, is at its end w exactly when
+        // (corner - w) . (direction of e) = 0. (One coordinate alone is not enough: it
+        // vanishes all along e when e is horizontal or vertical.)
+        auto at_end = [&](const Frac& X, const Frac& Y, int e, int w) {
+            const LocalLin l = V(w, q), a = V(e, q), b = V(P_.next(e), q);
+            const Frac d = add(mul(sub(X, lin(l.X)), lin(b.X - a.X)), mul(sub(Y, lin(l.Y)), lin(b.Y - a.Y)));
+            out.push_back(reduce(d).N);
+        };
+        if (Z.shape == FDS::Mid || Z.f2()) {  // c at an end of e1
+            out.push_back(r.s.N);
+            out.push_back(sub(r.s, lin({Rational(1)})).N);
+        }
+        for (int w : {Z.e2, P_.next(Z.e2)}) at_end(r.R, r.T, Z.e2, w);  // top-right at an end of e2
+        for (int w : {Z.el, P_.next(Z.el)}) at_end(r.L, r.B, Z.el, w);  // bottom-left at an end of el
+        if (Z.f2())
+            for (int w : {Z.er, P_.next(Z.er)}) at_end(r.R, r.B, Z.er, w);  // bottom-right at an end of er
+        if (!Z.f2()) {
+            // F1 with the free bottom-right corner on an edge of Z itself (reading F11): the
+            // bottom side flush with el (el horizontal) or the right side flush with e2 (e2
+            // vertical). These are the BCs Z1 + {er} with er = el or er = e2.
+            out.push_back(trim(V(P_.next(Z.el), q).Y - V(Z.el, q).Y));
+            out.push_back(trim(V(P_.next(Z.e2), q).X - V(Z.e2, q).X));
+        }
+        return out;
+    }
+
+    // Maximal configurations (Theta_Z, feasible) and BCs with a cc on an end vertex
+    // (feasible) of Z over the full turn.
+    std::vector<FCandidate> evaluate(const FDS& Z) const {
+        std::vector<FCandidate> out;
+        for (int q = 0; q < 4; ++q) {
+            const Frac A = area(Z, q);
+            const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
+            if (!g.empty())
+                for (const auto& x : roots_in_quadrant(g, q)) {
+                    if (x.t == RealRoot(Rational(0))) continue;  // a chart boundary: measure zero
+                    if (!(sign_before(g, x.t) > 0 && sign_after(g, x.t) < 0)) continue;
+                    if (!feasible(Z, q, x.t) || !active(Z, q, x.t)) continue;
+                    out.push_back({Z, x, value_at(A, x.t).to_root(), false});
+                }
+            for (const Poly& p : bc_polys(Z, q))
+                for (const auto& x : roots_in_quadrant(p, q)) {
+                    if (!feasible(Z, q, x.t) || !active(Z, q, x.t)) continue;
+                    out.push_back({Z, x, value_at(A, x.t).to_root(), true});
+                }
+        }
+        return out;
+    }
+    static int sign_before(const Poly& g, const RealRoot& t) {
+        RealRoot lo(Rational(0));
+        for (const auto& x : RealRoot::real_roots(g))
+            if (x < t && x > lo) lo = x;
+        return sgn(fdetail::eval(g, rational_between(lo, t)));
+    }
+
+    // --- the events ----------------------------------------------------------------
+    struct Stats {
+        long case1_candidates = 0, case1_events = 0, case2_candidates = 0, case2_events = 0, shots = 0, ds = 0;
+    };
+
+    // Edge hit by the ray from vertex u along local direction d at rational t in chart q,
+    // or -1 if the ray leaves P at once.
+    int shoot_vertex(int u, int q, const Rational& t, Dir d) const {
+        ++stats_.shots;
+        const auto [px, py] = world_axis(q, d);
+        const prs::Hit h = R_.shoot_from_vertex(P_.input_index(u), prs::Point(fdetail::eval(px, t), fdetail::eval(py, t)));
+        if (h.t == 0) return -1;
+        if (h.kind != prs::Hit::Edge) throw std::logic_error("choi: type F ray through a vertex at a rational angle");
+        return h.index;
+    }
+    int shoot_point(const prs::Point& s, int q, const Rational& t, Dir d) const {
+        ++stats_.shots;
+        const auto [px, py] = world_axis(q, d);
+        const prs::Hit h = R_.shoot(s, prs::Point(fdetail::eval(px, t), fdetail::eval(py, t)));
+        if (h.t == 0) return -1;
+        if (h.kind != prs::Hit::Edge) throw std::logic_error("choi: type F ray through a vertex at a rational angle");
+        return h.index;
+    }
+
+    // Piecewise-constant functions of the orientation: breakpoints (sorted Angles over the
+    // full turn) and the value on each gap (gap i is after breakpoint i; gap -1 wraps).
+    struct Pieces {
+        std::vector<Angle> at;
+        std::vector<int> value;
+        int value_after(const Angle& a) const {  // on the gap just after a
+            auto it = std::upper_bound(at.begin(), at.end(), a);
+            const size_t i = it == at.begin() ? at.size() - 1 : static_cast<size_t>(it - at.begin()) - 1;
+            return value[i];
+        }
+        int value_before(const Angle& a) const {
+            auto it = std::lower_bound(at.begin(), at.end(), a);
+            const size_t i = it == at.begin() ? at.size() - 1 : static_cast<size_t>(it - at.begin()) - 1;
+            return value[i];
+        }
+    };
+    // A rational orientation inside the gap after breakpoint i.
+    static Angle gap_sample(const std::vector<Angle>& at, size_t i) {
+        const Angle& a = at[i];
+        const Angle b = i + 1 < at.size() ? at[i + 1] : at[0].shifted(1);
+        return angle_between(a, b);
+    }
+    static std::vector<Angle> full_turn(std::vector<Angle> v) {
+        for (int q = 0; q < 4; ++q) v.emplace_back(q, Rational(0));  // chart boundaries
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+        return v;
+    }
+
+    // Horizontal alignments of u with every other vertex (full turn).
+    std::vector<Angle> alignments(int u) const {
+        std::vector<Angle> v;
+        for (int w = 0; w < n_; ++w) {
+            if (w == u) continue;
+            for (int q = 0; q < 4; ++q)
+                for (auto& a : roots_in_quadrant(V(u, q).Y - V(w, q).Y, q)) v.push_back(a);
+        }
+        return v;
+    }
+
+    std::vector<FCandidate> run() {
+        // Leftward and rightward foot edges of every vertex.
+        std::vector<Pieces> left(n_), right(n_);
+        for (int u = 0; u < n_; ++u) {
+            const auto at = full_turn(alignments(u));
+            left[u].at = right[u].at = at;
+            for (size_t i = 0; i < at.size(); ++i) {
+                const Angle s = gap_sample(at, i);
+                const Rational t = s.t.rational_value();
+                left[u].value.push_back(shoot_vertex(u, s.quadrant(), t, Dir::MinusX));
+                right[u].value.push_back(shoot_vertex(u, s.quadrant(), t, Dir::PlusX));
+            }
+        }
+        // Downward rays from the feet: candidates (u, p) and the edge hit in each gap.
+        struct DownList {
+            Pieces down;
+            std::vector<std::pair<Angle, int>> cand;  // (orientation, p)
+        };
+        auto down_from = [&](int u, const Pieces& foot) {
+            DownList D;
+            std::vector<Angle> at = foot.at;
+            for (size_t i = 0; i < foot.at.size(); ++i) {
+                const int e = foot.value[i];
+                if (e < 0) continue;
+                const Angle a = foot.at[i];
+                const Angle b = i + 1 < foot.at.size() ? foot.at[i + 1] : foot.at[0].shifted(1);
+                for (int q = a.q; q <= b.q; ++q) {
+                    const int qq = ((q % 4) + 4) % 4;
+                    // The foot: on the horizontal line through u and the line of e.
+                    const Frac X = fdetail::x_at(V(e, qq), V(P_.next(e), qq), frac(V(u, qq).Y));
+                    for (int p = 0; p < n_; ++p) {
+                        if (p == u || p == e || p == P_.next(e)) continue;
+                        const Poly h = trim((X.N - V(p, qq).X * X.D));
+                        for (auto& r : roots_in_quadrant(h, qq)) {
+                            const Angle c(q, r.t);
+                            if (a < c && c < b) {
+                                D.cand.push_back({Angle(qq, r.t), p});
+                                at.push_back(Angle(qq, r.t));
+                            }
+                        }
+                    }
+                }
+            }
+            D.down.at = full_turn(at);
+            for (size_t i = 0; i < D.down.at.size(); ++i) {
+                const Angle s = gap_sample(D.down.at, i);
+                const int q = s.quadrant();
+                const Rational t = s.t.rational_value();
+                const int e = foot.value_after(D.down.at[i]);
+                if (e < 0) {
+                    D.down.value.push_back(-1);
+                    continue;
+                }
+                const LocalLin E1 = V(e, q), E2 = V(P_.next(e), q), U = V(u, q);
+                const Rational Y = fdetail::eval(U.Y, t);
+                const Rational e1x = fdetail::eval(E1.X, t), e1y = fdetail::eval(E1.Y, t),
+                               e2x = fdetail::eval(E2.X, t), e2y = fdetail::eval(E2.Y, t);
+                const Rational X = e1x + (Y - e1y) * (e2x - e1x) / (e2y - e1y);
+                D.down.value.push_back(shoot_point(world_of(X, Y, q, t), q, t, Dir::MinusY));
+            }
+            stats_.case2_candidates += static_cast<long>(D.cand.size());
+            return D;
+        };
+        std::vector<DownList> down_left, down_right;
+        for (int u = 0; u < n_; ++u) {
+            down_left.push_back(down_from(u, left[u]));
+            down_right.push_back(down_from(u, right[u]));
+        }
+        // Downward rays from the vertices themselves (for a corner at a vertex).
+        std::vector<Pieces> down_vertex(n_);
+        for (int u = 0; u < n_; ++u) {
+            std::vector<Angle> at;
+            for (int w = 0; w < n_; ++w)
+                if (w != u)
+                    for (int q = 0; q < 4; ++q)
+                        for (auto& a : roots_in_quadrant(V(u, q).X - V(w, q).X, q)) at.push_back(a);
+            down_vertex[u].at = full_turn(at);
+            for (size_t i = 0; i < down_vertex[u].at.size(); ++i) {
+                const Angle s = gap_sample(down_vertex[u].at, i);
+                down_vertex[u].value.push_back(shoot_vertex(u, s.quadrant(), s.t.rational_value(), Dir::MinusY));
+            }
+        }
+        // The corner reached from u by its leftward (or rightward) ray just before a: the
+        // edge holding it and the edge hit by the downward ray from it. If the ray leaves P
+        // at once, the corner is u itself, on either edge at u.
+        auto corner = [&](int u, bool leftward, const Angle& a, bool after = false) {
+            std::vector<std::pair<int, int>> out;
+            auto pick = [&](const Pieces& f) { return after ? f.value_after(a) : f.value_before(a); };
+            const int e = pick(leftward ? left[u] : right[u]);
+            if (e >= 0) out.push_back({e, pick((leftward ? down_left[u] : down_right[u]).down)});
+            // The corner at u itself, on either edge at u: on one side of the event the
+            // chord near u ends on an edge at u (always, if the ray leaves P at once).
+            const int d = pick(down_vertex[u]);
+            if (d >= 0) {
+                out.push_back({P_.prev(u), d});
+                out.push_back({u, d});
+            } else {
+                // The downward ray leaves P at once: near the event the side below the
+                // corner is a short chord at u, from one edge at u to the other.
+                out.push_back({P_.prev(u), u});
+                out.push_back({u, P_.prev(u)});
+            }
+            return out;
+        };
+        std::set<FDS> found;
+        auto add_f1 = [&](int e1, int e2, int el) {
+            if (e1 < 0 || e2 < 0 || el < 0 || e1 == e2 || e1 == el || e2 == el) return;
+            for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB}) found.insert(FDS{e1, e2, el, -1, s});
+        };
+        auto add_f2 = [&](int e1, int e2, int el, int er) {
+            if (e1 < 0 || e2 < 0 || el < 0 || er < 0) return;
+            if (e1 == e2 || e1 == el || e1 == er || e2 == el || e2 == er || el == er) return;
+            found.insert(FDS{e1, e2, el, er, FDS::Fixed});
+        };
+        auto incident = [&](int e, int p) { return e >= 0 && (e == p || P_.next(e) == p); };
+        // Case (1): u and v aligned horizontally, u left of v, the segment uv in P.
+        for (int u = 0; u < n_; ++u)
+            for (int v = 0; v < n_; ++v) {
+                if (u == v) continue;
+                for (int q = 0; q < 4; ++q)
+                    for (auto& a : roots_in_quadrant(V(u, q).Y - V(v, q).Y, q)) {
+                        if (sign_at(V(v, q).X - V(u, q).X, a.t) <= 0) continue;
+                        ++stats_.case1_candidates;
+                        // The segment uv is in P: the rightward ray from u reaches v on one side
+                        // of the event, or uv is an edge of P (the edge turns horizontal).
+                        const bool edge = P_.next(u) == v || P_.next(v) == u;
+                        if (!edge && !incident(right[u].value_before(a), v) && !incident(right[u].value_after(a), v))
+                            continue;
+                        ++stats_.case1_events;
+                        for (bool after : sides())
+                        for (const auto& [e1, el] : corner(u, true, a, after))
+                            for (const auto& [e2, er] : corner(v, false, a, after)) {
+                                add_f1(e1, e2, el);  // middle corner top-left
+                                add_f1(e2, er, e1);  // middle corner top-right, a quarter turn back
+                                add_f2(e1, e2, el, er);
+                            }
+                    }
+            }
+        // Case (2): delta-bar(eta-bar(u)) meets p.
+        for (int u = 0; u < n_; ++u)
+            for (const auto& [a, p] : down_left[u].cand) {
+                const auto& D = down_left[u].down;
+                const int before = D.value_before(a), after = D.value_after(a);
+                if (!incident(before, p) && !incident(after, p)) continue;
+                ++stats_.case2_events;
+                for (bool aft : sides()) {
+                    const int e1 = aft ? left[u].value_after(a) : left[u].value_before(a), el = aft ? after : before;
+                    for (const auto& [e2, er] : corner(u, false, a, aft)) {
+                        add_f1(e1, e2, el);
+                        add_f2(e1, e2, el, er);
+                        for (const auto& pr : corner(p, false, a, aft)) add_f2(e1, e2, el, pr.first);
+                    }
+                }
+            }
+        stats_.ds = static_cast<long>(found.size());
+        std::vector<FCandidate> out;
+        for (const FDS& Z : found)
+            for (auto& c : evaluate(Z)) out.push_back(std::move(c));
+        return out;
+    }
+    const Stats& stats() const { return stats_; }
+    // Experiment: also take the DSs just after each event (CHOI_F_BOTH_SIDES=1).
+    static std::vector<bool> sides() {
+        static const bool both = std::getenv("CHOI_F_BOTH_SIDES") != nullptr;
+        return both ? std::vector<bool>{false, true} : std::vector<bool>{false};
+    }
+    const prs::SimplePolygon& polygon() const { return P_; }
+
+   private:
+    const prs::RayShooter& R_;
+    const prs::SimplePolygon& P_;
+    int n_;
+    mutable Stats stats_;
+};
+
+}  // namespace choi

@@ -8,9 +8,9 @@ instead of running ProjectMIR again.
     experiment_largest rings.txt > ours.txt
     python tools/compare_projectmir_results.py compare ours.txt <corpus.json> <combined.jsonl>
 
-Only cases without collinear vertex triples are in ChoiExact's scope. ChoiExact has types A
-to E so far: where ProjectMIR's largest is of type A to E, ours over A to E must equal it;
-where it is of type F, ours must not exceed it.
+Only cases without collinear vertex triples are in ChoiExact's scope. The largest area
+over types A to F must agree with ProjectMIR's recorded area within TOL. When ProjectMIR
+reports type F, ChoiExact's type F area must also agree.
 """
 
 import json
@@ -65,17 +65,15 @@ def compare(ours_path, corpus_path, results_path):
             print(f"{cid}: ChoiExact error: {o['error']}")
             bad += 1
             continue
-        ae = max(o["best"].values(), default=0.0)
+        area = max(o["best"].values(), default=0.0)
         best_type = max(o["best"], key=o["best"].get) if o["best"] else "-"
         compared += 1
+        ok = close(area, pm_area)
         if pm_type == "F":
-            ok = ae <= pm_area * (1 + TOL)
-            verdict = "OK (below the type F optimum)" if ok else "EXCEEDS ProjectMIR"
-        else:
-            ok = close(ae, pm_area)
-            verdict = "OK" if ok else "DIFFERS"
+            ok = ok and "F" in o["best"] and close(o["best"]["F"], pm_area)
+        verdict = "OK" if ok else "DIFFERS"
         bad += not ok
-        print(f"{cid}: ProjectMIR {pm_area:.15g} type {pm_type}; ours (A-E) {ae:.15g} type {best_type}: {verdict}")
+        print(f"{cid}: ProjectMIR {pm_area:.15g} type {pm_type}; ours {area:.15g} type {best_type}: {verdict}")
     print(f"compare_projectmir_results: {compared} cases compared, {bad} failing")
     return 1 if bad else 0
 
