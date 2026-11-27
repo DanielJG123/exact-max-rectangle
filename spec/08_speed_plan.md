@@ -98,3 +98,83 @@ For us:
   candidates in descending order of hi helps.
 - **Combinatorics:** whether the staircase and event combinatorics can be computed in
   floating point and only spot-checked. Not needed for 8.1 and 8.2.
+
+## 8.5 Done so far (2026-11-27, branch speed-plan)
+
+Every change keeps `largest_by_type` exact and unchanged. Pruning only runs inside
+`largest(P)`, which returns the largest area and one type that attains it.
+
+**Exact arithmetic (all types, commit 5e5a7e9).**
+- `RealRoot::real_roots` memoizes by primitive integer polynomial and solves linear
+  polynomials directly. Linear polynomials were a quarter of the 770,000 calls on the
+  corpus.
+- `FieldValue::polynomial` reduces once modulo the minimal polynomial.
+- `TypeF` memoizes `rect(Z, q)`.
+
+A profile with temporary timers had shown root isolation as the largest single cost (about
+40 s of 120 s). `FieldValue` signs, `to_root` and root comparisons were negligible.
+
+**Type F pruning (4dc3d0e).** `TypeF::run(stats, lower)` takes the DSs best-first by a
+rational, orientation-free bound, and stops when the bound falls below the running best.
+The bound is the minimum of:
+- width times height from endpoint distances;
+- the corner-triangle determinant (brief 3.2), at every corner triple for F2;
+- the largest of four per-chart projection bounds (brief 4.2, one quarter-turn chart at a
+  time).
+
+Charts are skipped by their own bound. Candidates are skipped before the feasibility test
+when their area cannot exceed the best (`FieldValue::exceeds`: arb balls first, exact only
+on overlap). On the corpus, F evaluates 4,829 of 15,704 DSs.
+
+**The area-bound handler (`area_bounds.hpp`, d3542fd and 0c55101).** This is brief 6 in
+interval form.
+- *What it does:* given N/D and a chart range, it returns a certified upper bound on
+  |N/D| from arb balls on subdivided pieces. The tail t in [T, infinity) is mapped to
+  s = T/t in (0, 1].
+- *Failing open:* it returns nothing when a denominator cannot be kept away from 0, or
+  when deg N > deg D on a tail.
+- *Who uses it:* `largest()` publishes its running best through `area_floor()`, and
+  three users read it. With no floor, which is every other caller, all three behave as
+  before.
+  - `FamilyEngine` (B2, the family B3 in type_b.hpp, C, D, E) skips a family at
+    insertion when every chart of its remaining range is bounded below the floor. It
+    tries the unreduced area first, then the reduced one, and drops maxima that cannot
+    exceed the floor.
+  - `TypeB3` (type_b3.hpp) skips a pair's chart when all three shape areas are below.
+  - `TypeB1` skips charts and drops maxima the same way.
+- *Why skipping a family is sound for the maximum:* a feasible interval cut short by the
+  skip can only gain an end inside the skipped range, where its area is below the floor
+  too.
+
+**Validation.**
+- `experiment_largest` with `CHOI_LARGEST_MODE=check` runs both functions. `largest()`
+  equals the largest of `largest_by_type` on all 25 corpus rings, and the BEST lines are
+  byte-identical to before.
+- `test_area_bounds` checks random rational functions on finite ranges and tails exactly
+  at samples. Halving the bound (a planted bug) gives 63,089 failures; on the corpus,
+  the same plant changes one answer.
+- The type tests pass: `test_type_b1`, `b2`, `b3`, `cd`, `f 7 3`.
+
+**Times** (one run each, the machine shared with another session):
+- In one process, `largest()` took 21.6 s and `largest_by_type` 52.4 s. In another,
+  26.1 s and 73.3 s.
+- Before these changes, the full run took 107 to 128 s.
+
+**Mapping to `rectangle_area_pruning_design.md`.**
+- *Done:* 3.2 (triangle, F) and 4.2 (per-chart projection, F). The handler implements 6,
+  for every type with a rational area function. 8 is covered by the planted bounds and
+  the check mode.
+- *Also checked:* the shared-corner caution of 2.2 against the F bounds. Width and height
+  are maximized over independent copies of the shared corner, and the determinant is
+  affine in each distinct point.
+- *Not yet:* the harmonic projection bound of 2.1 (it would tighten F's width-times-height
+  term), 3.4, 5.2 and 5.3. Role-based geometric bounds for families would need contact
+  roles in `Family`, which only the generators (type_b.hpp, type_cd.hpp) know.
+
+**Next, by expected value:**
+1. A better initial floor: run the cheap types first and F last, as now, plus a quick
+   certified seed.
+2. Role-based bounds for families, added to `Family` by the generators.
+3. The 2.1 projection bound for F.
+4. Floating-point filters in the staircase and event queue (8.2), if a profile still
+   points there.
