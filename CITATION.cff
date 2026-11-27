@@ -1,12 +1,12 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it, and the paper whose algorithm it implements, as below."
-title: "ChoiExact: an exact implementation of Choi, Lee and Ahn's maximum-area rectangle algorithm"
+title: "exact-max-rectangle: an exact implementation of Choi, Lee and Ahn's maximum-area rectangle algorithm"
 authors:
   - family-names: Goodstein
     given-names: Daniel
 license: MIT
 version: 0.1.0
-repository-code: "https://github.com/DanielJG123/ChoiExact"
+repository-code: "https://github.com/DanielJG123/exact-max-rectangle"
 preferred-citation:
   type: article
   title: "Maximum-area and maximum-perimeter rectangles in polygons"

@@ -1,4 +1,4 @@
-"""Benchmark ChoiExact: generate polygons, time the library per type, summarise, and compare
+"""Benchmark this library: generate polygons, time the library per type, summarise, and compare
 with ProjectMIR's recorded exact runs.
 
     python tools/benchmark.py rings --family star --sizes 8 16 32 --seeds 3 > rings.txt
@@ -16,7 +16,7 @@ Families:
   star   radii in [0.2, 1]      (moderately reflex)
   spiky  radii in [0.05, 1]     (deep notches, many reflex vertices)
   mild   radii in [0.6, 1]      (close to convex)
-Corpus polygons with collinear vertex triples are skipped (outside ChoiExact's scope).
+Corpus polygons with collinear vertex triples are skipped (outside this library's scope).
 
 The results CSV is choi_benchmark's: one row per polygon and part (a type, "setup",
 "total"), times in seconds (the minimum over the repeats).

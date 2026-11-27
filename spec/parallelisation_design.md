@@ -10,7 +10,7 @@ identical to the serial run.
 
 The numpy comparison holds in spirit, not in mechanism. numpy gets its speed by running one
 operation over many independent elements in compiled loops (SIMD), and its multithreading
-comes mostly from the BLAS or LAPACK library under it. ChoiExact works in exact arithmetic
+comes mostly from the BLAS or LAPACK library under it. This library works in exact arithmetic
 (FLINT rationals and algebraic numbers), which SIMD cannot speed up. What carries over is
 the idea: find many independent items doing the same work, and run them side by side. Here
 that means threads over independent work units, plus possibly a floating-point filter layer
@@ -131,7 +131,7 @@ exact code would behave like numpy.
 - **Exactness is kept** if the filter only ever answers "certainly positive", "certainly
   negative" or "don't know".
 - **FLINT's own threads.** FLINT can use several threads inside large polynomial products.
-  ChoiExact's polynomials are small, so this probably gains little. Untested.
+  This library's polynomials are small, so this probably gains little. Untested.
 
 Open question: how much of F's and C's time goes on sign tests that a filter could settle.
 Count the filter-decidable calls before writing a filter.
@@ -141,7 +141,7 @@ larger change than threads and should come after them.
 
 ## 6. Thread safety
 
-A quick read of the headers found no global mutable state in ChoiExact or in
+A quick read of the headers found no global mutable state in this library or in
 pedestrian-ray-shooting, only per-object counters and caches. Each item below still needs
 checking before any threads run.
 
@@ -203,7 +203,7 @@ Each step ends with the identical-output tests of section 7 before the next star
    2, 4 and 8 threads on the star families and the corpus.
 
 **Threading library.** Use a small `std::thread` pool in the library rather than OpenMP.
-ChoiExact is header-only, so OpenMP would make every user compile with `-fopenmp`. OpenMP
+This library is header-only, so OpenMP would make every user compile with `-fopenmp`. OpenMP
 is simpler to write, so it is the fallback if the pool proves fiddly.
 
 **Interaction with the planned pruning.** The pruning design (separate work in progress) is a

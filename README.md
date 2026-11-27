@@ -1,4 +1,4 @@
-# ChoiExact
+# exact-max-rectangle
 
 An exact implementation of Yujin Choi, Seungjun Lee and Hee-Kap Ahn's algorithm for the
 largest rectangle, in any orientation, inside a simple polygon (*Maximum-area and
