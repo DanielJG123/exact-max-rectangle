@@ -119,3 +119,5 @@ Under D1(a) each of these becomes a run-time check that fails loudly.
   interval. Leaving out the foot-based corners gives 12 changes, so those hinges must be
   scheduled too. The paper's list covers them under "the hinge of a step hits a polygon
   edge".
+
+**Independent witness (tests/witness_staircase.cpp, experiment target).** The staircase is the boundary of the set of corners p for which the rectangle u..p lies in P, so at each piece midpoint m the rectangle to m + (d, d) must be inside P and the one to m - (d, d) must not. "Inside" is checked directly against the polygon edges, sharing no code with either construction. Over the 5,302 rational-angle staircases of the traversal corpus, at two values of d: the exact sweep passes everywhere. Every traversal mismatch (9 end-only, 1 direction-aware) fails it, always as "too generous": the traversal's staircase includes corners whose rectangle crosses the boundary. The sweep is right and the traversal readings are wrong in these cases.
