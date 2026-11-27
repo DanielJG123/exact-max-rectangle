@@ -16,14 +16,23 @@
 // points inside J, and the ends of J where the area does not increase into J (an end where
 // it does is not a local maximum).
 //
-// This version recomputes the candidates between every two consecutive events of the
-// double staircase, so it costs O(n log n) per event: it is the reference against which the
-// paper's O(1)-per-event detection is checked.
+// Two ways to run, with the same output (tests/test_type_b1.cpp checks it):
+// - incremental (default): each tip q of S_theta(u) has at most one candidate (its step
+//   (p, q) and v = f(q)), with an open interval. A candidate is re-evaluated only when
+//   something can change it: a change of S_theta(u) at q's step, a double staircase
+//   alignment involving q, a change of S_{theta+pi/2}(u) in q's height range (found by a
+//   height query on that staircase's lower-left neighbour, the tree of S_theta(u)), or its
+//   own corner cut, kept in a small queue. O(log n) per event plus O(1) per candidate
+//   change (spec/03 3.9);
+// - recompute: the candidates are found afresh between every two consecutive events,
+//   O(n log n) per event. It is the check for the incremental way.
 #pragma once
 
 #include "choi/double_staircase.hpp"
 
 #include <map>
+#include <optional>
+#include <set>
 #include <tuple>
 
 namespace choi {
@@ -72,7 +81,11 @@ struct Intervals {
 
 class TypeB1 {
    public:
-    TypeB1(const EventMap& M, int u) : M_(M), P_(M.polygon()), u_(u) {
+    TypeB1(const EventMap& M, int u, bool recompute = false) : M_(M), P_(M.polygon()), u_(u) {
+        if (!recompute) {
+            incremental();
+            return;
+        }
         DoubleStaircase ds(M, u);
         std::map<std::tuple<int, int, int>, b_detail::Intervals> feasible;
         Angle th = ds.start();
@@ -92,7 +105,179 @@ class TypeB1 {
     // Windows of a candidate split by the bottom-right corner reaching an oblique edge.
     long corner_cuts() const { return corner_cuts_; }
 
+    // Candidates re-evaluated by the incremental way (all causes together).
+    long reevaluations() const { return reevaluations_; }
+
    private:
+    // ---- incremental ----
+    struct Cand {
+        bool valid = false;
+        int p = -1, v = -1, o = -1;  // left and right contacts; oblique edge of f(q)'s step
+        bool feasible = false;
+        Angle since;                 // start of the current feasible interval
+        std::optional<Angle> cut;    // the queued corner cut
+    };
+    using CutQueue = std::set<std::pair<Angle, int>>;
+
+    // The candidate of tip q, read from the staircases at orientation s (between events).
+    Cand candidate(const DoubleStaircase& ds, int q, const Angle& s) const {
+        Cand c;
+        if (q < 0 || !P_.is_reflex(q) || !ds.low().is_extremal(q)) return c;
+        const FieldValue qy = local_at(P_.vertex(q), s).y;
+        std::optional<Step> st;
+        for (const Step& x : ds.low().steps_with_lower_end_in(qy, qy, &s))
+            if (x.b == q) st = x;
+        if (!st || st->oblique >= 0 || st->a < 0 || !P_.is_reflex(st->a)) return c;
+        const Angle s2 = DoubleStaircase::to_right(s);
+        const auto rs = ds.right().step_at_x(qy, &s2);
+        if (!rs || rs->b < 0 || !P_.is_reflex(rs->b)) return c;
+        c.valid = true;
+        c.p = st->a;
+        c.v = rs->b;
+        c.o = rs->oblique;
+        return c;
+    }
+    // "(v_x, q_y) on the line of o" in chart c, as cross(E2 - E1, C - E1).
+    Poly cut_poly(int q, const Cand& c, int chart) const {
+        const int k = ((chart % 4) + 4) % 4;
+        const LocalLin V = local_lin(P_.vertex(c.v), k), Q = local_lin(P_.vertex(q), k);
+        const LocalLin E1 = local_lin(P_.vertex(c.o), k), E2 = local_lin(P_.vertex(P_.next(c.o)), k);
+        return corner_on_line(frac(V.X), frac(Q.Y), E1, E2);
+    }
+    bool feasible_after(int q, const Cand& c, const Angle& th) const {
+        return c.o < 0 || sign_after(cut_poly(q, c, th.q), th.t) >= 0;
+    }
+    // The first corner cut of candidate c strictly after th and before the end of I.
+    std::optional<Angle> next_cut(int q, const Cand& c, const Angle& th, const Angle& end) const {
+        if (c.o < 0) return std::nullopt;
+        for (int k = th.q; k <= end.q; ++k) {
+            const Poly g = cut_poly(q, c, k);
+            if (g.size() < 2) continue;
+            for (const auto& r : RealRoot::real_roots(g)) {
+                const Angle a(k, r);
+                if (r < RealRoot(Rational(0)) || !(a > th)) continue;
+                if (a < end) return a;
+                return std::nullopt;
+            }
+        }
+        return std::nullopt;
+    }
+    void unschedule(Cand& c, int q, CutQueue& cuts) {
+        if (c.cut) cuts.erase({*c.cut, q});
+        c.cut.reset();
+    }
+    void schedule(Cand& c, int q, const Angle& th, const Angle& end, CutQueue& cuts) {
+        unschedule(c, q, cuts);
+        c.cut = next_cut(q, c, th, end);
+        if (c.cut) cuts.insert({*c.cut, q});
+    }
+    void close(int q, const Cand& c, const Angle& a, const Angle& b) {
+        if (a < b) maxima_on(c.p, q, c.v, a, b);
+    }
+    // Feasibility of an unchanged candidate may change (corner cut, or a new oblique edge).
+    void refeasible(int q, Cand& c, const Angle& th) {
+        const bool f = feasible_after(q, c, th);
+        if (c.feasible && !f) close(q, c, c.since, th);
+        if (!c.feasible && f) c.since = th;
+        c.feasible = f;
+    }
+    // The candidate of q from now on is `fresh` (just after th).
+    void transition(int q, Cand fresh, const Angle& th, const Angle& end, std::map<int, Cand>& cand, CutQueue& cuts) {
+        ++reevaluations_;
+        Cand& c = cand[q];
+        if (c.valid && fresh.valid && c.p == fresh.p && c.v == fresh.v) {
+            if (c.o != fresh.o) {
+                c.o = fresh.o;
+                refeasible(q, c, th);
+                schedule(c, q, th, end, cuts);
+            }
+            return;
+        }
+        if (c.valid && c.feasible) close(q, c, c.since, th);
+        unschedule(c, q, cuts);
+        c = fresh;
+        if (!c.valid) return;
+        c.feasible = feasible_after(q, c, th);
+        c.since = th;
+        schedule(c, q, th, end, cuts);
+    }
+
+    void incremental() {
+        DoubleStaircase ds(M_, u_);
+        ds.clear_changes();
+        const Angle end = ds.end();
+        std::map<int, Cand> cand;
+        CutQueue cuts;
+        auto sample_after = [&](const Angle& th) {
+            const auto nx = ds.peek();
+            return angle_between(th, nx ? *nx : end);
+        };
+        {  // The candidates just after the start.
+            const Angle s = sample_after(ds.start());
+            for (const Step& st : ds.low().steps())
+                if (st.b >= 0) transition(st.b, candidate(ds, st.b, s), ds.start(), end, cand, cuts);
+        }
+        for (;;) {
+            const auto nd = ds.peek();
+            const bool cut_first = !cuts.empty() && (!nd || cuts.begin()->first < *nd);
+            if (cut_first) {
+                const Angle th = cuts.begin()->first;
+                while (!cuts.empty() && cuts.begin()->first == th) {
+                    const int q = cuts.begin()->second;
+                    cuts.erase(cuts.begin());
+                    Cand& c = cand[q];
+                    c.cut.reset();
+                    refeasible(q, c, th);
+                    schedule(c, q, th, end, cuts);
+                }
+                continue;
+            }
+            if (!nd) break;
+            const Angle th = *nd;
+            while (ds.peek() && *ds.peek() == th) ds.process_next();
+            const Angle s = sample_after(th);
+            std::set<int> affected;
+            // Changes of S_theta(u): the lower ends of the steps removed and added.
+            for (const auto* log : {&ds.low().removed_steps(), &ds.low().added_steps()})
+                for (const Step& st : *log)
+                    if (st.b >= 0) affected.insert(st.b);
+            // Changes of S_{theta+pi/2}(u): the tips of S_theta(u) in the height range the changed
+            // steps span. That staircase's x is C_theta's y; its left foot is delta-bar(u), its
+            // lowest point (shared with S_theta(u)), and its down foot is the foot of u's
+            // rightward ray, at u's height, its highest.
+            {
+                std::optional<FieldValue> lo, hi;
+                bool to_bottom = false, to_top = false;
+                for (const auto* log : {&ds.right().removed_steps(), &ds.right().added_steps()})
+                    for (const Step& st : *log)
+                        for (int w : {st.a, st.b}) {
+                            if (w == MaintainedStaircase::L) { to_bottom = true; continue; }
+                            if (w == MaintainedStaircase::D) { to_top = true; continue; }
+                            const FieldValue y = local_at(P_.vertex(w), s).y;
+                            if (!lo || y < *lo) lo = y;
+                            if (!hi || y > *hi) hi = y;
+                        }
+                if (lo || to_bottom || to_top) {
+                    const FieldValue ulo = local_at(P_.vertex(u_), s).y;
+                    const FieldValue a = to_bottom ? ds.low().position_at(MaintainedStaircase::D, s).y : (lo ? *lo : ulo);
+                    const FieldValue b = to_top || !hi ? ulo : *hi;
+                    for (const Step& st : ds.low().steps_with_lower_end_in(a, b, &s))
+                        if (st.b >= 0) affected.insert(st.b);
+                }
+            }
+            // Double staircase alignments: f(q) may change for either vertex.
+            for (const auto& [a, b] : ds.popped_pairs()) {
+                affected.insert(a);
+                affected.insert(b);
+            }
+            ds.clear_changes();
+            for (int q : affected) transition(q, candidate(ds, q, s), th, end, cand, cuts);
+        }
+        for (auto& [q, c] : cand)
+            if (c.valid && c.feasible) close(q, c, c.since, end);
+    }
+
+    // ---- recompute ----
     // The candidates on the window (a, b) between two consecutive events, and the closed
     // sub-intervals of [a, b] on which each is feasible.
     void window(const DoubleStaircase& ds, const Angle& a, const Angle& b,
@@ -176,6 +361,7 @@ class TypeB1 {
     int u_;
     std::vector<LocalMaxB> out_;
     long corner_cuts_ = 0;
+    long reevaluations_ = 0;
 };
 
 }  // namespace choi

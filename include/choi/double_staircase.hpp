@@ -109,6 +109,7 @@ class DoubleStaircase {
         }
         const PairEvent& e = pairs_[next_pair_++];
         ++stats_.pair_candidates;
+        popped_pairs_.emplace_back(e.low_tip, e.right_tip);
         auto tip = [&](const MS& S, int v) { return P_.is_reflex(v) && S.is_extremal(v); };
         if (tip(*low_, e.low_tip) && tip(*right_, e.right_tip)) {
             found_.push_back({now_, e.low_tip, e.right_tip});
@@ -140,6 +141,16 @@ class DoubleStaircase {
         return s->b;
     }
 
+    // Change logs since the last clear_changes(): steps removed and added on either staircase
+    // (MaintainedStaircase::removed_steps and added_steps), and the pairs of vertices whose
+    // horizontal alignment was popped (every candidate, real or not).
+    const std::vector<std::pair<int, int>>& popped_pairs() const { return popped_pairs_; }
+    void clear_changes() {
+        low_->clear_changes();
+        right_->clear_changes();
+        popped_pairs_.clear();
+    }
+
     static Angle to_right(const Angle& a) { return Angle(a.q + 1, a.t); }
     static Angle to_low(const Angle& a) { return Angle(a.q - 1, a.t); }
 
@@ -152,6 +163,7 @@ class DoubleStaircase {
     std::vector<PairEvent> pairs_;  // candidates, sorted
     size_t next_pair_ = 0;
     std::vector<PairEvent> found_;
+    std::vector<std::pair<int, int>> popped_pairs_;
     Stats stats_;
 };
 

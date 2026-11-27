@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 9;
     const auto t0 = std::chrono::steady_clock::now();
     long rotations = 0, matched = 0, handovers = 0, ref_total = 0;
-    long corner_cuts = 0, found_other_contacts = 0, deferred_to_other_types = 0, pinwheel_not_lmr = 0, ref_pinwheel_end = 0, ref_pinwheel_interior = 0;
+    long reevaluations = 0, corner_cuts = 0, found_other_contacts = 0, deferred_to_other_types = 0, pinwheel_not_lmr = 0, ref_pinwheel_end = 0, ref_pinwheel_interior = 0;
     for (int s = 0; s < polygons; ++s) {
         const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : notched(1 + (s / 3) % 2, 200 + s);
         const prs::SimplePolygon P(ring);
@@ -96,11 +96,31 @@ int main(int argc, char** argv) {
                     ref.push_back(make(Z.top, Z.left, Z.bottom, Z.right, m.th.quadrant(), m.th.t, m.area, m.endpoint));
             if (!choi::DoubleStaircase::tangent_range(P, u)) continue;
             try {
-                const choi::TypeB1 B(M, u);
+                const choi::TypeB1 B(M, u);                   // incremental
+                const choi::TypeB1 Bre(M, u, /*recompute=*/true);  // recomputed between events
                 ++rotations;
-                corner_cuts += B.corner_cuts();
+                corner_cuts += Bre.corner_cuts();
+                reevaluations += B.reevaluations();
                 for (const auto& m : B.maxima())
                     ours.push_back(make(m.u, m.left, m.bottom, m.right, m.th.quadrant(), m.th.t, m.area, m.endpoint));
+                // The two ways must give the same maxima, exactly.
+                auto key = [](const choi::LocalMaxB& m) {
+                    return std::make_tuple(m.left, m.bottom, m.right, m.th.q, m.th.t.approx(), m.endpoint);
+                };
+                auto sorted = [&](std::vector<choi::LocalMaxB> v) {
+                    std::sort(v.begin(), v.end(), [&](const choi::LocalMaxB& x, const choi::LocalMaxB& y) {
+                        if (key(x) != key(y)) return key(x) < key(y);
+                        return x.th < y.th;
+                    });
+                    return v;
+                };
+                const auto a = sorted(B.maxima()), b = sorted(Bre.maxima());
+                bool same = a.size() == b.size();
+                for (size_t k = 0; same && k < a.size(); ++k)
+                    same = a[k].left == b[k].left && a[k].bottom == b[k].bottom && a[k].right == b[k].right &&
+                           a[k].th == b[k].th && a[k].area == b[k].area && a[k].endpoint == b[k].endpoint;
+                check(same, where + " u " + std::to_string(u) + ": incremental and recomputed maxima differ (" +
+                                std::to_string(a.size()) + " vs " + std::to_string(b.size()) + ")");
             } catch (const std::exception& e) {
                 check(false, where + " u " + std::to_string(u) + ": " + e.what());
             }
@@ -200,7 +220,7 @@ int main(int argc, char** argv) {
               << ", same rectangle under other contacts " << found_other_contacts << ", pinwheel ends with a corner contact "
               << "(another type's) " << deferred_to_other_types << ", pinwheel ends that are no LMR " << pinwheel_not_lmr << "\n";
     std::cout << "reference pinwheel maxima: interval ends " << ref_pinwheel_end << ", interior " << ref_pinwheel_interior
-              << "; hand-over ends found " << handovers << "; windows split by a corner cut " << corner_cuts << "; " << secs << " s\n";
+              << "; hand-over ends found " << handovers << "; windows split by a corner cut " << corner_cuts << "; incremental re-evaluations " << reevaluations << "; " << secs << " s\n";
     std::cout << "test_type_b1: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

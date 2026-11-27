@@ -616,9 +616,38 @@ J where q crosses u's vertical line is a hand-over to another top vertex, not a 
 configuration. It is reported if the area does not increase into J: a feasible rectangle,
 harmless for the maximum (25 such ends on 30 polygons).
 
-**This version** recomputes the candidates between every two consecutive events of the
-double staircase, O(n log n) per event. It checks area maximisation and the intervals J.
-The paper's O(1)-per-event detection is the next step and must give the same output.
+**Detection: incremental, and how it departs from the paper's.** The paper finds O(1)
+determining sets per event of S_theta(u) and per double staircase event, and leaves the
+changes of f(q) caused by events of S_{theta+pi/2}(u) to the rotation of q. It takes
+J = [theta_a, theta_E], with theta_a the latest of three maintained timestamps, one of them
+"the orientation at which f(q) was set to v". Taken literally this cannot be maintained:
+f(q) can become v through an event of S_{theta+pi/2}(u), for example when the tip between
+q's height and v leaves that staircase. That event is not processed at u, so u never
+learns when it happened. It also misses the corner cut above.
+
+Our reading (`TypeB1`, default):
+- Each tip q of S_theta(u) has at most one candidate, its step (p, q) and v = f(q), with an
+  open interval.
+- A candidate is re-evaluated, in O(log n), only when something can change it:
+  - a change of S_theta(u) at q's step (the change log of the maintained staircase);
+  - a double staircase alignment involving q;
+  - a change of S_{theta+pi/2}(u) in q's height range: the tips of S_theta(u) in the
+    height range spanned by the changed steps, found by a height query on the tree of
+    S_theta(u), O(log n + k);
+  - its own corner cut, kept in a small queue of one entry per candidate.
+- When the candidate changes, its interval closes and the maxima on it are computed.
+
+Cost: O(log n) per event plus O(1) per candidate change. The changes that the paper leaves
+to q's rotation are counted here at u as well. So each change of a determining set is
+counted at most twice in all, at u and at q, and the total stays within the paper's
+O(kn^2 log n).
+
+The way that recomputes all candidates between consecutive events is kept as a mode. The
+test requires the two to give the same maxima, exactly:
+- on 30 polygons, 163 rotations, every rotation agrees;
+- 25,993 re-evaluations;
+- dropping the re-evaluation on double staircase alignments, or the one on changes of
+  S_{theta+pi/2}(u), each makes the test fail (7 failures on the default 9 polygons).
 
 **Evidence** (`test_type_b1`; the comparison is over all top vertices together, by
 rectangle: contacts, orientation modulo a quarter turn, exact area). 30 polygons
@@ -629,6 +658,6 @@ rectangle: contacts, orientation modulo a quarter turn, exact area). 30 polygons
   (another type's), 6 that are not LMRs;
 - reference pinwheel maxima: 14, all interval ends, none interior, as the formula for
   dA/dtheta requires;
-- 0 failures, 134 s. The suite runs 9 polygons (26 s).
+- 0 failures. With both ways run, 30 polygons take 242 s; the suite runs 9 polygons (41 s).
 
 The 5 corner-contact pinwheel ends are to be checked again once B2 and B3 exist.
