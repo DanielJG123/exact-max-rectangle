@@ -40,7 +40,7 @@ The layers below the types:
 | Event catalogue through the rotation (Section 4.2) | `tests/event_catalogue.hpp` | `test_event_catalogue` |
 | Event map, event queue, maintained staircase (Section 4.2) | `event_map.hpp`, `maintained_staircase.hpp` | `test_maintained_staircase`, `test_coincident_events` |
 | Double staircase (Section 4.3) | `double_staircase.hpp` | `test_double_staircase` |
-| Shared family engine and incremental detection for B2, C, D, E (and `TypeB3Sweep`) | `families.hpp` | each type's test compares incremental and recomputed modes exactly |
+| Shared family engine and incremental detection for B2, C, D, E (also `TypeB3Sweep`, now used only for measurements and cross-checks) | `families.hpp` | the B2, C, D and E tests compare incremental and recomputed modes exactly |
 
 Status and limits:
 - C, D and E are checked for false rectangles only: every reported maximum is verified
