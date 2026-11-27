@@ -170,7 +170,8 @@ and C(b, a) are separate lists.
 delta(a) is never needed. During the rotation it can only meet b (the merge, computed
 directly). A vertex reaching delta(a) inside the step would come from inside the
 rectangle with diagonal u and the hinge, which lies in P. Popped C(a, b) entries:
-59 applied, 0 dropped (default run).
+59 applied, 31 dropped (default run at 1493db6; the drops came with the
+coincident-events reading below).
 
 **C for convex endpoints.** Section 4.2 builds C "for every pair of reflex vertices". The
 proof of Lemma 11 says "each reflex vertex p and each vertex q". The second is needed: a
@@ -225,7 +226,8 @@ rays.
 
 Evidence. The default run of `test_maintained_staircase` is unchanged in every count
 against the reading it replaces: 1,911 events, 71,456 compared orientations, 0 failures.
-It gives 346 hinge events applied and 0 dropped (the old reading dropped 54). The stress
+It gives 346 hinge events applied (the old reading dropped 54). Since the
+coincident-events reading below, 346 more are popped and dropped (default run at 1493db6). The stress
 run (`test_maintained_staircase 0 -1 -1 12 22`: stars of 22 to 28 vertices, combs,
 spirals; 108 rotations, 2,851 events) has 0 failures. Querying one ray only fails, as the
 exception predicts. With eta(delta-bar(u)) alone for the single step, comb(2, seed 7)
@@ -233,7 +235,7 @@ u = 2 throws when edge 0 turns horizontal. With eta(b) alone for the first step,
 comb(2, seed 1) u = 5 throws when an edge at b turns horizontal.
 
 **V(a) with query delta(a) on the last step.** Read as a vertex event source, it never
-produced an event (0 of 112 popped candidates applied). Its role is the query above: each
+produced an event (0 of 210 popped candidates applied, default run at 1493db6). Its role is the query above: each
 popped entry re-queries the edge delta(a) hits. A popped entry that would change the
 staircase still fails loudly.
 
@@ -291,8 +293,9 @@ were taken from S(q).
 that may occur". When popped, a candidate that does not change the staircase is dropped
 and the step's next one is scheduled. Most drops are L(u, e) entries for vertices that
 are not on the foot's vertical or horizontal segment, or are hidden behind the chain.
-- Default run: 570 left-foot and 590 down-foot entries dropped, against 148 and 147
-  applied. (Before hinge candidates took precedence at equal orientations: 637 and 652.)
+- Default run at 1493db6: 785 left-foot and 799 down-foot entries dropped, against 148
+  and 147 applied. (Earlier: 570 and 590, and 637 and 652 before hinge candidates took
+  precedence at equal orientations.)
 - This is within Lemma 10's count: L(u, e) has O(n) entries per edge.
 
 **The tree T: order labels (2026-11-27).** T is ordered by position along the staircase,
