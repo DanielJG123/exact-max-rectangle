@@ -1162,6 +1162,13 @@ with those extra contacts. This is the same delegation as the B1 pinwheel ends
 (3.9). The exact per-DS comparison in `test_type_b3` is stricter than the paper
 needs: it asks B3 to report every one-sided end of its own interval.
 
+Check: `TypeE` at u = 3 on this polygon reports the E2 family with the same four
+contacts (id 52 1 0 9 10: right side 0, corners on edges 9 and 10) with its
+largest rectangle at chart 0, t ~ 1.18599542566582, area ~ 0.462961063290545,
+larger than the witness's 0.276649657834557. So the witness is not the largest
+rectangle with these contacts. Not checked: that this E2 interval extends back to
+the witness angle (the C/D/E reference is still to be merged).
+
 **Measured work** (`experiment_type_bounds star N 201 all`, every eligible top u,
 per-top averages; "pairs" counts pairing attempts at structural updates, "peak"
 the largest batch at one angle):
