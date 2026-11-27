@@ -102,7 +102,7 @@ int main() {
                 if (!P.is_reflex(u)) continue;
                 choi::Staircase<Rational> S;
                 try {
-                    S = choi::staircase(P, u, q, t);
+                    S = choi::staircase_by_sweep(P, u, q, t);
                 } catch (const prs::DegenerateInput&) {
                     continue;
                 }
@@ -146,7 +146,7 @@ int main() {
                         }
                     }
                     Pv = std::make_unique<prs::SimplePolygon>(ring);
-                    Sv = choi::staircase(*Pv, 0, q, t);
+                    Sv = choi::staircase_by_sweep(*Pv, 0, q, t);
                     if (polyline(Sv.nodes).size() != A.size()) ++vis_ref_differs;
                 } catch (const std::exception& e) {
                     if (++vis_failed <= 3) std::cout << "visibility chain unusable: " << e.what() << std::endl;

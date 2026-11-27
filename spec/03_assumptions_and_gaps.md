@@ -306,3 +306,5 @@ to t", found by binary search on that staircase's tree with t_y, as the paper sa
 in its axes, and f(t) = b', the end with the larger y in C_theta. When b' is the foot of
 the rightward ray, that foot is returned. If t is not at the height of that staircase,
 nothing is returned.
+
+**R3 adopted.** `staircase()` is now the O(n) traversal over the boundary of V(u). The proof is in spec/05_staircase_construction.md. The sweep is kept as `staircase_by_sweep`. `test_staircase_construction` (in the suite) compares the two node by node at rational, algebraic and just-after-alignment angles: 7,887 staircases, 0 differences. Steps 4 and 5 pass unchanged on top of it.

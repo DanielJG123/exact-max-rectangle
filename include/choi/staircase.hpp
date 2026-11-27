@@ -12,27 +12,31 @@
 // rectangle with diagonal uq does for q with q_x < p_x, q_y < p_y. It runs from the foot
 // of the leftward ray, eta-bar(u), to the foot of the downward ray, delta-bar(u).
 //
-// Construction. The rectangle with diagonal u p lies in P exactly when no boundary
-// point is in its interior. The segment from u down to delta-bar(u) lies in P, so no
-// edge crosses the line x = u_x at heights between delta-bar(u) and u, and only the
-// boundary chain from eta-bar(u) counterclockwise to delta-bar(u) can bound the
-// rectangles (the paper constructs S(u) by traversing exactly this chain). At height h
-// the staircase is at L(h) = sup{ b_x : b on the chain, h < b_y < u_y }. L changes only
-// at chain-vertex heights; between two consecutive heights the nearest wall is one chain
-// edge, so a sweep over those slabs builds S(u) exactly.
+// Construction (`staircase`, the paper's O(n) traversal). The rectangle with diagonal up
+// is convex and contains u, so it lies in P exactly when it lies in the visibility
+// polygon V(u): only the part of the boundary visible from u shapes S(u). The boundary of
+// V(u) from eta-bar(u) counterclockwise to delta-bar(u) lies in the quadrant and runs
+// monotonically in angle around u, and so does the staircase. A new chain point
+// therefore either is dominated by the staircase's last vertex t (then v_x < t_x and it
+// is ignored), or removes a suffix of the staircase and is appended: the paper's rules,
+// with every change at the end. V(u) takes O(n) (Joe and Simpson), the traversal O(n).
+// The proof is in spec/03 (reading R3). On the raw boundary of P the same rules fail
+// where a spike or dip hidden from u turns back in angle.
 //
-// The paper sketches an O(n) traversal of the chain; read with end-only updates it fails
-// in one recorded configuration (spec/03). This sweep keeps the chain edges crossing the
-// current height in a balanced tree ordered left to right, so the nearest wall on each
-// slab is the tree's rightmost element: O(n log n) per staircase, the cost Lemma 12
-// needs when staircases are constructed at ray events.
+// Reference (`staircase_by_sweep`, O(n log n)). At height h the staircase is at
+// L(h) = sup{ b_x : b on the chain of P from eta-bar(u) to delta-bar(u), h < b_y < u_y }.
+// L changes only at chain-vertex heights; between two consecutive heights the nearest
+// wall is one chain edge, kept as the rightmost element of a balanced tree of the edges
+// crossing the current height. The tests check the two constructions against each other.
 //
 // Requirements: theta is not an event angle for u. No chain vertex lies on u's
-// horizontal or vertical line, two chain vertices are never at the same height, and the
-// leftward and downward rays from u enter P. Otherwise DegenerateInput is raised.
+// horizontal or vertical line, two extremal vertices are never at the same height (the
+// sweep checks this for every chain vertex), and the leftward and downward rays from u
+// enter P. Otherwise DegenerateInput is raised.
 #pragma once
 
 #include "prs/polygon.hpp"
+#include "prs/visibility.hpp"
 
 #include <algorithm>
 #include <set>
@@ -86,12 +90,21 @@ struct Staircase {
 
 namespace detail {
 [[noreturn]] inline void degenerate(const std::string& why) { throw prs::DegenerateInput("staircase: " + why); }
-}  // namespace detail
+
+// What both constructions share: the vertices in C_theta, the quadrant check, and the feet
+// eta-bar(u) = (lx, u_y) on edge le and delta-bar(u) = (u_x, dy) on edge de.
+template <class FT>
+struct Prepared {
+    std::vector<LocalPoint<FT>> V;
+    int le = -1, de = -1;
+    FT lx, dy;
+};
 
 template <class FT>
-Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const FT& t) {
+Prepared<FT> prepare(const prs::SimplePolygon& P, int u, int quadrant, const FT& t) {
     const int n = P.size();
-    std::vector<LocalPoint<FT>> V;
+    Prepared<FT> R;
+    auto& V = R.V;
     V.reserve(n);
     for (int i = 0; i < n; ++i) V.push_back(local_coordinates(P.vertex(i), quadrant, t));
     const FT ux = V[u].x, uy = V[u].y;
@@ -142,6 +155,43 @@ Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const 
         }
     }
     if (le < 0 || de < 0) detail::degenerate("a ray from u has no foot");
+    R.le = le;
+    R.de = de;
+    R.lx = lx;
+    R.dy = dy;
+    return R;
+}
+
+// Steps between consecutive extremal vertices of labelled nodes.
+template <class FT>
+void extract_steps(Staircase<FT>& S) {
+    const auto& N = S.nodes;
+    std::vector<int> ext{0};
+    for (size_t i = 1; i + 1 < N.size(); ++i)
+        if (N[i].vertex >= 0) ext.push_back(static_cast<int>(i));
+    ext.push_back(static_cast<int>(N.size()) - 1);
+    for (size_t k = 0; k + 1 < ext.size(); ++k) {
+        Step s;
+        s.a = k == 0 ? Step::left_foot : N[ext[k]].vertex;
+        s.b = k + 2 == ext.size() ? Step::down_foot : N[ext[k + 1]].vertex;
+        for (int i = ext[k] + 1; i <= ext[k + 1]; ++i)
+            if (N[i].incoming == Piece::Oblique) {
+                if (s.oblique >= 0 && s.oblique != N[i].edge) degenerate("a step with two oblique segments");
+                s.oblique = N[i].edge;
+            }
+        S.steps.push_back(s);
+    }
+}
+}  // namespace detail
+
+template <class FT>
+Staircase<FT> staircase_by_sweep(const prs::SimplePolygon& P, int u, int quadrant, const FT& t) {
+    const int n = P.size();
+    auto pre = detail::prepare(P, u, quadrant, t);
+    const auto& V = pre.V;
+    const FT ux = V[u].x, uy = V[u].y;
+    const int le = pre.le, de = pre.de;
+    const FT lx = pre.lx, dy = pre.dy;
     Staircase<FT> S;
     S.u = u;
     S.left_edge = le;
@@ -270,22 +320,157 @@ Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const 
     for (auto& node : N)
         for (int w : chain_vertices)
             if (sgn(FT(node.p.x - V[w].x)) == 0 && sgn(FT(node.p.y - V[w].y)) == 0) node.vertex = w;
-    // Steps between consecutive extremal vertices.
-    std::vector<int> ext{0};
-    for (size_t i = 1; i + 1 < N.size(); ++i)
-        if (N[i].vertex >= 0) ext.push_back(static_cast<int>(i));
-    ext.push_back(static_cast<int>(N.size()) - 1);
-    for (size_t k = 0; k + 1 < ext.size(); ++k) {
-        Step s;
-        s.a = k == 0 ? Step::left_foot : N[ext[k]].vertex;
-        s.b = k + 2 == ext.size() ? Step::down_foot : N[ext[k + 1]].vertex;
-        for (int i = ext[k] + 1; i <= ext[k + 1]; ++i)
-            if (N[i].incoming == Piece::Oblique) {
-                if (s.oblique >= 0 && s.oblique != N[i].edge) detail::degenerate("a step with two oblique segments");
-                s.oblique = N[i].edge;
-            }
-        S.steps.push_back(s);
+    detail::extract_steps(S);
+    return S;
+}
+
+template <class FT>
+Staircase<FT> staircase(const prs::SimplePolygon& P, int u, int quadrant, const FT& t) {
+    using LP = LocalPoint<FT>;
+    auto pre = detail::prepare(P, u, quadrant, t);
+    const LP U = pre.V[u];
+    const FT &ux = U.x, &uy = U.y;
+    Staircase<FT> S;
+    S.u = u;
+    S.left_edge = pre.le;
+    S.down_edge = pre.de;
+
+    // The boundary of V(u): u, s_0, ..., s_m counterclockwise. World coordinates do not
+    // depend on theta, so V(u) could be shared by all orientations (the event map stores it).
+    const auto vis = prs::visibility_from_vertex(P, u);
+    const auto& ch = vis.chain;
+    const int m = static_cast<int>(ch.size());
+    std::vector<LP> L;
+    L.reserve(ch.size());
+    for (const auto& c : ch) L.push_back(local_coordinates(c.p, quadrant, t));
+    // The polygon edge holding the segment s_k s_k+1, or -1 for a window.
+    auto seg_edge = [&](int k) {
+        const auto& a = ch[static_cast<size_t>(k)];
+        const auto& b = ch[static_cast<size_t>(k + 1)];
+        if (a.vertex >= 0 && (b.vertex == P.next(a.vertex) || b.edge == a.vertex)) return a.vertex;
+        if (a.edge >= 0 && (b.vertex == P.next(a.edge) || b.edge == a.edge)) return a.edge;
+        return -1;
+    };
+    // The segments holding the feet: the one crossing u's horizontal line left of u, and the
+    // one crossing u's vertical line below u. V(u) is star-shaped from u, so each is unique.
+    int i0 = -1, j0 = -1;
+    for (int k = 0; k + 1 < m; ++k) {
+        const LP &a = L[static_cast<size_t>(k)], &b = L[static_cast<size_t>(k + 1)];
+        const int sa = sgn(FT(a.y - uy)), sb = sgn(FT(b.y - uy));
+        if (sa * sb < 0 && sgn(FT(a.x + (uy - a.y) * (b.x - a.x) / (b.y - a.y) - ux)) < 0) i0 = k;
+        const int ta = sgn(FT(a.x - ux)), tb = sgn(FT(b.x - ux));
+        if (ta * tb < 0 && sgn(FT(a.y + (ux - a.x) * (b.y - a.y) / (b.x - a.x) - uy)) < 0) j0 = k;
     }
+    if (i0 < 0 || j0 < 0 || j0 < i0 || seg_edge(i0) != pre.le || seg_edge(j0) != pre.de)
+        detail::degenerate("the feet are not on the boundary of V(u) in order");
+
+    // The chain eta-bar(u), s_i0+1, ..., s_j0, delta-bar(u).
+    struct ChainPoint {
+        LP p;
+        int vertex;
+    };
+    std::vector<ChainPoint> pts{{LP{pre.lx, uy}, -1}};
+    std::vector<int> edges;
+    for (int k = i0 + 1; k <= j0; ++k) {
+        pts.push_back({L[static_cast<size_t>(k)], ch[static_cast<size_t>(k)].vertex});
+        edges.push_back(seg_edge(k - 1));
+    }
+    pts.push_back({LP{ux, pre.dy}, -1});
+    edges.push_back(pre.de);
+
+    auto& N = S.nodes;
+    N.push_back({pts[0].p, Piece::Horizontal, -1, -1});
+    auto push = [&](const LP& p, Piece kind, int edge, int vertex) {
+        auto& b = N.back();
+        if (sgn(FT(p.x - b.p.x)) == 0 && sgn(FT(p.y - b.p.y)) == 0) {
+            if (vertex >= 0) b.vertex = vertex;
+            return;
+        }
+        N.push_back({p, kind, edge, vertex});
+    };
+    for (size_t k = 0; k + 1 < pts.size(); ++k) {
+        const ChainPoint &A = pts[k], &B = pts[k + 1];
+        const int e = edges[k];
+        // hi: the upper end (the right one for a horizontal segment); r: the rightmost point.
+        const int c = sgn(FT(A.p.y - B.p.y));
+        const bool a_hi = c > 0 || (c == 0 && sgn(FT(A.p.x - B.p.x)) >= 0);
+        const ChainPoint& hi = a_hi ? A : B;
+        const ChainPoint& lo = a_hi ? B : A;
+        const bool oblique = c != 0 && sgn(FT(lo.p.x - hi.p.x)) > 0;  // descends to the right
+        const LP& r = oblique ? lo.p : hi.p;
+        const LP T = N.back().p;
+        // v_x < t_x (or level with it): dominated by the last vertex, ignored.
+        if (sgn(FT(r.x - T.x)) <= 0) continue;
+        // The region the segment dominates is {p : p_y < hi_y, p_x < g(p_y)}, where g(h) is
+        // the largest x of the segment at heights >= h. Its upper boundary: the line y = hi_y
+        // up to hi, then (if oblique) the segment down to lo.
+        auto g = [&](const FT& h) {
+            if (oblique && sgn(FT(h - lo.p.y)) > 0)
+                return FT(hi.p.x + (h - hi.p.y) * (lo.p.x - hi.p.x) / (lo.p.y - hi.p.y));
+            return FT(r.x);
+        };
+        auto inside = [&](const LP& p) { return sgn(FT(p.y - hi.p.y)) < 0 && sgn(FT(p.x - g(p.y))) < 0; };
+        // "Remove the portion of the current staircase violated by v": a suffix.
+        bool popped = false;
+        StaircaseNode<FT> last;
+        while (N.size() > 1 && inside(N.back().p)) {
+            last = N.back();
+            N.pop_back();
+            popped = true;
+        }
+        if (inside(N.back().p)) detail::degenerate("the left foot is dominated");
+        LP X;
+        Piece kind = Piece::Vertical;
+        int kind_edge = -1;
+        const LP F = N.back().p;
+        if (popped) {
+            // Where the piece F -> last enters the region: on the line y = hi_y left of hi,
+            // or on the segment.
+            const LP& G = last.p;
+            bool have = false;
+            FT best;
+            if (sgn(FT(F.y - hi.p.y)) >= 0 && sgn(FT(G.y - hi.p.y)) < 0) {
+                const FT lam = (F.y - hi.p.y) / (F.y - G.y);
+                if (sgn(FT(F.x + lam * (G.x - F.x) - hi.p.x)) <= 0) {
+                    best = lam;
+                    have = true;
+                }
+            }
+            if (oblique) {
+                const FT dx = G.x - F.x, dy = G.y - F.y, ex = lo.p.x - hi.p.x, ey = lo.p.y - hi.p.y;
+                const FT den = dx * ey - dy * ex;
+                if (sgn(den) != 0) {
+                    const FT fx = hi.p.x - F.x, fy = hi.p.y - F.y;
+                    const FT lam = (fx * ey - fy * ex) / den, mu = (fx * dy - fy * dx) / den;
+                    if (sgn(lam) >= 0 && sgn(FT(lam - 1)) <= 0 && sgn(mu) >= 0 && sgn(FT(mu - 1)) <= 0 &&
+                        (!have || sgn(FT(lam - best)) < 0)) {
+                        best = lam;
+                        have = true;
+                    }
+                }
+            }
+            if (!have) detail::degenerate("no entry point into the dominated region");
+            X = LP{F.x + best * (G.x - F.x), F.y + best * (G.y - F.y)};
+            kind = last.incoming;
+            kind_edge = last.edge;
+        } else if (sgn(FT(F.x - hi.p.x)) < 0) {
+            X = LP{F.x, hi.p.y};  // down from t to hi's height
+        } else {  // hi_x <= t_x < r_x, so the segment is oblique: down from t to it
+            X = LP{F.x, FT(hi.p.y + (F.x - hi.p.x) * (lo.p.y - hi.p.y) / (lo.p.x - hi.p.x))};
+        }
+        push(X, kind, kind_edge, -1);
+        if (sgn(FT(X.x - hi.p.x)) < 0) push(hi.p, Piece::Horizontal, -1, hi.vertex);
+        if (oblique) push(lo.p, Piece::Oblique, e, lo.vertex);
+    }
+    if (sgn(FT(N.back().p.x - ux)) != 0 || sgn(FT(N.back().p.y - pre.dy)) != 0)
+        detail::degenerate("the traversal does not end at the down foot");
+    // Two extremal vertices at the same height make the steps ambiguous.
+    for (size_t i = 1, prev = 0; i < N.size(); ++i)
+        if (N[i].vertex >= 0 || i + 1 == N.size()) {
+            if (sgn(FT(N[i].p.y - N[prev].p.y)) == 0) detail::degenerate("two extremal vertices at the same height");
+            prev = i;
+        }
+    detail::extract_steps(S);
     return S;
 }
 

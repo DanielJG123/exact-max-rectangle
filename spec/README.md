@@ -29,6 +29,8 @@ journal 19 and 21). Check any other lemma before relying on that offset.
    forces us to decide.
 4. [04_lib1_ray_shooting.md](04_lib1_ray_shooting.md): the specification of the
    first library, ray shooting in a simple polygon.
+5. [05_staircase_construction.md](05_staircase_construction.md): why the paper's O(n)
+   staircase construction is correct when it traverses the boundary of V(u).
 
 ## Prior analysis to reuse (in ProjectMIR)
 
