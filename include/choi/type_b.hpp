@@ -30,6 +30,7 @@
 
 #include "choi/double_staircase.hpp"
 
+#include <array>
 #include <map>
 #include <optional>
 #include <set>
@@ -362,6 +363,190 @@ class TypeB1 {
     std::vector<LocalMaxB> out_;
     long corner_cuts_ = 0;
     long reevaluations_ = 0;
+};
+
+// Locally maximal rectangles of type B2 (Section 4.5) with u as the top side contact, read
+// from the double staircase of u. With q the bottom side contact, the left side is decided by
+// S_theta(u) at q's height and the right side by S_{theta+pi/2}(u) (spec/03 3.10):
+// - kind 0 (Fig. 5(b), q left of u): q is the lower end of a type (B) step of S_theta(u)
+//   with oblique edge e, so the bottom-left corner eta-bar(q) is on e; v = f(q) is a tip.
+//   Feasible unless the bottom-right corner (v_x, q_y) is cut by the oblique edge of f(q)'s
+//   step (as for B1).
+// - kind 1 (Fig. 5(b), q right of u): (q, v) is a type (A) step of S_{theta+pi/2}(u), so the
+//   bottom-right corner is its hinge; e = g(q), the edge holding eta-bar(q). The rectangle
+//   lies in P exactly when S_theta(u) at q's height is on the oblique segment of e, which the
+//   paper checks by ray shooting ("we do not know if e appears on S_theta(u)"): the step of
+//   S_theta(u) at q's height has oblique edge e and the corner is right of its upper end p'.
+// - kind 2 (c = BL, cc top-right): (p, q) is a type (A) step of S_theta(u) with p and q tips,
+//   and f(q) is the foot of u's rightward ray, on edge e ("the edge containing
+//   lambda-bar(u)"). Feasible unless (lambda-bar_x, q_y) is cut by the oblique edge of
+//   S_{theta+pi/2}(u)'s last step.
+// The placements of the mirror family (spec/03 3.10) are found by the same procedure on the
+// mirror image of P.
+//
+// This version recomputes the candidates between every two consecutive events.
+struct LocalMaxB2 {
+    int kind = -1;
+    int u = -1, left = -1, bottom = -1, right = -1, edge = -1;
+    Angle th;
+    RealRoot area;
+    bool endpoint = false;
+};
+
+namespace b_detail {
+inline Frac frac_sub(const Frac& a, const Frac& b) { return {a.N * b.D - b.N * a.D, a.D * b.D}; }
+// x on the line of edge e (chart c) at height Y.
+inline Frac x_on_edge_at(const prs::SimplePolygon& P, int e, int c, const Frac& Y) {
+    const LocalLin E1 = local_lin(P.vertex(e), c), E2 = local_lin(P.vertex(P.next(e)), c);
+    const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+    return {E1.X * dY * Y.D + (Y.N - E1.Y * Y.D) * dX, dY * Y.D};
+}
+// The point (X, Y) is on P's side of the line of edge e (cross >= 0), as a polynomial whose
+// sign is that of the cross product.
+inline Poly side_poly(const prs::SimplePolygon& P, int e, int c, const Frac& X, const Frac& Y) {
+    const LocalLin E1 = local_lin(P.vertex(e), c), E2 = local_lin(P.vertex(P.next(e)), c);
+    return corner_on_line(X, Y, E1, E2) * X.D * Y.D;
+}
+}  // namespace b_detail
+
+class TypeB2 {
+   public:
+    TypeB2(const EventMap& M, int u) : P_(M.polygon()), u_(u) {
+        DoubleStaircase ds(M, u);
+        std::map<Key, b_detail::Intervals> feasible;
+        std::map<Key, Cand> cands;
+        Angle th = ds.start();
+        for (;;) {
+            const auto nx = ds.peek();
+            const Angle until = nx ? *nx : ds.end();
+            if (th < until) window(ds, th, until, feasible, cands);
+            if (!nx) break;
+            th = until;
+            while (ds.peek() && *ds.peek() == until) ds.process_next();
+        }
+        for (const auto& [key, iv] : feasible)
+            for (const auto& [a, b] : iv.v)
+                if (a < b) maxima_on(cands.at(key), a, b);
+    }
+    const std::vector<LocalMaxB2>& maxima() const { return out_; }
+
+   private:
+    // A candidate. Its rectangle and conditions depend only on these fields and the chart.
+    struct Cand {
+        int kind = -1, p = -1, q = -1, v = -1, e = -1;
+        int cut_edge = -1;   // kinds 0, 2: the oblique edge that may cut the right corner
+        int left_end = -1;   // kind 1: upper end p' of the step of S_theta(u) at q's height
+        int left_edge = -1;  // kind 1 with p' the left foot: the edge holding it
+    };
+    using Key = std::tuple<int, int, int, int, int, int, int, int>;
+    static Key key(const Cand& c) { return {c.kind, c.p, c.q, c.v, c.e, c.cut_edge, c.left_end, c.left_edge}; }
+
+    Frac X(int w, int c) const { return frac(local_lin(P_.vertex(w), c).X); }
+    Frac Y(int w, int c) const { return frac(local_lin(P_.vertex(w), c).Y); }
+    // Left, bottom, right, top of the rectangle in chart c.
+    std::array<Frac, 4> rect(const Cand& k, int c) const {
+        const Frac T = Y(u_, c), B = Y(k.q, c);
+        if (k.kind == 2) return {X(k.p, c), B, b_detail::x_on_edge_at(P_, k.e, c, T), T};
+        return {b_detail::x_on_edge_at(P_, k.e, c, B), B, X(k.v, c), T};
+    }
+    // Polynomials that must be >= 0 for the rectangle to be feasible (within a window).
+    std::vector<Poly> conditions(const Cand& k, int c) const {
+        const auto r = rect(k, c);
+        std::vector<Poly> out;
+        if (k.cut_edge >= 0) out.push_back(b_detail::side_poly(P_, k.cut_edge, c, r[2], r[1]));
+        if (k.kind == 1) {
+            // The corner is right of the upper end p' of the step (or of the left foot).
+            const Frac px = k.left_end >= 0 ? X(k.left_end, c) : b_detail::x_on_edge_at(P_, k.left_edge, c, Y(u_, c));
+            const Frac d = b_detail::frac_sub(r[0], px);
+            out.push_back(d.N * d.D);
+        }
+        return out;
+    }
+    Frac area(const Cand& k, int c) const {
+        const auto r = rect(k, c);
+        const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
+        return {w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}};
+    }
+
+    void window(const DoubleStaircase& ds, const Angle& a, const Angle& b, std::map<Key, b_detail::Intervals>& feasible,
+                std::map<Key, Cand>& cands) const {
+        const Angle s = angle_between(a, b);
+        const Angle s2 = DoubleStaircase::to_right(s);
+        std::vector<Cand> found;
+        auto reflex = [&](int w) { return w >= 0 && P_.is_reflex(w); };
+        for (const Step& st : ds.low().steps()) {
+            const int p = st.a, q = st.b;
+            if (!reflex(q)) continue;
+            const auto rs = ds.right().step_at_x(local_at(P_.vertex(q), s).y, &s2);
+            if (!rs) continue;
+            // The oblique edge must not end at q: then the corner eta-bar(q) is q itself, a corner
+            // contact on a vertex with u and v (type B3), not a side contact on the bottom.
+            if (st.oblique >= 0 && st.oblique != P_.prev(q) && reflex(rs->b))
+                found.push_back({0, -1, q, rs->b, st.oblique, rs->oblique, -1, -1});
+            if (st.oblique < 0 && reflex(p) && rs->b == MaintainedStaircase::D)
+                found.push_back({2, p, q, -1, ds.right().down_edge(), rs->oblique, -1, -1});
+        }
+        for (const Step& rs : ds.right().steps()) {
+            const int q = rs.a, v = rs.b;
+            if (!reflex(q) || !reflex(v) || rs.oblique >= 0) continue;
+            const auto ls = ds.low().step_at_height(local_at(P_.vertex(q), s).y, &s);
+            if (!ls || ls->oblique < 0) continue;
+            found.push_back({1, -1, q, v, ls->oblique, -1, ls->a, ls->a < 0 ? ds.low().left_edge() : -1});
+        }
+        for (const Cand& k : found) {
+            cands[key(k)] = k;
+            auto& iv = feasible[key(k)];
+            for (int qq = a.q; qq <= b.q; ++qq) {
+                const bool first = qq == a.q, last = qq == b.q;
+                const RealRoot lo = first ? a.t : RealRoot(Rational(0));
+                if (last && !(lo < b.t)) continue;
+                const auto conds = conditions(k, qq);
+                std::vector<RealRoot> cuts{lo};
+                for (const Poly& g0 : conds) {
+                    const Poly g = trim(g0);
+                    if (g.size() >= 2)
+                        for (const auto& r : RealRoot::real_roots(g))
+                            if (r > lo && (!last || r < b.t)) cuts.push_back(r);
+                }
+                std::sort(cuts.begin(), cuts.end());
+                cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+                for (size_t i = 0; i < cuts.size(); ++i) {
+                    const bool tail = i + 1 == cuts.size();
+                    const Rational x = tail ? (last ? rational_between(cuts[i], b.t) : b_detail::rational_above(cuts[i]))
+                                            : rational_between(cuts[i], cuts[i + 1]);
+                    bool ok = true;
+                    for (const Poly& g : conds) ok = ok && sgn(b_detail::eval_poly(g, x)) >= 0;
+                    if (!ok) continue;
+                    iv.add(Angle(qq, cuts[i]), tail ? (last ? b : Angle(qq + 1, Rational(0))) : Angle(qq, cuts[i + 1]));
+                }
+            }
+        }
+    }
+
+    void maxima_on(const Cand& k, const Angle& a, const Angle& b) {
+        auto push = [&](int qq, const RealRoot& t, bool endpoint) {
+            out_.push_back({k.kind, u_, k.p, k.q, k.v, k.e, Angle(qq, t), value_at(area(k, qq), t).to_root(), endpoint});
+        };
+        for (int qq = a.q; qq <= b.q; ++qq) {
+            const Frac A = area(k, qq);
+            const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
+            const bool first = qq == a.q, last = qq == b.q;
+            const RealRoot lo = first ? a.t : RealRoot(Rational(0));
+            if (last && lo > b.t) continue;
+            if (!first && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 && (!last || lo < b.t)) push(qq, lo, false);
+            if (g.size() >= 2)
+                for (const auto& x : RealRoot::real_roots(g)) {
+                    if (!(x > lo) || (last && !(x < b.t))) continue;
+                    if (b_detail::sign_before(g, x) > 0 && sign_after(g, x) < 0) push(qq, x, false);
+                }
+            if (first && sign_after(g, a.t) <= 0) push(qq, a.t, true);
+            if (last && b_detail::sign_before(g, b.t) >= 0) push(qq, b.t, true);
+        }
+    }
+
+    const prs::SimplePolygon& P_;
+    int u_;
+    std::vector<LocalMaxB2> out_;
 };
 
 }  // namespace choi

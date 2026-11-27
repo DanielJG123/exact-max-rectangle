@@ -191,6 +191,16 @@ class MaintainedStaircase {
         eval_ = nullptr;
         return out;
     }
+    // The step (a, b) with b_y <= y <= a_y at orientation `at` (the first from the top), by
+    // binary search on T.
+    std::optional<Step> step_at_height(const FieldValue& y, const Angle* at = nullptr) const {
+        eval_ = at;
+        auto it = T_.lower_bound(HeightQuery{y});
+        std::optional<Step> out;
+        if (it != T_.end()) out = Step{(*it)->a, (*it)->b, (*it)->o};
+        eval_ = nullptr;
+        return out;
+    }
     // The steps whose lower end b has lo <= b_y <= hi at orientation `at`, top to bottom, by a
     // search on T by height: O(log n + output).
     std::vector<Step> steps_with_lower_end_in(const FieldValue& lo, const FieldValue& hi, const Angle* at = nullptr) const {

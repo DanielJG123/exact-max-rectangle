@@ -661,3 +661,69 @@ rectangle: contacts, orientation modulo a quarter turn, exact area). 30 polygons
 - 0 failures. With both ways run, 30 polygons take 242 s; the suite runs 9 polygons (41 s).
 
 The 5 corner-contact pinwheel ends are to be checked again once B2 and B3 exist.
+
+## 3.10 Type B2 (Section 4.5), readings and evidence (2026-11-27)
+
+Implemented in `include/choi/type_b.hpp` (`TypeB2`, and `include/choi/mirror.hpp`); tested by
+`tests/test_type_b2.cpp` against the reference of 3.8.
+
+**Placements: two families, mirror images.** The reference's six B2 placements (3.8) form
+two families. Each family is closed under quarter turns, that is, under the choice of which
+side contact is on top:
+- family 1: c = TR with the extra contact on the bottom (Fig. 5(b)), c = TL with it on the
+  right, and c = BL;
+- family 2, its mirror image: c = TR with it on the left, c = TL with it on the bottom, and
+  c = BR.
+
+The paper's text covers family 1 and says nothing of family 2. A rotation cannot turn one
+family into the other. The paper reduces the breaking configurations "up to symmetry"
+(Fig. 2), so our reading is that the mirror placements are handled by the mirrored
+procedure: the same procedure, run on the mirror image of P, at the same cost.
+
+Family 2 does need it, and no delegation covers it. Its area is not monotone in theta:
+differentiating as in 3.9 gives terms of both signs, so interior maxima are possible.
+- On these polygons the reference found family-2 maxima only at interval ends. The mirror
+  pass finds all of them; the procedure on P alone finds none.
+- B3 has the same structure: c = TR (Fig. 5(c)) and its mirror c = TL. Both have interior
+  maxima in the reference (54 each on 6 polygons).
+- B1 is its own mirror image.
+
+**The procedure, from the double staircase.** With q the bottom side contact, the left
+side is decided by S_theta(u) at q's height and the right side by S_{theta+pi/2}(u):
+- kind 0 (q left of u; "e is the edge containing the oblique segment of the step q belongs
+  to as the lower tip"): q is the lower end of a type (B) step of S_theta(u) with oblique
+  edge e, and v = f(q) is a tip. Feasibility needs the bottom-right corner not cut, as for
+  B1.
+  - e must not end at q. Then eta-bar(q) is q itself, a corner contact on the vertex q
+    with u and v, which is type B3. Without this condition the procedure reported
+    rectangles with q at the corner (found as extra maxima and fixed).
+- kind 1 (q right of u; "g(q), the edge that contains eta-bar(q)"): (q, v) is a type (A)
+  step of S_{theta+pi/2}(u), so the bottom-right corner is its hinge. The rectangle lies
+  in P exactly when S_theta(u) at q's height is on the oblique segment of e = g(q):
+  - otherwise the leftward ray from q passes the staircase and the rectangle contains its
+    vertex;
+  - so the paper's boundary check by ray shooting ("we do not know if e appears on
+    S_theta(u) or not") reduces to: the step of S_theta(u) at q's height has oblique edge
+    e, and the corner is right of that step's upper end.
+  - That last condition changes when the corner reaches the upper end, a breaking
+    configuration (B2 with a side contact on the left). Its orientation is not an event of
+    the queue; it is added per candidate, like B1's corner cut.
+- kind 2 (c = BL; "e is the edge containing lambda-bar(u)"): (p, q) is a type (A) step of
+  S_theta(u) with p and q tips, and f(q) is the foot of u's rightward ray, on e.
+  Feasibility needs the point (lambda-bar_x, q_y) not cut by the oblique edge of the last
+  step of S_{theta+pi/2}(u).
+
+Intervals and reported maxima are as for B1 (3.9).
+
+**This version** recomputes the candidates between every two consecutive events. An
+incremental version like B1's is to follow.
+
+**Evidence** (`test_type_b2`; comparison over all top vertices together, by rectangle: the
+three side contacts, the corner's edge, the orientation modulo a quarter turn, exact area).
+- 15 polygons, family 1 only (before the mirror pass): 87 reference local maxima, all found;
+  no extras except hand-over ends.
+- 6 polygons, both families (procedure on P and on its mirror image): 90 reference local
+  maxima, all found; 0 failures; 402 s.
+- The suite runs 3 polygons.
+
+Unlike B1, no B2 maximum is left to another type or found only through other contacts.
