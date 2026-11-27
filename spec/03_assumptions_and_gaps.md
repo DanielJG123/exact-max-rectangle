@@ -1087,3 +1087,79 @@ All 16 default CTest targets passed serially in 1,085.99 s. The corpus compariso
 matched all 23 recorded cases, including all five F optima. Local mutations
 suppressed one update source each for B1, B2, B3, C, D and E. The unchanged tests detected
 5, 1, 2, 8, 4 and 4 exact mode disagreements respectively.
+
+## 3.18 Journal bounds and work per rotation
+
+Page and lemma numbers here refer to Choi, Lee and Ahn, *Maximum-area and
+maximum-perimeter rectangles in polygons*, Computational Geometry 94 (2021),
+101710. The inventory in spec/02 uses the arXiv numbering. Let n be the vertex
+count and k the reflex vertex count. A determining set (DS) specifies contacts.
+A breaking configuration (BC) adds a contact. The paper classifies BCs up to
+symmetry and duplication (p. 5, Lemma 3 and Fig. 2). The exact mode tests also
+compare the contacts, orientation, area and endpoint flag for each fixed top u.
+
+| Type | Work the journal counts | Argument and location |
+|---|---|---|
+| B3 | For fixed u, at most n(k−1) edge/other-reflex-vertex pairs and O(1) candidate orientations per pair. Two searches bracketing a local maximum and a constant number of boundary tests cost O(log n) per pair. | §4.6, p. 11, Lemma 14. The bottom-left corner is the midpoint of the two line intersections, clamped to the edge. The text argues that this gives O(1) extrema. It searches C(u,v) for top-right containment, then checks the entire boundary. There is no per-staircase-event update rule for B3 in this section. |
+| C | O(n²) events per u. Cases 1, 3 and 4 yield O(1) DSs/BCs per event. Case 2 allows O(n) steps at each of O(n) rightward ray events. Each DS/BC yields O(1) candidates, with O(log n) including feasibility. | §5.1, pp. 11–12 and Lemmas 15–16, p. 13. Case 3 uses the low step at the height of the right tip. The text assigns the other O(n) potentially affected low steps to rotations at p or q. It gives the geometric correspondence but no procedure for returning their records under the original top u. |
+| D | The same O(n²) events per u and O(log n) per DS/BC. Only the two end steps, their feet and tip alignments enter the enumeration. | §5.2, p. 13, Lemmas 15–16. The text assigns the D1 breaking configuration with the extra bottom-right corner contact to E3. |
+| E | O(1) local maxima per event, O(log n) for its possible interval and containment. Case 2 has O(kn²) events **over all tops**. | §6, pp. 13–14, Lemmas 17–18. Case 1 uses the opposite oblique segment reached by a tip's horizontal ray. Case 2 corresponds to a step event at another reflex vertex, rotated by a quarter turn. The paper inserts it into the receiving queue and searches the sorted L lists for interval limits. It states the aggregate insertion bound without specifying the lookup that identifies the receiving top(s). |
+
+Lemmas 7–10 (pp. 8–9) count O(n²) staircase events per top, including O(n)
+ray events. One ray event can account for O(n) individual shifts. Lemma 11
+(p. 10) includes the double staircase and its queue. The published bound for
+B3, C, D and E is O(kn² log n) time and O(kn²) space. Section 8 (p. 16) combines
+this with type F. Theorem 1 (p. 17) gives O(n³ log n) time and O(kn² + n)
+space for one largest rectangle. These claims concern operation counts.
+
+### B3 endpoint missing from the published search
+
+`experiment_type_bounds star 12 201 witness` reproduces an endpoint on the
+second default polygon of `test_type_b3`, in its original orientation. The
+top is vertex 3, the right contact is vertex 0, and the bottom-left midpoint
+is strictly inside edge 9. At chart 0, t ≈ 0.784204768064571, the bottom-right
+corner reaches edge 10. The exact area is approximately 0.276649657834557.
+The recompute solver and the independent polygon-boundary reference agree on
+the exact angle, area and endpoint flag. The experiment uses exact predicates
+for each of the following observations.
+
+* The angle lies inside the tangent interval, the area derivative is positive,
+  and the midpoint stays on edge 9 in a neighbourhood of the angle.
+* The rectangle is feasible and its top-right corner is strictly interior.
+  Neither ordered C list for vertices 3 and 0 has this angle, even allowing
+  quarter-turn shifts. The two staircases have no queued event at the angle.
+
+So the angle is neither a local extremum of the unconstrained shape area
+nor an endpoint of top-right containment, and the paper's B3 search does not
+return it.
+
+**Reading: a hand-over to E2, not a gap.** At that angle the rectangle has a
+fourth contact: the bottom-right corner on edge 10. Its contacts (top side u,
+right side v, bottom-left corner on edge 9, bottom-right corner on edge 10) are
+a determining set of type E2 (3.13). This is a breaking configuration of B3
+(Lemma 3): if the rectangle at that angle were the largest in P, it would also be
+a local maximum of the E2 family through it, since the E2 rectangles near it are
+rectangles in P. So type E reports it, and B3 need not. The paper's binary search
+on C(u, v) only handles the end of the B3 interval caused by B3's own moving
+corner (top-right); the ends caused by the other corners are left to the types
+with those extra contacts. This is the same delegation as the B1 pinwheel ends
+(3.9). The exact per-DS comparison in `test_type_b3` is stricter than the paper
+needs: it asks B3 to report every one-sided end of its own interval.
+
+**Measured work** (`experiment_type_bounds star N 201 all`, every eligible top u,
+per-top averages; "pairs" counts pairing attempts at structural updates, "peak"
+the largest batch at one angle):
+
+| n | k | B3 pairs | B3 peak | E pairs | E peak | C full rescans at ray events / at other events |
+|---|---|---|---|---|---|---|
+| 16 | 5 | 59 | 14 | 97 | 20 | 13 / 15 (all tops) |
+| 32 | 12 | 111 | 16 | 108 | 17 | 48 / 51 |
+| 64 | 29 | 177 | 35 | 175 | 38 | 143 / 175 |
+
+On these inputs the totals are far below the paper's per-top bounds (n(k-1) =
+1792 B3 pairs at n = 64). The worst case is not: one structural change can pair
+with O(n) opposite items, at each of O(n^2) events, so O(n^3) per top for B3 and
+E. C's full rescans at ray events are allowed by the paper (case 2, O(n) at each
+of O(n) ray events). Its rescans at other changes of the last right step (case
+3) are not: the paper takes O(1) DSs there and leaves the other O(n) to the
+rotations at p or q.

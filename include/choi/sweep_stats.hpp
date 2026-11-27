@@ -14,6 +14,10 @@ enum UpdateSource { LowStep, RightStep, PoppedPair, ConditionCut, UpdateSourceCo
 struct SweepStats {
     size_t rotations = 0, events = 0, generated = 0, evaluations = 0, anchor_fanout = 0;
     std::array<size_t, UpdateSourceCount> updates{};
+    // Structural updates only. Initial families are included in generated.
+    size_t batches = 0, peak_generated = 0;
+    size_t scanned_steps = 0, peak_scanned = 0, pair_attempts = 0, peak_pairs = 0;
+    size_t full_ray_scans = 0, full_other_scans = 0;
     size_t root_calls = 0, roots = 0;
     double root_seconds = 0, sign_seconds = 0, maxima_seconds = 0;
 

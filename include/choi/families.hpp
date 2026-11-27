@@ -143,6 +143,8 @@ struct FamilyChanges {
     std::vector<FamilyAnchor> invalidated;
     std::vector<Family> families;
     SweepStats* stats = nullptr;
+    size_t scanned_steps = 0, pair_attempts = 0;
+    bool full_low_scan = false;
 
     void count_generated(UpdateSource source, size_t start) const {
         if (stats) stats->updates[source] += families.size() - start;
@@ -410,11 +412,24 @@ class FamilyEngine {
                 continue;
             }
             if (!structural) break;
+            const int old_right_edge = ds.right().down_edge();
             while (ds.peek() && *ds.peek() == *structural) ds.process_next();
             FamilyChanges changes;
             changes.stats = stats_;
             const bool update_families = ds.has_step_changes() || ds.has_cross_alignment();
             if (update_families) update(ds, sample_after(*structural), changes);
+            if (stats_) {
+                ++stats_->batches;
+                stats_->peak_generated = std::max(stats_->peak_generated, changes.families.size());
+                stats_->scanned_steps += changes.scanned_steps;
+                stats_->peak_scanned = std::max(stats_->peak_scanned, changes.scanned_steps);
+                stats_->pair_attempts += changes.pair_attempts;
+                stats_->peak_pairs = std::max(stats_->peak_pairs, changes.pair_attempts);
+                if (changes.full_low_scan) {
+                    if (ds.right().down_edge() != old_right_edge) ++stats_->full_ray_scans;
+                    else ++stats_->full_other_scans;
+                }
+            }
             if (update_families || (cut && *cut == *structural)) sweep.apply(std::move(changes), *structural);
             ds.clear_changes();
         }

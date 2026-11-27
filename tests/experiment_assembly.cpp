@@ -121,7 +121,10 @@ void print(const Profile& profile, bool recompute) {
                   << s.generated << ',' << s.evaluations;
         for (const auto n : s.updates) std::cout << ',' << n;
         std::cout << ',' << s.anchor_fanout << ',' << s.root_calls << ',' << s.roots << ',' << row.maxima
-                  << ',' << s.root_seconds << ',' << s.sign_seconds << ',' << s.maxima_seconds << '\n';
+                  << ',' << s.root_seconds << ',' << s.sign_seconds << ',' << s.maxima_seconds
+                  << ',' << s.batches << ',' << s.peak_generated << ',' << s.scanned_steps << ',' << s.peak_scanned
+                  << ',' << s.pair_attempts << ',' << s.peak_pairs << ',' << s.full_ray_scans
+                  << ',' << s.full_other_scans << '\n';
     }
     std::cout << "# " << mode << " total " << profile.seconds << " s for " << profile.polygons
               << " polygons (" << profile.setup << " s shared setup)\n" << std::flush;
@@ -139,7 +142,8 @@ int main(int argc, char** argv) {
     try {
         const auto rings = read_rings(argv[1]);
         std::cout << "mode,type,wall_s,rotations,events,generated,evaluations,low,right,pair,cut,fanout,"
-                     "root_calls,roots,maxima,root_s,sign_s,maxima_s\n"
+                     "root_calls,roots,maxima,root_s,sign_s,maxima_s,batches,peak_families,scanned,peak_scanned,"
+                     "pairs,peak_pairs,C_foot_edge_scans,C_other_scans\n"
                   << std::fixed << std::setprecision(4) << std::flush;
         for (bool recompute : {false, true}) {
             if ((mode == "incremental" && recompute) || (mode == "recompute" && !recompute)) continue;

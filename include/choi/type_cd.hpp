@@ -49,8 +49,12 @@ class TypeC {
     const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
 
    private:
-    void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) const {
+    void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out, FamilyChanges* changes = nullptr) const {
         const auto steps = ds.low().steps();
+        if (changes && changes->stats) {
+            changes->full_low_scan = true;
+            changes->scanned_steps += steps.size();
+        }
         std::vector<int> vertices;
         for (const Step& step : steps)
             if (step.b >= 0) vertices.push_back(step.b);
@@ -155,7 +159,7 @@ class TypeC {
         const size_t start = changes.families.size();
         if (any_step_changed(ds.right(), [](const Step& st) { return st.b == Step::down_foot; })) {
             changes.invalidated.push_back(last_step_anchor(StaircaseSide::Right));
-            generate(ds, s, changes.families);
+            generate(ds, s, changes.families, &changes);
             changes.count_generated(RightStep, start);
             return;
         }
@@ -314,9 +318,11 @@ class TypeE {
         bool empty() const { return segments.empty() && vertices.empty(); }
     };
 
-    static Items items(const MaintainedStaircase& S) {
+    static Items items(const MaintainedStaircase& S, FamilyChanges* changes = nullptr) {
         Items out;
-        for (const Step& st : S.steps()) {
+        const auto steps = S.steps();
+        if (changes && changes->stats) changes->scanned_steps += steps.size();
+        for (const Step& st : steps) {
             if (st.oblique >= 0) out.segments.push_back(st);
             // Every extremal vertex is the lower end of exactly one step.
             if (st.b >= 0) out.vertices.push_back(st.b);
@@ -329,7 +335,10 @@ class TypeE {
     }
 
     void generate_selected(const DoubleStaircase& ds, const Items& low, const Items& right,
-                           std::vector<Family>& out) const {
+                           std::vector<Family>& out, FamilyChanges* changes = nullptr) const {
+        if (changes && changes->stats)
+            changes->pair_attempts += low.segments.size() * right.segments.size() +
+                low.vertices.size() * right.segments.size() + low.segments.size() * right.vertices.size();
         const Charts H{P_};
         const int u = u_;
         const int le = ds.low().left_edge(), de = ds.low().down_edge(), re = ds.right().down_edge(), rle = ds.right().left_edge();
@@ -455,11 +464,11 @@ class TypeE {
         const Items fresh_low = changed_items(ds.low(), StaircaseSide::Low, low, changes);
         const Items fresh_right = changed_items(ds.right(), StaircaseSide::Right, right, changes);
         const size_t start = changes.families.size();
-        if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right()), changes.families);
+        if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right(), &changes), changes.families, &changes);
         changes.count_generated(LowStep, start);
         const size_t after_low = changes.families.size();
         if (!fresh_right.empty()) {
-            auto unchanged_low = items(ds.low());
+            auto unchanged_low = items(ds.low(), &changes);
             auto& segments = unchanged_low.segments;
             auto& vertices = unchanged_low.vertices;
             segments.erase(std::remove_if(segments.begin(), segments.end(), [&](const Step& step) {
@@ -468,7 +477,7 @@ class TypeE {
             vertices.erase(std::remove_if(vertices.begin(), vertices.end(), [&](int w) {
                 return low.vertex_changed(w);
             }), vertices.end());
-            generate_selected(ds, unchanged_low, fresh_right, changes.families);
+            generate_selected(ds, unchanged_low, fresh_right, changes.families, &changes);
         }
         changes.count_generated(RightStep, after_low);
     }

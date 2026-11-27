@@ -629,6 +629,10 @@ class TypeB3 {
         const size_t start = changes.families.size();
         if (!changed_low_segments.empty() || !new_vertices.empty()) {
             for (const Step& rs : ds.right().steps()) {
+                if (changes.stats) {
+                    ++changes.scanned_steps;
+                    changes.pair_attempts += changed_low_segments.size() + new_vertices.size();
+                }
                 for (const Step& ls : changed_low_segments) pair(ds, ls, -1, rs, changes.families);
                 for (const Step& ls : new_vertices) pair(ds, ls, ls.b, rs, changes.families);
             }
@@ -639,6 +643,10 @@ class TypeB3 {
             for (const Step& ls : ds.low().steps()) {
                 const bool midpoint = ls.oblique >= 0 && low.step_starts.count(ls.a) == 0;
                 const bool vertex = ls.b >= 0 && !low.vertex_changed(ls.b);
+                if (changes.stats) {
+                    ++changes.scanned_steps;
+                    changes.pair_attempts += (size_t(midpoint) + size_t(vertex)) * changed_right.size();
+                }
                 for (const Step& rs : changed_right) {
                     if (midpoint) pair(ds, ls, -1, rs, changes.families);
                     if (vertex) pair(ds, ls, ls.b, rs, changes.families);
