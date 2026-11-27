@@ -80,7 +80,8 @@ class EventMap {
     // ("binary search on V(v) with query eta(v)", Lemma 12): the boundary of V(p) is sorted
     // by angle around p, so the segment the ray leaves through is found by binary search.
     // The ray turns counterclockwise as theta grows, so a ray through a vertex of V(p) is
-    // resolved to the segment counterclockwise after it.
+    // resolved to the segment counterclockwise after it. Returns -1 when the ray leaves P at p
+    // at once (it points outside the interior angle at p).
     int edge_hit_after(int p, const Angle& th, Dir d) const {
         const auto W = world_axis(th.quadrant(), d);
         const FieldValue dx = value_at(W.first, th.t), dy = value_at(W.second, th.t);
@@ -105,7 +106,7 @@ class EventMap {
             if (beyond(mid)) hi = mid;
             else lo = mid + 1;
         }
-        if (lo == 0 || lo == ch.size()) throw std::logic_error("choi: ray from a vertex leaves its visibility polygon's wedge");
+        if (lo == 0 || lo == ch.size()) return -1;
         const int e = chain_edge(ch[lo - 1], ch[lo]);
         if (e < 0) throw std::logic_error("choi: ray from a vertex leaves through a window");
         return e;

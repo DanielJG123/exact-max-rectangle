@@ -46,6 +46,9 @@ static void accumulate(choi::MaintainedStaircase::Stats& total, const choi::Main
     total.hinge_by_visibility += st.hinge_by_visibility;
     total.hinge_by_ray_shooting += st.hinge_by_ray_shooting;
     total.relabelled += st.relabelled;
+    total.coincident += st.coincident;
+    total.oblique_corrected += st.oblique_corrected;
+    total.hinge_ray_outside += st.hinge_ray_outside;
 }
 
 static std::string show(const catalogue::Signature& s) {
@@ -263,6 +266,8 @@ int main(int argc, char** argv) {
     std::cout << "foot hinge edges queried: binary search on V(v) " << total.hinge_by_visibility
               << ", ray shooting from a foot " << total.hinge_by_ray_shooting << "\n";
     std::cout << "tree order labels relabelled: " << total.relabelled << "\n";
+    std::cout << "coincident candidates " << total.coincident << ", oblique edges corrected just after an event "
+              << total.oblique_corrected << ", hinge rays leaving P at once " << total.hinge_ray_outside << "\n";
     std::cout << "Lemma 6 (larger polygons): edges leaving a step by a step event: " << lemma6_as_proof
               << " as in its proof (shrinking to a hinge), " << lemma6_with_vertex
               << " together with an endpoint vertex; " << lemma6_foot

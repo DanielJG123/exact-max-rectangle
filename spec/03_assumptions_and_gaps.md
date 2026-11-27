@@ -22,8 +22,8 @@
 
 Under D1(a) each of these becomes a run-time check that fails loudly.
 
-A4 is checked by the maintained staircase (2026-11-27; evidence in 3.6, "Coincident
-events").
+A4 is not needed by the maintained staircase: coincident events are processed one by one
+and give the same staircase in any order (2026-11-27; 3.6, "Coincident events").
 
 ## 3.3 Gaps: places where the paper is silent or terse
 
@@ -340,36 +340,72 @@ observed here, not proved. Lemma 7 measured, maximum per rotation:
 - events: at most 0.16 n^2, falling as n grows (0.07 at n = 28);
 - ray events: at most 1.3 n.
 
-**Coincident events (A4, decision D1(a)).** The queue used to break ties at one orientation
-by source and index, silently. The paper's general position (no three vertices collinear)
-does not prevent two independent events of one staircase from coinciding:
-- by symmetry, a merge can fall on a ray event;
-- the hinge (eta-bar(u)_x, delta-bar(u)_y) can pass exactly through a vertex. Then
-  delta(eta-bar(u)) and eta(delta-bar(u)) meet it at the same instant, and the feet are
-  not vertices, so A2 does not exclude it.
+**Coincident events: handled as the paper processes events, one by one (revised
+2026-11-27).** The paper's general position (no three vertices collinear) does not prevent
+several events of one staircase from falling at one orientation:
+- a step's hinge (a_x, b_y) passes exactly through a vertex v whenever the angle a v b is
+  a right angle. Right angles are common, e.g. in orthogonal polygons, and A2 does not
+  exclude them. The same holds for the single step's hinge, built from the feet;
+- symmetry: in a centrally symmetric polygon the hinge of u's single step passes through
+  -u once per rotation, and a merge can fall on a ray event.
 
-Processed in queue order, such a pair can give a wrong staircase. Example: a centrally
-symmetric polygon, vertex 9 = -u. The first change removes the step that owns the second
-candidate, so the second is never even popped. Both cases are now rejected with
-DegenerateInput:
-- a candidate popped at the orientation of a change already made;
-- a step removed by a change while its own candidate is due at that orientation.
+The paper processes "the events in the queue one by one in the order of priority". That is
+correct for ties if every update writes the staircase as it is just after the event
+orientation, decided from the geometry: Bae et al.'s rotating staircases, which Section
+4.2 adopts, are functions of theta. Read that way, applying an event again changes nothing,
+and the candidates at one orientation can be processed in any order.
 
-Candidates that meet by construction are not affected. A step created by a change skips
-candidates at its own creation angle. A hinge event is processed before the L(u, e) entry
-of the same instant (above), and it replaces the step that owns that entry.
+Our first reading did not do this, so ties gave wrong staircases (or, under a later
+check, were rejected as degenerate):
+1. The update rules gave a new step the oblique edge of a step it replaced. At a
+   coincidence that edge may have shrunk to a point at that instant, or the new step's
+   oblique segment may lie on an edge at the vertex just added.
+2. A step created at orientation theta skipped the candidates at theta, so the other
+   events of the same instant never reached it.
+3. The handlers tested their conditions at theta itself, where a coincidence makes them
+   ambiguous, and some toggled state (a hinge event flipped the step's type).
+
+Reading now used (`maintained_staircase.hpp`):
+- Every handler applies its change only if it is true just after theta, by exact one-sided
+  signs:
+  - a merge, if b is left of a;
+  - a split or an added tip (from C(a, b), V(b), L(u, e)), if the vertex is strictly
+    inside the step's region and not on the staircase yet;
+  - a tip leaving, if it is past the foot's ray;
+  - a hinge event, setting the type the step has just after theta.
+- A new step's oblique edge is chosen among the rule's edge and the edges at the vertex
+  the event adds. The step takes the one whose oblique segment is there just after theta:
+  the edge runs down to the right, spans the step (from below a to left of b), and has
+  the hinge strictly outside it.
+- Steps created at theta also take the candidates at theta (except while the initial
+  staircase is built, just after the start).
+- A ray from a step's vertex or foot that leaves P at once hits no edge; that happens only
+  in a step about to be replaced at the same instant.
+- A guard stops a loop if candidates at one orientation do not settle; it has not fired.
 
 Evidence:
-- the general-position corpora never trigger the check (default and stress runs of
-  `test_maintained_staircase`, 0 failures);
-- on 24 centrally symmetric polygons (`test_coincident_events`, in the suite), 48
-  rotations equal the definition between every two events and 56 are rejected. There is
-  no wrong staircase and no other error. Before the check, 28 of these rotations ended
-  with a wrong staircase, some surfacing later as an internal error at a ray event.
+- General-position corpora: unchanged in every count (default run 1,911 events, stress run
+  2,851, 0 failures). There are 0 oblique corrections and 0 rays leaving P at once, so the
+  rules' own choices stand there. The 936 and 1,113 candidates popped at an orientation
+  where the staircase had just changed are steps re-checking the event that created them,
+  and they are dropped.
+- `test_coincident_events` (in the suite, 24 seeds; also run with 100):
+  - centrally symmetric polygons: 452 rotations, 4,696 coincident candidates;
+  - orthogonal polygons (all right angles, rotated off the axes, no three vertices
+    collinear): 399 rotations, 4,687 coincident candidates;
+  - every rotation equals the definition between every two events. None is rejected or
+    wrong, and there are no other errors.
 
-The check covers coincidences within one staircase. The double staircase meets a
-structural coincidence of its own: the two staircases share delta-bar(u), so a ray event
-of delta(u) changes both. It is not checked across the two staircases.
+  Under the first reading, 28 of the 104 symmetric rotations of the 24-seed run were wrong.
+  Under the rejection check that followed it, 56 were rejected.
+
+Cost: the extra checks are O(1) exact signs per handled candidate. Re-checking candidates at
+a step's creation angle adds pops (the default run takes 75 s instead of 62 s), and the
+bounds are unchanged.
+
+The double staircase shares delta-bar(u) between its two staircases, so a ray event of
+delta(u) changes both at one orientation. Each staircase processes its own events as
+above, and `test_double_staircase` checks both against the definition.
 
 ## 3.7 Step 5: the double staircase (Section 4.3), readings and evidence (2026-11-27)
 

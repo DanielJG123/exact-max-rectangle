@@ -67,6 +67,9 @@ class MaintainedStaircase {
         long steps_built_at_ray_events = 0;
         long hinge_by_visibility = 0, hinge_by_ray_shooting = 0;  // hinge edge queries
         long relabelled = 0;                                     // order labels changed
+        long oblique_corrected = 0;  // a rule's oblique edge that is not there just after the event
+        long hinge_ray_outside = 0;  // a hinge query whose ray leaves P at once (coincident events only)
+        long coincident = 0;         // candidates popped at the orientation of a change already made
     };
 
     // The orientations (start, end) over which S_theta(u) is defined.
@@ -97,6 +100,7 @@ class MaintainedStaircase {
         std::vector<Step> init;
         for (const auto& s : S0.steps) init.push_back({s.a, s.b, s.oblique});
         replace({}, init);
+        started_ = true;
         schedule_ray(RayEta, nullptr);
         schedule_ray(RayDelta, nullptr);
     }
@@ -115,7 +119,8 @@ class MaintainedStaircase {
     const Stats& stats() const { return stats_; }
     // Orientations at which the staircase changed.
     const std::vector<Angle>& events() const { return events_; }
-    // Source (Src) of the last change. One change at most happens per orientation.
+    // Source (Src) of the last change. (Under general position one change happens per
+    // orientation; coincident events can make several.)
     int last_change_source() const { return last_src_; }
     std::vector<Step> steps() const {
         std::vector<Step> out;
@@ -139,18 +144,13 @@ class MaintainedStaircase {
         if (!peek()) return false;
         const QEntry e = *Q_.begin();
         Q_.erase(Q_.begin());
+        same_angle_ = e.c.th == now_ ? same_angle_ + 1 : 0;
+        if (same_angle_ > 50 + 10 * n_) unexpected("candidates at one orientation do not settle");
         now_ = e.c.th;
-        // A candidate at the orientation of a change already made: two events coincide (spec/03,
-        // A4), and the result would depend on which is processed first. The paper's general
-        // position does not exclude this (it can happen when a hinge passes through a vertex,
-        // or by symmetry); its event handling assumes it away. Under decision D1(a) the input is
-        // rejected. Candidates that meet by construction never get here: a step created by a
-        // change skips candidates at its own creation angle, and a hinge event, which comes
-        // first, replaces the step whose L(u, e) entry falls at the same instant.
-        if (!events_.empty() && events_.back() == now_)
-            throw prs::DegenerateInput("maintained staircase of u = " + std::to_string(u_) + ": " +
-                                       src_name(e.c.src) + " candidate at the orientation of a " + src_name(last_src_) +
-                                       " change (" + std::to_string(now_.approx()) + ")");
+        // Coincident events (spec/03 3.6): several candidates at one orientation, e.g. when a
+        // hinge passes exactly through a vertex. They are processed one by one like any others;
+        // each handler writes the staircase as it is just after now, so the order does not matter.
+        if (!events_.empty() && events_.back() == now_) ++stats_.coincident;
         bool changed;
         try {
             if (e.owner) {
@@ -353,8 +353,13 @@ class MaintainedStaircase {
             ++stats_.hinge_by_ray_shooting;
             out.push_back(foot_ray_edge(ref, true));
         }
-        if (out[0] == out[1]) out.pop_back();
-        return out;
+        // A ray that leaves P at once hits no edge. That happens only in a step that another
+        // candidate at the same orientation is about to replace (coincident events).
+        std::vector<int> edges;
+        for (int e : out)
+            if (e >= 0 && std::find(edges.begin(), edges.end(), e) == edges.end()) edges.push_back(e);
+        stats_.hinge_ray_outside += static_cast<long>(std::count(out.begin(), out.end(), -1));
+        return edges;
     }
     // The edge hit just after ref by eta(delta-bar(u)) (from_down) or by delta(eta-bar(u)).
     // It stays the same until the next entry of L(u, e) for the edge e holding that foot, or
@@ -381,10 +386,10 @@ class MaintainedStaircase {
         const prs::Point src = from_down ? world_of(eval(U.X), fv, q, t) : world_of(fv, eval(U.Y), q, t);
         const auto W = world_axis(q, from_down ? Dir::MinusX : Dir::MinusY);
         const prs::Hit h = M_.ray_shooter().shoot(src, prs::Point(eval(W.first), eval(W.second)));
-        if (h.kind != prs::Hit::Edge || sgn(h.t) <= 0)
+        if (h.kind != prs::Hit::Edge)
             unexpected(std::string(from_down ? "eta(delta-bar(u))" : "delta(eta-bar(u))") +
                        " does not leave through the relative interior of an edge");
-        return h.index;
+        return sgn(h.t) > 0 ? h.index : -1;  // -1: it leaves P at once (see hinge_edges)
     }
     // Orientations at which the hinge of x lies on one of the edges (cubic or quartic in t).
     void build_hinge(Node* x, const std::vector<int>& edges) {
@@ -428,6 +433,10 @@ class MaintainedStaircase {
     }
 
     void schedule(Node* x, const Cand* after) {
+        // A step created by a change at now also takes the candidates at now (not before the
+        // rotation has started: the initial staircase is built just after the start).
+        const Cand at_now{now_, -1, -1};
+        if (!after && started_) after = &at_now;
         if (x->has_ev) {
             Q_.erase(x->ev);
             x->has_ev = false;
@@ -477,12 +486,6 @@ class MaintainedStaircase {
         Node* before = old.empty() ? nullptr : pred(old.front());
         Node* after = old.empty() ? nullptr : succ(old.back());
         for (Node* x : old) {
-            // A step removed by a change while its own candidate is due at the same orientation:
-            // two events coincide, as in process_next.
-            if (x->has_ev && x->ev->c.th == now_)
-                throw prs::DegenerateInput("maintained staircase of u = " + std::to_string(u_) + ": " +
-                                           src_name(x->ev->c.src) + " candidate of a step removed at its orientation (" +
-                                           std::to_string(now_.approx()) + ")");
             if (x->has_ev) Q_.erase(x->ev);
             for (int w : {x->a, x->b})
                 if (w >= 0) --ext_count_[static_cast<size_t>(w)];
@@ -492,7 +495,9 @@ class MaintainedStaircase {
         std::vector<Node*> made;
         Node* prev = before;
         for (const Step& s : fresh) {
-            Node* x = new Node{s.a, s.b, s.oblique, 0, Q_.end(), false, {}};
+            const int o = s.oblique >= 0 && !oblique_after(s.a, s.b, s.oblique) ? -1 : s.oblique;
+            if (o != s.oblique) ++stats_.oblique_corrected;
+            Node* x = new Node{s.a, s.b, o, 0, Q_.end(), false, {}};
             try {
                 stats_.relabelled += insert_labelled(T_, prev, after, x);
             } catch (const std::length_error& e) {
@@ -506,6 +511,32 @@ class MaintainedStaircase {
         for (Node* x : made) schedule(x, nullptr);
     }
 
+    // The oblique edge of a new step (a, b) just after now: the first of the candidates (the
+    // rule's edge first, then edges at a vertex the event adds) that is there, or -1. In
+    // general position the rule's edge is always the answer; the others matter when events
+    // coincide.
+    int pick_oblique(int a, int b, std::initializer_list<int> candidates) const {
+        for (int e : candidates)
+            if (e >= 0 && oblique_after(a, b, e)) return e;
+        return -1;
+    }
+    // Step (a, b) has an oblique segment on edge e just after now: its hinge (a_x, b_y) lies
+    // strictly beyond the line of e, on the side away from P's interior (P is counterclockwise,
+    // so the interior is left of e). Exact one-sided sign at now.
+    // The oblique segment runs on e from below a (delta-bar(a)) to left of b (eta-bar(b)), so e
+    // must also run down to the right and span both: e_1x <= a_x <= e_2x and e_2y <= b_y <= e_1y.
+    bool oblique_after(int a, int b, int e) const {
+        if (!down_right_after(e)) return false;
+        const int q = now_.quadrant();
+        const Frac X = coord(a, true, q), Y = coord(b, false, q);
+        const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
+        // corner_on_line = X.D * Y.D * cross(E2 - E1, H - E1).
+        const int s = sign_after(corner_on_line(X, Y, E1, E2), now_.t) * sign_after(X.D, now_.t) * sign_after(Y.D, now_.t);
+        if (s >= 0) return false;
+        const auto& t = now_.t;
+        return sign_after(frac_sub(X, frac(E1.X)), t) >= 0 && sign_after(frac_sub(frac(E2.X), X), t) >= 0 &&
+               sign_after(frac_sub(Y, frac(E2.Y)), t) >= 0 && sign_after(frac_sub(frac(E1.Y), Y), t) >= 0;
+    }
     // Reschedule the first or last step after a foot changed edge.
     void refresh(Node* x) { replace({x}, {Step{x->a, x->b, x->o}}); }
 
@@ -515,92 +546,104 @@ class MaintainedStaircase {
                                std::to_string(now_.approx()) + ": " + why);
     }
 
+    // Every step event is applied only if its change is true of the staircase just after now,
+    // decided by exact one-sided signs, and it writes that state. Applying it again changes
+    // nothing. So candidates at one orientation can be processed one by one in any order (the
+    // paper's "one by one in the order of priority"), which matters when events coincide, as
+    // when a hinge passes exactly through a vertex (spec/03 3.6).
     bool handle_step_event(Node* x, const Cand& c) {
         switch (c.src) {
-            case Merge: {  // delta(a) meets b: (a, b) and (b, c) merge into (a, c)
+            case Merge: {  // delta(a) meets b: (a, b) and (b, c) merge into (a, c) once b is left of a
                 Node* y = succ(x);
                 if (!y) unexpected("merge without a next step");
-                replace({x, y}, {Step{x->a, y->b, y->o}});
+                if (x_after(x->b, x->a) >= 0) return false;
+                replace({x, y}, {Step{x->a, y->b, pick_oblique(x->a, y->b, {y->o, x->o})}});
                 return true;
             }
             case CList: {
                 const auto& e = M_.C(x->a, x->b)[static_cast<size_t>(c.idx)];
-                if (e.vertex >= 0) return on_horizontal(x, e.vertex) && split(x, e.vertex);
+                if (e.vertex >= 0) return inside_after(x, e.vertex) && split(x, e.vertex);
                 return hinge_cross(x, e.edge);
             }
             case Hinge: return hinge_cross(x, x->hinge[static_cast<size_t>(c.idx)].edge);
-            case VSplit: {  // eta(b) meets v on the first step: a split if v is right of the left foot
+            case VSplit: {  // eta(b) meets v on the first step
                 const int v = M_.met_leftward(x->b)[static_cast<size_t>(c.idx)].v;
-                return on_horizontal(x, v) && split(x, v);
+                return inside_after(x, v) && split(x, v);
             }
-            case VDelta: {  // delta(a) meets w on the last step
+            case VDelta: {  // delta(a) meets w on the last step: never a change (spec/03 3.6)
                 const int w = M_.met_downward(x->a)[static_cast<size_t>(c.idx)].v;
-                if (x->o >= 0 && (w == x->o || w == P_.next(x->o))) return false;  // the hinge event
-                const LocalValue W = position(w), A = position(x->a);
-                const FieldValue bottom = x->o < 0 ? position(D).y : line_y_at(x->o, A.x);
-                if (sgn(W.y - A.y) < 0 && sgn(W.y - bottom) > 0) unexpected("delta(a) meets a vertex inside the last step");
+                if (inside_after(x, w)) unexpected("delta(a) meets a vertex inside the last step");
                 return false;
             }
             case LLeft: {  // delta(eta-bar(u)) meets t
-                const auto& e = M_.L_left(u_, le_)[static_cast<size_t>(c.idx)];
-                const int t = e.t;
-                if (x->b == t) {  // the upper tip t disappears
+                const int t = M_.L_left(u_, le_)[static_cast<size_t>(c.idx)].t;
+                if (x->b == t) {  // the first tip leaves once it is left of the foot
+                    if (x_after(t, L) >= 0) return false;
                     Node* y = succ(x);
-                    replace({x, y}, {Step{L, y->b, y->o}});
+                    replace({x, y}, {Step{L, y->b, pick_oblique(L, y->b, {y->o, x->o})}});
                     return true;
                 }
-                // t is the lower end of the foot's edge, which is vertical now: unless t is the
-                // first tip (handled above), this is the hinge event of the first step.
-                if (t == P_.next(le_)) return false;
-                const LocalValue Tv = position(t), Lv = position(L);
-                const FieldValue bottom = x->o < 0 ? position(x->b).y : line_y_at(x->o, Lv.x);
-                if (!(sgn(Tv.y - Lv.y) < 0 && sgn(Tv.y - bottom) >= 0)) return false;
+                if (!inside_after(x, t)) return false;
                 // t appears, possibly with its incoming edge as the oblique segment of (L, t).
                 const int in = P_.prev(t);
-                replace({x}, {Step{L, t, down_right_after(in) ? in : -1}, Step{t, x->b, x->o}});
+                replace({x}, {Step{L, t, pick_oblique(L, t, {in, x->o})}, Step{t, x->b, pick_oblique(t, x->b, {x->o, t})}});
                 return true;
             }
             case LDown: {  // eta(delta-bar(u)) meets t
-                const auto& e = M_.L_down(u_, de_)[static_cast<size_t>(c.idx)];
-                const int t = e.t;
-                if (x->a == t) {  // the lower tip t disappears
+                const int t = M_.L_down(u_, de_)[static_cast<size_t>(c.idx)].t;
+                if (x->a == t) {  // the last tip leaves once it is below the foot
+                    if (y_after(t, D) >= 0) return false;
                     Node* y = pred(x);
-                    replace({y, x}, {Step{y->a, D, y->o}});
+                    replace({y, x}, {Step{y->a, D, pick_oblique(y->a, D, {y->o, x->o})}});
                     return true;
                 }
-                const LocalValue Tv = position(t), Dv = position(D);
-                const FieldValue left = x->o < 0 ? position(x->a).x : line_x_at(x->o, Dv.y);
-                if (!(sgn(Tv.x - Dv.x) < 0 && sgn(Tv.x - left) >= 0)) return false;
-                return split(x, t);
+                return inside_after(x, t) && split(x, t);
             }
         }
         unexpected("unknown step event");
     }
 
-    // v (on the line of eta(b)) lies on the horizontal segment of step x: between eta-bar(b)
-    // (on the oblique segment, type B) or the hinge (type A) and b.
-    bool on_horizontal(const Node* x, int v) const {
-        const LocalValue V = position(v), B = position(x->b);
-        const FieldValue left = x->o < 0 ? position(x->a).x : line_x_at(x->o, B.y);
-        return sgn(V.x - left) >= 0 && sgn(V.x - B.x) < 0;
+    // ---- signs just after now ----
+    static Frac frac_sub(const Frac& a, const Frac& b) { return {a.N * b.D - b.N * a.D, a.D * b.D}; }
+    int x_after(int v, int w) const {
+        const int q = now_.quadrant();
+        return sign_after(frac_sub(coord(v, true, q), coord(w, true, q)), now_.t);
     }
-    // eta(b) meets v inside step (a, b): (a, v) keeps the oblique segment, (v, b) gets v's
-    // outgoing edge if it runs down to the right.
+    int y_after(int v, int w) const {
+        const int q = now_.quadrant();
+        return sign_after(frac_sub(coord(v, false, q), coord(w, false, q)), now_.t);
+    }
+    // Side of the extremal point w (vertex, L or D) of the line of edge e just after now: > 0 on
+    // the side of P's interior (P is counterclockwise).
+    int side_after(int e, int w) const {
+        const int q = now_.quadrant();
+        const Frac X = coord(w, true, q), Y = coord(w, false, q);
+        const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
+        return sign_after(corner_on_line(X, Y, E1, E2), now_.t) * sign_after(X.D, now_.t) * sign_after(Y.D, now_.t);
+    }
+    // Vertex v lies strictly inside the region of step x just after now: right of a (and on
+    // the inner side of the oblique edge for a type (B) step), left of b, between their
+    // heights, and not on the staircase already. Such a vertex becomes a tip.
+    bool inside_after(const Node* x, int v) const {
+        if (v == x->a || v == x->b || is_extremal(v)) return false;
+        if (!(x_after(v, x->a) > 0 && x_after(v, x->b) < 0 && y_after(v, x->a) < 0 && y_after(v, x->b) > 0))
+            return false;
+        // An endpoint of the oblique edge lies on its line at every orientation: it is on the
+        // staircase's oblique segment, the boundary of the region.
+        return x->o < 0 || v == x->o || v == P_.next(x->o) || side_after(x->o, v) > 0;
+    }
+    // A vertex v inside step (a, b): (a, v) keeps the oblique segment, (v, b) gets v's outgoing
+    // edge if it runs down to the right (replace keeps an oblique edge only if it is there).
     bool split(Node* x, int v) {
-        replace({x}, {Step{x->a, v, x->o}, Step{v, x->b, down_right_after(v) ? v : -1}});
+        replace({x}, {Step{x->a, v, pick_oblique(x->a, v, {x->o, P_.prev(v)})}, Step{v, x->b, pick_oblique(v, x->b, {v, x->o})}});
         return true;
     }
-    // The hinge of x crosses edge e: type (A) -> (B) with e, or (B) with e -> (A).
+    // The hinge of x reaches edge e: the step takes the type it has just after now.
     bool hinge_cross(Node* x, int e) {
-        if (x->o < 0) {
-            replace({x}, {Step{x->a, x->b, e}});
-            return true;
-        }
-        if (x->o == e) {
-            replace({x}, {Step{x->a, x->b, -1}});
-            return true;
-        }
-        return false;
+        const int o = oblique_after(x->a, x->b, e) ? e : (x->o == e ? -1 : x->o);
+        if (o == x->o) return false;
+        replace({x}, {Step{x->a, x->b, o}});
+        return true;
     }
 
     bool handle_ray_event(const Cand& c) {
@@ -738,6 +781,8 @@ class MaintainedStaircase {
     Stats stats_;
     std::vector<Angle> events_;
     int last_src_ = 0;  // source of the last change
+    bool started_ = false;  // the initial staircase is built
+    long same_angle_ = 0;   // candidates popped at the current orientation so far
     std::vector<int> ext_count_;  // steps having each vertex as an end
     mutable const Angle* eval_ = nullptr;  // orientation for queries other than now
 };
