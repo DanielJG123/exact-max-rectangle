@@ -110,7 +110,7 @@ inline Frac reduced(const Frac& f) {
 enum class StaircaseSide { Low, Right };
 
 struct FamilyAnchor {
-    enum class Kind { Step, Vertex };
+    enum class Kind { Step, Vertex, LastStep };
     StaircaseSide side;
     Kind kind;
     int index;  // step's starting endpoint, or polygon vertex
@@ -128,6 +128,10 @@ inline FamilyAnchor vertex_anchor(StaircaseSide side, int vertex) {
     return {side, FamilyAnchor::Kind::Vertex, vertex};
 }
 
+inline FamilyAnchor last_step_anchor(StaircaseSide side) {
+    return {side, FamilyAnchor::Kind::LastStep, Step::down_foot};
+}
+
 struct Family {
     std::vector<int> id;                                   // identity: type, contacts, edges
     std::function<std::array<Frac, 4>(int)> rect;          // left, bottom, right, top in chart c
@@ -139,6 +143,14 @@ struct FamilyChanges {
     std::vector<FamilyAnchor> invalidated;
     std::vector<Family> families;
 };
+
+template <class Predicate>
+bool any_step_changed(const MaintainedStaircase& S, const Predicate& predicate) {
+    const auto& removed = S.removed_steps();
+    const auto& added = S.added_steps();
+    return std::any_of(removed.begin(), removed.end(), predicate) ||
+           std::any_of(added.begin(), added.end(), predicate);
+}
 
 // Steps are identified by their starting endpoint. The sign of the net change to a vertex's
 // incoming step says whether the vertex joined or left the staircase at this angle.

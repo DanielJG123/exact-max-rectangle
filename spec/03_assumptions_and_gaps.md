@@ -958,3 +958,19 @@ orientations in O(log n).
 The default `test_type_b3` compares the two modes exactly on 14 rotations and matches
 all 20 brute-force maxima. Suppressing new vertex-corner pairs gives five exact
 disagreements and misses one brute-force maximum.
+
+### C
+
+Every family depends on the last step of the right staircase. Otherwise, C1 to C3 on
+the low staircase are regenerated only for changed oblique steps and extremal vertices.
+For C3 with the right bottom contact, a low step changing at that contact's height or a
+popped alignment with a low extremal vertex can change which low step supplies the oblique
+edge. The conditions of 3.12 are unchanged.
+
+A change to the last right step can require O(n) family registrations. Section 5.1
+delegates some of these to other rotations. Handling all of them with u on top gives
+O(n^3 log n) per top contact as an upper bound, with O(n) active candidates.
+
+On the three default polygons, the exact modes agree across 22 rotations, and all 61
+reported configurations pass the independent feasibility check. Ignoring changes to the
+last right step produces exact disagreements and false rectangles (44 failed checks).

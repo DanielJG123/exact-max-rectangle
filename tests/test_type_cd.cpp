@@ -5,6 +5,7 @@
 // sides, u on the closed top side (it reaches a corner at the end of an interval), the area equal to (R - L)(T - B) / (1 + t^2), and no
 // edge of P meeting the open rectangle. This catches false rectangles; it cannot show that
 // none is missing.
+#include "compare_family_maxima.hpp"
 #include "choi/mirror.hpp"
 #include "choi/type_cd.hpp"
 #include "polygons.hpp"
@@ -91,6 +92,7 @@ static void verify(const prs::SimplePolygon& P, int u, const choi::LocalMaxF& m,
 
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
+    const std::string only_type = argc > 2 ? argv[2] : "";
     const auto t0 = std::chrono::steady_clock::now();
     std::map<int, long> count;  // id[0] -> local maxima checked
     long n = 0, rotations = 0;
@@ -104,20 +106,25 @@ int main(int argc, char** argv) {
                 if (!Q->is_reflex(u) || !choi::DoubleStaircase::tangent_range(*Q, u)) continue;
                 const std::string where = "polygon " + std::to_string(s) + (Q == &P ? "" : " (mirror)") + " u " + std::to_string(u);
                 ++rotations;
-                try {
-                    const choi::TypeC C(M, u);
-                    for (const auto& m : C.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];
-                } catch (const std::exception& e) {
-                    check(false, where + " type C: " + e.what());
+                if (only_type.empty() || only_type == "C") {
+                    try {
+                        const choi::TypeC C(M, u);
+                        const choi::TypeC recomputed(M, u, /*recompute=*/true);
+                        check(same_family_maxima(C.maxima(), recomputed.maxima(), [](const auto& m) { return m.id; }),
+                              where + ": incremental and recomputed C maxima differ");
+                        for (const auto& m : C.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];
+                    } catch (const std::exception& e) {
+                        check(false, where + " type C: " + e.what());
+                    }
                 }
                 if (Q != &P) continue;
-                try {
+                if (only_type.empty() || only_type == "D") try {
                     const choi::TypeD D(M, u);
                     for (const auto& m : D.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];
                 } catch (const std::exception& e) {
                     check(false, where + " type D: " + e.what());
                 }
-                try {
+                if (only_type.empty() || only_type == "E") try {
                     const choi::TypeE E(M, u);
                     for (const auto& m : E.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];
                 } catch (const std::exception& e) {
