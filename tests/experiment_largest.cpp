@@ -8,17 +8,45 @@
 #include "choi/largest.hpp"
 #include "notched_ring.hpp"
 
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
+#include <optional>
 
 static void run(const std::string& name, const prs_test::Ring& ring) {
     std::printf("POLYGON %s\nRING", name.c_str());
     for (const auto& [x, y] : ring) std::printf(" %.17g %.17g", x, y);
     std::printf("\n");
     std::fflush(stdout);
+    // CHOI_LARGEST_MODE: unset, BEST per type (largest_by_type); "fast", LARGEST only
+    // (largest(), pruned, spec/08); "check", both, and the largest values must be equal.
+    static const std::string mode = std::getenv("CHOI_LARGEST_MODE") ? std::getenv("CHOI_LARGEST_MODE") : "";
     try {
         const prs::SimplePolygon P(ring);
-        for (const auto& [type, area] : choi::largest_by_type(P)) std::printf("BEST %s %.17g\n", type.c_str(), area.approx());
+        std::optional<choi::RealRoot> full;
+        if (mode != "fast") {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (const auto& [type, area] : choi::largest_by_type(P)) {
+                std::printf("BEST %s %.17g\n", type.c_str(), area.approx());
+                if (!full || area > *full) full = area;
+            }
+            if (!mode.empty())
+                std::fprintf(stderr, "%s: by type %.2f s\n", name.c_str(),
+                             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        }
+        if (!mode.empty()) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto L = choi::largest(P);
+            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            if (L) std::printf("LARGEST %s %.17g\n", L->type.c_str(), L->area.approx());
+            std::fprintf(stderr, "%s: largest %.2f s (F evaluated %ld, pruned %ld)\n", name.c_str(), secs, L ? L->f_evaluated : 0L,
+                         L ? L->f_pruned : 0L);
+            if (mode == "check") {
+                const bool same = full.has_value() == L.has_value() && (!full || *full == L->area);
+                std::printf("CHECK %s\n", same ? "same" : "DIFFERENT");
+            }
+        }
     } catch (const std::exception& e) {
         std::printf("ERROR %s\n", e.what());
     }

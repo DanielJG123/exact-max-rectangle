@@ -38,6 +38,7 @@
 #include "prs/ray_shooter.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <map>
 #include <optional>
@@ -368,15 +369,26 @@ class TypeF {
 
     // Maximal configurations (Theta_Z, feasible) and BCs with a cc on an end vertex
     // (feasible) of Z over the full turn.
-    std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr) const {
+    // above: if given, candidates whose area does not exceed it are dropped before their
+    // feasibility is tested (pruned mode, spec/08): the area comparison is filtered and cheap,
+    // feasibility is not.
+    std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr, const RealRoot* above = nullptr) const {
         std::vector<FCandidate> out;
         auto valid = [&](int q, const RealRoot& t) {
             const SweepTimer timer(stats ? &stats->sign_seconds : nullptr);
             if (stats) ++stats->evaluations;
             return feasible(Z, q, t) && active(Z, q, t);
         };
+        std::optional<FieldValue> above_sq;
+        if (above) above_sq = FieldValue::generator(*above) * FieldValue::generator(*above);
         for (int q = 0; q < 4; ++q) {
+            // Pruned mode: skip the chart if no rectangle of Z oriented in it can beat *above.
+            if (above_sq && sgn(FieldValue(chart_bound_sq(Z, q)) - *above_sq) < 0) continue;
             const Frac A = area(Z, q);
+            auto too_small = [&](const RealRoot& t) {
+                if (!above || sign_at(A.D, t) == 0) return false;
+                return !value_at(A, t).exceeds(*above);
+            };
             const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
             std::vector<RealRoot> g_roots;  // isolated once, for sign_before
             if (!g.empty()) g_roots = RealRoot::real_roots(g);
@@ -384,12 +396,12 @@ class TypeF {
                 for (const auto& x : roots_in_quadrant(g, q)) {
                     if (x.t == RealRoot(Rational(0))) continue;  // a chart boundary: measure zero
                     if (!(sign_before(g, x.t, g_roots) > 0 && sign_after(g, x.t) < 0)) continue;
-                    if (!valid(q, x.t)) continue;
+                    if (too_small(x.t) || !valid(q, x.t)) continue;
                     out.push_back({Z, x, value_at(A, x.t).to_root(), false});
                 }
             for (const Poly& p : bc_polys(Z, q))
                 for (const auto& x : isolate_condition_angles(p, q, stats)) {
-                    if (!valid(q, x.t)) continue;
+                    if (too_small(x.t) || !valid(q, x.t)) continue;
                     out.push_back({Z, x, value_at(A, x.t).to_root(), true});
                 }
         }
@@ -407,6 +419,7 @@ class TypeF {
     // --- the events ----------------------------------------------------------------
     struct Stats {
         long case1_candidates = 0, case1_events = 0, case2_candidates = 0, case2_events = 0, shots = 0, ds = 0;
+        long evaluated = 0, pruned = 0;  // run(stats, lower): DSs evaluated, and skipped by their area bound
         // Feasibility at the candidate orientations: checks, ray shots, triangles crossed by
         // those shots (total and largest), and disagreements with feasible_by_scan (cross-check).
         long feasibility_checks = 0, feasibility_shots = 0, feasibility_faces = 0, feasibility_max_faces = 0,
@@ -472,7 +485,12 @@ class TypeF {
         return v;
     }
 
-    std::vector<FCandidate> run(SweepStats* stats = nullptr) {
+    // lower: if given, only candidates that can beat it matter (largest(), spec/08). DSs whose
+    // area bound (area_bound_sq) is below the running best are skipped; the running best
+    // starts at *lower and rises with every feasible candidate found. The candidates
+    // returned are then those of the DSs evaluated: the largest of them is F's largest
+    // whenever that exceeds *lower.
+    std::vector<FCandidate> run(SweepStats* stats = nullptr, const RealRoot* lower = nullptr) {
         // Leftward and rightward foot edges of every vertex.
         std::vector<Pieces> left(n_), right(n_);
         for (int u = 0; u < n_; ++u) {
@@ -628,9 +646,115 @@ class TypeF {
             }
         stats_.ds = static_cast<long>(found.size());
         std::vector<FCandidate> out;
-        for (const FDS& Z : found)
-            for (auto& c : evaluate(Z, stats)) out.push_back(std::move(c));
+        if (!lower) {
+            for (const FDS& Z : found)
+                for (auto& c : evaluate(Z, stats)) out.push_back(std::move(c));
+            return out;
+        }
+        // Best first: decreasing bound, so the running best rises early.
+        std::vector<std::pair<Rational, FDS>> order;
+        for (const FDS& Z : found) order.emplace_back(area_bound_sq(Z), Z);
+        std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        RealRoot best = *lower;
+        FieldValue best_sq = FieldValue::generator(best) * FieldValue::generator(best);
+        for (const auto& [bound, Z] : order) {
+            if (sgn(FieldValue(bound) - best_sq) < 0) {  // sorted: every later bound is smaller too
+                stats_.pruned += static_cast<long>(order.size()) - stats_.evaluated;
+                break;
+            }
+            ++stats_.evaluated;
+            for (auto& c : evaluate(Z, stats, &best)) {
+                if (c.area > best) {
+                    best = c.area;
+                    best_sq = FieldValue::generator(best) * FieldValue::generator(best);
+                }
+                out.push_back(std::move(c));
+            }
+        }
         return out;
+    }
+    // An upper bound on the squared area of every rectangle of Z oriented in chart q, theta in
+    // [q pi/2, (q + 1) pi/2], in rationals; 0 if no such rectangle has a positive width and
+    // height. The width is (TR - TL) . u(theta) and the height (TL - BL) . v(theta), with u, v
+    // the unit directions of the local axes. For a vector d, the largest d . u over the
+    // quarter turn is |d| if d's direction is in it, else the larger value at its ends (where
+    // u is an axis vector); and over the corners' edges the largest value is at endpoints.
+    // F2 also bounds the width by the bottom side (BR - BL) and the height by the right side
+    // (TR - BR).
+    Rational chart_bound_sq(const FDS& Z, int q) const {
+        static const int ax[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};  // u at q pi / 2, ...
+        // Largest squared positive extent of (points of f) - (points of e) along the axis
+        // directions from k to k + 1 quarter turns, or -1 if never positive.
+        auto extent_sq = [&](int e, int f, int k) {
+            const int* u0 = ax[((k % 4) + 4) % 4];
+            const int* u1 = ax[((k + 1) % 4 + 4) % 4];
+            Rational m = -1;
+            for (int a : {e, P_.next(e)})
+                for (int b : {f, P_.next(f)}) {
+                    const prs::Point &A = P_.vertex(a), &B = P_.vertex(b);
+                    const Rational dx = B.x - A.x, dy = B.y - A.y;
+                    const Rational p0 = dx * u0[0] + dy * u0[1], p1 = dx * u1[0] + dy * u1[1];
+                    Rational v;  // squared largest positive projection, or -1
+                    if (p0 >= 0 && p1 >= 0) v = dx * dx + dy * dy;
+                    else if (p0 > 0 || p1 > 0) v = p0 > p1 ? p0 * p0 : p1 * p1;
+                    else v = -1;
+                    if (v > m) m = v;
+                }
+            return m;
+        };
+        Rational w = extent_sq(Z.e1, Z.e2, q), h = extent_sq(Z.el, Z.e1, q + 1);  // TR - TL along u; TL - BL along v
+        if (Z.f2()) {
+            w = std::min(w, extent_sq(Z.el, Z.er, q));      // BR - BL along u
+            h = std::min(h, extent_sq(Z.er, Z.e2, q + 1));  // TR - BR along v
+        }
+        if (w < 0 || h < 0) return 0;
+        return w * h;
+    }
+    // An upper bound on the squared area of every rectangle of Z, at any orientation, in
+    // rationals. The top side joins the corners on e1 and e2, so the width is at most the
+    // largest distance between points of e1 and e2, which is attained at endpoints. Likewise
+    // the height and e1, el; for F2 also the bottom side (el, er) and the right side (e2, er).
+    Rational area_bound_sq(const FDS& Z) const {
+        auto far_sq = [&](int e, int f) {
+            Rational m = 0;
+            for (int a : {e, P_.next(e)})
+                for (int b : {f, P_.next(f)}) {
+                    const prs::Point &A = P_.vertex(a), &B = P_.vertex(b);
+                    const Rational d = (A.x - B.x) * (A.x - B.x) + (A.y - B.y) * (A.y - B.y);
+                    if (d > m) m = d;
+                }
+            return m;
+        };
+        Rational w = far_sq(Z.e1, Z.e2), h = far_sq(Z.e1, Z.el);
+        if (Z.f2()) {
+            w = std::min(w, far_sq(Z.el, Z.er));
+            h = std::min(h, far_sq(Z.e2, Z.er));
+        }
+        // Tighter: with corner c between corners a and b (c the right angle), the area is
+        // |cross(a - c, b - c)|. That is affine in each corner along its edge, so its
+        // absolute value is largest at endpoints of the three edges.
+        auto tri_sq = [&](int ec, int ea, int eb) {
+            Rational m = 0;
+            for (int c : {ec, P_.next(ec)})
+                for (int a : {ea, P_.next(ea)})
+                    for (int b : {eb, P_.next(eb)}) {
+                        const prs::Point &C = P_.vertex(c), &A = P_.vertex(a), &B = P_.vertex(b);
+                        const Rational x = (A.x - C.x) * (B.y - C.y) - (A.y - C.y) * (B.x - C.x);
+                        if (x * x > m) m = x * x;
+                    }
+            return m;
+        };
+        Rational bound = w * h;
+        bound = std::min(bound, tri_sq(Z.e1, Z.e2, Z.el));  // top-left corner between TR and BL
+        if (Z.f2()) {
+            bound = std::min(bound, tri_sq(Z.e2, Z.e1, Z.er));  // top-right
+            bound = std::min(bound, tri_sq(Z.er, Z.e2, Z.el));  // bottom-right
+            bound = std::min(bound, tri_sq(Z.el, Z.er, Z.e1));  // bottom-left
+        }
+        // Every orientation is in one of the four charts.
+        Rational charts = 0;
+        for (int q = 0; q < 4; ++q) charts = std::max(charts, chart_bound_sq(Z, q));
+        return std::min(bound, charts);
     }
     const Stats& stats() const { return stats_; }
     // Experiment: also take the DSs just after each event (CHOI_F_BOTH_SIDES=1).
