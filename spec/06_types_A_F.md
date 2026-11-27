@@ -211,7 +211,17 @@ polygons: 2 in all. Almost every F optimum here is a BC.
 **Run time.** A whole default run (8 polygons) takes over 25 minutes, so the test is
 run one polygon at a time.
 
-Corpus comparison: see below.
+**Corpus.** `experiment_largest_f` (main's `largest_by_type` plus type F) against
+ProjectMIR's recorded exact results (`tools/compare_projectmir_results.py`): 23 cases
+compared, 0 failing. All five cases whose recorded optimum is type F match to double
+precision:
+- G1-01-taper 146.01;
+- G1-02-chamfer 197.12;
+- G2-triangle64 6;
+- G2-random5-s101 24.16007555247858;
+- G2-random5-s102 7.391549297890926.
+
+The last two needed F11.
 
 ## 6.3 For spec/03
 
