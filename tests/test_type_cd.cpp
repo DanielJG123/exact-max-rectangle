@@ -125,12 +125,7 @@ int main(int argc, char** argv) {
                 if (only_type.empty() || only_type == "C") verify_type<choi::TypeC>(M, u, where + " type C", n, count);
                 if (Q != &P) continue;
                 if (only_type.empty() || only_type == "D") verify_type<choi::TypeD>(M, u, where + " type D", n, count);
-                if (only_type.empty() || only_type == "E") try {
-                    const choi::TypeE E(M, u);
-                    for (const auto& m : E.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];
-                } catch (const std::exception& e) {
-                    check(false, where + " type E: " + e.what());
-                }
+                if (only_type.empty() || only_type == "E") verify_type<choi::TypeE>(M, u, where + " type E", n, count);
             }
         }
     }

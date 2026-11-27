@@ -987,3 +987,25 @@ constant size.
 On the three default polygons, the exact modes agree on 45 maxima, all verified
 independently as rectangles in P. Ignoring first low step changes causes 23 failed
 checks, including exact mode disagreements.
+
+### E
+
+Each E family is anchored to its two staircase items: two oblique steps, or one
+oblique step and one extremal vertex. A changed item is paired with the current
+items on the other staircase. A pair touched on both sides is regenerated once.
+The corner conditions of 3.13 give the exact crossing angles from the pair itself,
+including the paper's case (2) events. They are queued locally at u.
+
+Both modes now enumerate each extremal vertex as the lower end of its incoming
+step. The previous recompute generator visited each vertex twice, which sent
+duplicate intervals to the merge routine and created artificial endpoints at
+staircase events inside feasible intervals. The old code reported 1,029 maxima on
+the three default polygons. One old-only E1 endpoint is on polygon 0 at u = 2,
+id {51, 1, 5, 14}, chart 1, t about 5.68354. The corrected modes both report 202
+maxima, verified independently as rectangles in P. All 11 rotations agree
+exactly. Suppressing pairing from changed right items breaks all 11 comparisons.
+
+There can be O(n) pair registrations per changed item and O(n^2) live pairs.
+The incremental scan and queue operations give an O(n^3 log n) upper bound per
+top contact, excluding output storage. Section 6 attains its smaller bound by
+enumerating intersecting oblique segments through routed events.

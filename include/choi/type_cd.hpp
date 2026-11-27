@@ -281,52 +281,61 @@ class TypeD {
 // E is its own mirror image.
 class TypeE {
    public:
-    TypeE(const EventMap& M, int u)
+    TypeE(const EventMap& M, int u, bool recompute = false)
         : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
               generate(ds, out);
-          }) {}
+          }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
+              update(ds, changes);
+          }, recompute) {}
     const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
 
    private:
-    static Frac fadd(const Frac& a, const Frac& b) { return {a.N * b.D + b.N * a.D, a.D * b.D}; }
     static Frac fmul(const Frac& a, const Frac& b) { return {a.N * b.N, a.D * b.D}; }
     static Frac fdiv(const Frac& a, const Frac& b) { return {a.N * b.D, a.D * b.N}; }
 
+    struct Items {
+        std::vector<Step> segments;
+        std::vector<int> vertices;
+        bool empty() const { return segments.empty() && vertices.empty(); }
+    };
+
+    static Items items(const MaintainedStaircase& S) {
+        Items out;
+        for (const Step& st : S.steps()) {
+            if (st.oblique >= 0) out.segments.push_back(st);
+            // Every extremal vertex is the lower end of exactly one step.
+            if (st.b >= 0) out.vertices.push_back(st.b);
+        }
+        return out;
+    }
+
     void generate(const DoubleStaircase& ds, std::vector<Family>& out) const {
+        generate_selected(ds, items(ds.low()), items(ds.right()), out);
+    }
+
+    void generate_selected(const DoubleStaircase& ds, const Items& low, const Items& right,
+                           std::vector<Family>& out) const {
         const Charts H{P_};
         const int u = u_;
         const int le = ds.low().left_edge(), de = ds.low().down_edge(), re = ds.right().down_edge(), rle = ds.right().left_edge();
         // A low oblique segment: its edge and the limits of the corner on it (x right of the
         // step's upper end, y above its lower end). A right one: y above its lower end a', x
         // left of its upper end b'.
-        struct Seg {
-            int e, a, b;  // edge; step ends (vertex, or foot)
-        };
-        std::vector<Seg> lows, rights;
-        std::vector<int> low_vertices, right_vertices;
-        for (const Step& s : ds.low().steps()) {
-            if (s.oblique >= 0) lows.push_back({s.oblique, s.a, s.b});
-            for (int w : {s.a, s.b})
-                if (w >= 0) low_vertices.push_back(w);
-        }
-        for (const Step& s : ds.right().steps()) {
-            if (s.oblique >= 0) rights.push_back({s.oblique, s.a, s.b});
-            for (int w : {s.a, s.b})
-                if (w >= 0) right_vertices.push_back(w);
-        }
-        auto low_ok = [H, u, le, de](Seg g, int c, const Frac& cx, const Frac& y) {
+        auto low_ok = [H, u, le, de](Step g, int c, const Frac& cx, const Frac& y) {
             const Frac up_x = g.a >= 0 ? H.X(g.a, c) : H.x_on(le, c, H.Y(u, c));
             const Frac lo_y = g.b >= 0 ? H.Y(g.b, c) : H.y_on(de, c, H.X(u, c));
             return std::vector<Poly>{Charts::ge(cx, up_x), Charts::ge(y, lo_y)};
         };
-        auto right_ok = [H, u, re, rle](Seg g, int c, const Frac& cx, const Frac& y) {
+        auto right_ok = [H, u, re, rle](Step g, int c, const Frac& cx, const Frac& y) {
             const Frac lo_y = g.a >= 0 ? H.Y(g.a, c) : H.y_on(rle, c, H.X(u, c));
             const Frac up_x = g.b >= 0 ? H.X(g.b, c) : H.x_on(re, c, H.Y(u, c));
             return std::vector<Poly>{Charts::ge(y, lo_y), Charts::ge(up_x, cx)};
         };
-        auto add = [&](std::vector<int> id, std::function<Frac(int)> B, int el, int er, std::function<std::vector<Poly>(int)> extra) {
+        auto add = [&](std::vector<int> id, std::function<Frac(int)> B, int el, int er, const Step& L, const Step& R,
+                       std::function<std::vector<Poly>(int)> extra) {
             Family f;
             f.id = std::move(id);
+            f.anchors = {step_anchor(StaircaseSide::Low, L), step_anchor(StaircaseSide::Right, R)};
             f.rect = [H, u, B, el, er](int c) {
                 const Frac y = B(c);
                 return std::array<Frac, 4>{H.x_on(el, c, y), y, H.x_on(er, c, y), H.Y(u, c)};
@@ -336,9 +345,9 @@ class TypeE {
         };
         auto reflex = [&](int w) { return w >= 0 && P_.is_reflex(w); };
         auto incident = [&](int e, int w) { return w >= 0 && (e == w || e == P_.prev(w)); };
-        for (const Seg& L : lows)
-            for (const Seg& R : rights) {
-                const int el = L.e, er = R.e;
+        for (const Step& L : low.segments)
+            for (const Step& R : right.segments) {
+                const int el = L.oblique, er = R.oblique;
                 auto both = [H, low_ok, right_ok, L, R, el, er](int c, const Frac& y) {
                     auto g = low_ok(L, c, H.x_on(el, c, y), y);
                     for (const Poly& x : right_ok(R, c, H.x_on(er, c, y), y)) g.push_back(x);
@@ -356,7 +365,7 @@ class TypeE {
                         const Frac kk = k(c);
                         return fdiv(b_detail::frac_sub(fmul(kk, H.Y(u, c)), c0), fmul(Frac{Poly{Rational(2)}, Poly{Rational(1)}}, kk));
                     };
-                    add({51, 0, el, er}, B, el, er, [B, k, both](int c) {
+                    add({51, 0, el, er}, B, el, er, L, R, [B, k, both](int c) {
                         auto g = both(c, B(c));
                         const Frac kk = k(c);
                         g.push_back(kk.N * kk.D);  // k > 0 (a maximum in B)
@@ -366,28 +375,29 @@ class TypeE {
                 if (reflex(L.a) && !incident(el, L.a)) {  // E2: the left contact p = L.a
                     const int p = L.a;
                     auto B = [H, p, el](int c) { return H.y_on(el, c, H.X(p, c)); };
-                    add({52, 0, p, el, er}, B, el, er, [B, both](int c) { return both(c, B(c)); });
+                    add({52, 0, p, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
                 }
                 if (reflex(R.b) && !incident(er, R.b)) {  // E2: the right contact v = R.b
                     const int v = R.b;
                     auto B = [H, v, er](int c) { return H.y_on(er, c, H.X(v, c)); };
-                    add({52, 1, v, el, er}, B, el, er, [B, both](int c) { return both(c, B(c)); });
+                    add({52, 1, v, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
                 }
                 if (L.a < 0 && el != le) {  // E3: the left side through eta-bar(u)
                     auto B = [H, u, el, le](int c) { return H.y_on(el, c, H.x_on(le, c, H.Y(u, c))); };
-                    add({53, 0, le, el, er}, B, el, er, [B, both](int c) { return both(c, B(c)); });
+                    add({53, 0, le, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
                 }
                 if (R.b < 0 && er != re) {  // E3: the right side through lambda-bar(u)
                     auto B = [H, u, er, re](int c) { return H.y_on(er, c, H.x_on(re, c, H.Y(u, c))); };
-                    add({53, 1, re, el, er}, B, el, er, [B, both](int c) { return both(c, B(c)); });
+                    add({53, 1, re, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
                 }
             }
         // E1 with a corner on a vertex: the bottom side at that vertex's height.
-        for (int w : low_vertices)
-            for (const Seg& R : rights) {
-                const int er = R.e;
+        for (int w : low.vertices)
+            for (const Step& R : right.segments) {
+                const int er = R.oblique;
                 Family f;
                 f.id = {51, 1, w, er};
+                f.anchors = {vertex_anchor(StaircaseSide::Low, w), step_anchor(StaircaseSide::Right, R)};
                 f.rect = [H, u, w, er](int c) {
                     const Frac y = H.Y(w, c);
                     return std::array<Frac, 4>{H.X(w, c), y, H.x_on(er, c, y), H.Y(u, c)};
@@ -395,11 +405,12 @@ class TypeE {
                 f.conditions = [H, w, er, R, right_ok](int c) { return right_ok(R, c, H.x_on(er, c, H.Y(w, c)), H.Y(w, c)); };
                 out.push_back(f);
             }
-        for (int w : right_vertices)
-            for (const Seg& L : lows) {
-                const int el = L.e;
+        for (int w : right.vertices)
+            for (const Step& L : low.segments) {
+                const int el = L.oblique;
                 Family f;
                 f.id = {51, 2, el, w};
+                f.anchors = {step_anchor(StaircaseSide::Low, L), vertex_anchor(StaircaseSide::Right, w)};
                 f.rect = [H, u, w, el](int c) {
                     const Frac y = H.Y(w, c);
                     return std::array<Frac, 4>{H.x_on(el, c, y), y, H.X(w, c), H.Y(u, c)};
@@ -407,6 +418,40 @@ class TypeE {
                 f.conditions = [H, w, el, L, low_ok](int c) { return low_ok(L, c, H.x_on(el, c, H.Y(w, c)), H.Y(w, c)); };
                 out.push_back(f);
             }
+    }
+
+    Items changed_items(const MaintainedStaircase& S, StaircaseSide side, const StaircaseChanges& log,
+                        FamilyChanges& changes) const {
+        Items found;
+        for (int a : log.step_starts) {
+            changes.invalidated.push_back({side, FamilyAnchor::Kind::Step, a});
+            if (auto st = S.step_starting_at(a); st && st->oblique >= 0) found.segments.push_back(*st);
+        }
+        for (const auto& [w, change] : log.vertex_changes) {
+            if (change == 0) continue;
+            changes.invalidated.push_back(vertex_anchor(side, w));
+            if (change > 0) found.vertices.push_back(w);
+        }
+        return found;
+    }
+
+    void update(const DoubleStaircase& ds, FamilyChanges& changes) const {
+        const StaircaseChanges low(ds.low()), right(ds.right());
+        const Items fresh_low = changed_items(ds.low(), StaircaseSide::Low, low, changes);
+        const Items fresh_right = changed_items(ds.right(), StaircaseSide::Right, right, changes);
+        if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right()), changes.families);
+        if (!fresh_right.empty()) {
+            auto unchanged_low = items(ds.low());
+            auto& segments = unchanged_low.segments;
+            auto& vertices = unchanged_low.vertices;
+            segments.erase(std::remove_if(segments.begin(), segments.end(), [&](const Step& step) {
+                return low.step_starts.count(step.a) != 0;
+            }), segments.end());
+            vertices.erase(std::remove_if(vertices.begin(), vertices.end(), [&](int w) {
+                return low.vertex_changed(w);
+            }), vertices.end());
+            generate_selected(ds, unchanged_low, fresh_right, changes.families);
+        }
     }
 
     const prs::SimplePolygon& P_;
