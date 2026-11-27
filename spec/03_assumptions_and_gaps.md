@@ -786,7 +786,7 @@ exact area):
   reference local maxima, all found, no extras;
 - 0 failures, 92 s. The suite runs 2 polygons.
 
-## 3.12 Types C and D (Section 5): first implementation, awaiting a reference (2026-11-27)
+## 3.12 Types C and D (Section 5): implementation, checked against the reference of spec/07 (2026-11-27)
 
 Implemented in `include/choi/type_cd.hpp` (`TypeC`, `TypeD`) on a shared engine
 (`include/choi/families.hpp`). Each candidate family gives the rectangle's sides and the sign
@@ -825,10 +825,17 @@ orientation, independently of the staircases:
 - no edge of P meets the open rectangle.
 
 On 6 polygons, 572 maxima pass (C1 296, C2 52, C3 66, D1 137, D2 21). This rules out false
-rectangles, not missing ones. Completeness is to be checked against the C and D references
-being built in parallel.
+rectangles, not missing ones.
 
-## 3.13 Type E (Section 6): first implementation, awaiting a reference (2026-11-27)
+**Against the reference** (spec/07 7.3, `test_cde_vs_reference`, default 3 polygons:
+notched(1, 500), star(10, 501, 0.4) and `d2_polygon`): C, D and E together, including C's
+mirror pass, give 134 distinct rectangles, and the reference gives the same 134, matched
+by exact contacts, orientation and area. No reference end is a hand-over, production
+reports no end the reference lacks, and there are no misses. By family: C1 17, C2 1, C3 4,
+D1 21, D2 1, mirror C1 11, mirror C3 1 (E below, 3.13). D2 occurs once, on `d2_polygon`;
+three polygons of 16, 10 and 10 vertices are the whole coverage.
+
+## 3.13 Type E (Section 6): implementation, checked against the reference of spec/07 (2026-11-27)
 
 Implemented in `include/choi/type_cd.hpp` (`TypeE`) on the engine of 3.12.
 
@@ -862,7 +869,11 @@ segment. Here they are roots of the corner conditions, found in each window.
 
 **Check so far** (`test_type_cd`, the self-check of 3.12): on 6 polygons, 5,370 C, D and E
 maxima (E1 4,450, E2 146, E3 202) are all rectangles in P with u on the top side, area
-verified. Completeness is to be checked against the reference.
+verified.
+
+**Against the reference** (spec/07 7.3, the same comparison as 3.12): every E reference
+maximum is found and nothing else is reported: E1 43, E2 9, E3 26 rectangles, on the same
+three polygons.
 
 ## 3.14 Assembly, and a comparison with ProjectMIR's recorded results (2026-11-27)
 
