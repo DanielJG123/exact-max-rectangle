@@ -502,3 +502,51 @@ the rightward ray, that foot is returned. If t is not at the height of that stai
 nothing is returned.
 
 **R3 adopted.** `staircase()` is now the O(n) traversal over the boundary of V(u). The proof is in spec/05_staircase_construction.md. The sweep is kept as `staircase_by_sweep`. `test_staircase_construction` (in the suite) compares the two node by node at rational, algebraic and just-after-alignment angles: 7,887 staircases, 0 differences. Steps 4 and 5 pass unchanged on top of it.
+
+## 3.8 A brute-force reference for type B (prepared for Sections 4.4 to 4.6)
+
+`tests/b_reference.hpp` gives, for a reflex vertex u as the top side contact, every
+local maximum of the area of Gamma_theta(Z) over every determining set Z of type B. It
+uses no staircase, event map or queue, so the B1 to B3 procedures can be checked
+against it. For each Z it writes the rectangle in each chart as rational functions of
+t. It then isolates the roots of every polynomial at which feasibility can change,
+tests feasibility once between consecutive roots, and takes the critical points of the
+area and the endpoints of the feasible intervals.
+
+**Patterns.** The type definitions (Section 2.2) allow several placements of the
+contacts with u on the top side: one for B1, six for B2 and two for B3 (listed in the
+header). Sections 4.5 and 4.6 and Figure 4(b, c) describe one of each. For B2 that is
+corner c at the top right, c' at the bottom left, and the extra sc on the bottom. For
+B3 it is c at the top right. Whether the other placements are found with another
+vertex as the top sc, or by a symmetric pass, is not stated. The reference reports
+each placement separately, so the implementation can be tested against all of them.
+Open question for the B2/B3 step.
+
+**Readings.**
+- Feasibility is closed: the rectangle may touch the boundary of P. Endpoints of the
+  feasible intervals count, as the paper counts the endpoints of J.
+- An orientation that is feasible alone, with infeasible orientations on both sides,
+  is not reported. It needs a coincidence that general position excludes.
+- B3: for fixed theta, the area is a quadratic in the corner's position along e. Its
+  maximum on e is at the midpoint of pq (Section 4.6) when the quadratic is concave and
+  the midpoint lies on e, otherwise at an endpoint of e. The reference treats the
+  midpoint and the two endpoints as three shapes. The largest B3 area is the largest
+  over the shapes, but a local maximum of one shape need not be an LMR.
+
+**Checks** (`tests/test_b_reference.cpp`, 3 polygons by default):
+- At rational samples in every chart, feasibility agrees with an independent test,
+  which checks the rectangle's sides in world coordinates with pedestrian-ray-shooting's
+  `segment_inside`.
+- Every feasible sample's area is at most the reported maximum for its Z, and also
+  equals the area recomputed from the world corners.
+- Each maximum has feasible orientations next to it, and an interior maximum is not
+  beaten next to it.
+- For B3, the best corner on e is found directly at each sample, without the midpoint
+  formula, and never beats the reference.
+- A quarter turn of P leaves every local maximum unchanged.
+- The mirror image gives the same largest areas, with left and right swapped.
+
+Five deliberately planted bugs were each caught: the missing 1/(1 + t^2) area factor, a
+wrong corner on e for B2, dropped breakpoints, the endpoint test reversed, and a wrong
+B3 midpoint. Default run: 7,824 determining sets, 193 local maxima, every pattern
+feasible somewhere, 754,467 checks, 0 failures, about 145 s.
