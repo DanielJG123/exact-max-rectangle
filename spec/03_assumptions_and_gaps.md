@@ -254,3 +254,55 @@ are not on the foot's vertical or horizontal segment, or are hidden behind the c
 - Default run: 637 left-foot and 652 down-foot entries dropped, against 148 and 147
   applied.
 - This is within Lemma 10's count: L(u, e) has O(n) entries per edge.
+
+## 3.7 Step 5: the double staircase (Section 4.3), readings and evidence (2026-11-27)
+
+Implemented in `include/choi/double_staircase.hpp`; tested by
+`tests/test_double_staircase.cpp`. At rational orientations between events the test
+checks:
+- both staircases against `choi::staircase` at theta and theta + pi/2;
+- f(t) for every tip t of S_theta(u);
+- the double staircase events, as described below.
+
+On 6 small polygons the orientations are one per interval of the catalogue of both
+staircases, and every event angle must be a catalogue candidate. On 12 larger polygons
+they are one between every two consecutive events of the queue. Default run: 93 double
+staircases, 19,413 compared orientations, 8,417 values of f(t), 0 failures.
+
+**The interval I (G1, for type B).** I is where the horizontal line through u is locally
+tangent at u, which is where both staircases are defined. It runs from the start of
+S_theta(u)'s range (see 3.6) to a quarter turn before its end. Its length is the
+interior angle at u minus pi. The paper says "we construct the double staircase of u,
+S_0(u) and S_{pi/2}(u)". Orientation 0 is generally not in I, so both staircases are
+built (just after the event, see 3.6) at the start of I. The rotation runs to the end of
+I. Every reflex vertex has a nonempty I.
+
+**S_{theta+pi/2}(u) in the axes of C_theta.** It is the lower-right staircase at u. Its own
+x-axis is C_theta's y-axis, so "aligned horizontally in C_theta" is a vertical alignment
+in its axes. It runs from delta-bar(u) up to the foot of u's rightward ray. It is the
+same maintained staircase as in 3.6, run a quarter turn ahead.
+
+**The queue.** The paper keeps one queue Q per u. It holds
+- the staircase events of both staircases;
+- "the orientations at which two vertices of V(u) are aligned horizontally", inserted
+  at the start: two per pair and turn, O(n^2).
+
+We keep the two staircases' queues (each one Lemma 12's) and the sorted list of pair
+alignments, and always process the earliest of the three. That is the same order as a
+single queue.
+
+**Real double staircase events.** A pair alignment is a double staircase event when one
+vertex is a tip of S_theta(u) and the other a tip of S_{theta+pi/2}(u), checked in O(1)
+from counts kept with the trees. Default run: 2,149 candidates, 107 real. The test
+verifies two things:
+- every tip pair (one tip of each staircase) present on both sides of an interval
+  swaps heights exactly when an event for that pair was reported in between: 107 swaps,
+  107 events;
+- every event angle is a catalogue candidate.
+
+**f(t).** f(t) is "the upper tip of the step on S_{theta+pi/2}(u) aligned horizontally
+to t", found by binary search on that staircase's tree with t_y, as the paper says
+(Section 4.4). Reading: the step (a', b') of S_{theta+pi/2}(u) with a'_x' <= t_y < b'_x'
+in its axes, and f(t) = b', the end with the larger y in C_theta. When b' is the foot of
+the rightward ray, that foot is returned. If t is not at the height of that staircase,
+nothing is returned.

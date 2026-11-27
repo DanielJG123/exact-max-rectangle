@@ -37,6 +37,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 
 namespace choi {
 
@@ -56,11 +57,26 @@ class MaintainedStaircase {
         long steps_built_at_ray_events = 0;
     };
 
-    MaintainedStaircase(const EventMap& M, int u) : M_(M), P_(M.polygon()), u_(u), n_(P_.size()) {
+    // The orientations (start, end) over which S_theta(u) is defined.
+    static std::pair<Angle, Angle> rotation_range(const prs::SimplePolygon& P, int u) {
+        Angle s = alignment_angle(P.vertex(u), P.vertex(P.next(u)), Dir::MinusX);
+        Angle e = alignment_angle(P.vertex(u), P.vertex(P.prev(u)), Dir::MinusY);
+        if (e <= s) e = e.shifted(1);
+        return {s, e};
+    }
+
+    // The rotation of u over its whole range, or from `from` (a rational orientation in
+    // the range) and up to `until`.
+    MaintainedStaircase(const EventMap& M, int u, const Angle* from = nullptr, const Angle* until = nullptr)
+        : M_(M), P_(M.polygon()), u_(u), n_(P_.size()), ext_count_(static_cast<size_t>(P_.size()), 0) {
         if (!P_.is_reflex(u)) throw std::invalid_argument("choi: maintained staircase of a convex vertex");
-        start_ = alignment_angle(P_.vertex(u), P_.vertex(P_.next(u)), Dir::MinusX);
-        end_ = alignment_angle(P_.vertex(u), P_.vertex(P_.prev(u)), Dir::MinusY);
-        if (end_ <= start_) end_ = end_.shifted(1);
+        std::tie(start_, end_) = rotation_range(P_, u);
+        if (from) {
+            if (*from < start_ || !(*from < end_) || !from->t.is_rational())
+                throw std::invalid_argument("choi: start outside the rotation range, or irrational");
+            start_ = *from;
+        }
+        if (until && *until < end_) end_ = *until;
         now_ = start_;
         // Initial staircase, just after the start (Lemma 12: "initially we construct S(u)").
         const auto S0 = staircase(P_, u_, start_.quadrant(), Infinitesimal::after(start_.t.rational_value()));
@@ -135,12 +151,26 @@ class MaintainedStaircase {
         return true;
     }
 
+    // Polygon vertex v is an extremal vertex of the staircase now (O(1)).
+    bool is_extremal(int v) const { return ext_count_[static_cast<size_t>(v)] > 0; }
+    // The step (a, b) with a_x <= x < b_x at orientation `at` (by default now), by binary
+    // search on T. `at` must not be past the next queued event, so the steps are current.
+    std::optional<Step> step_at_x(const FieldValue& x, const Angle* at = nullptr) const {
+        eval_ = at;
+        auto it = T_.lower_bound(XQuery{x});
+        std::optional<Step> out;
+        if (it != T_.end() && sgn(position((*it)->a).x - x) <= 0) out = Step{(*it)->a, (*it)->b, (*it)->o};
+        eval_ = nullptr;
+        return out;
+    }
+
     // Position of an extremal vertex (vertex index, L or D) at the current orientation.
-    LocalValue position(int w) const {
-        if (w >= 0) return local_at(P_.vertex(w), now_);
-        const int q = now_.quadrant();
-        if (w == L) return {value_at(foot_x(le_, q), now_.t), value_at(local_lin(P_.vertex(u_), q).Y, now_.t)};
-        return {value_at(local_lin(P_.vertex(u_), q).X, now_.t), value_at(foot_y(de_, q), now_.t)};
+    LocalValue position(int w) const { return position_at(w, eval_ ? *eval_ : now_); }
+    LocalValue position_at(int w, const Angle& a) const {
+        if (w >= 0) return local_at(P_.vertex(w), a);
+        const int q = a.quadrant();
+        if (w == L) return {value_at(foot_x(le_, q), a.t), value_at(local_lin(P_.vertex(u_), q).Y, a.t)};
+        return {value_at(local_lin(P_.vertex(u_), q).X, a.t), value_at(foot_y(de_, q), a.t)};
     }
 
    private:
@@ -186,6 +216,9 @@ class MaintainedStaircase {
     struct HeightQuery {
         FieldValue y;
     };
+    struct XQuery {
+        FieldValue x;
+    };
     struct TLess {
         using is_transparent = void;
         const MaintainedStaircase* self;
@@ -193,6 +226,9 @@ class MaintainedStaircase {
         // A step precedes height h when it lies entirely above it (its lower end is above h).
         bool operator()(const Node* x, const HeightQuery& h) const { return sgn(self->position(x->b).y - h.y) > 0; }
         bool operator()(const HeightQuery& h, const Node* x) const { return sgn(h.y - self->position(x->a).y) > 0; }
+        // A step precedes abscissa x when it lies entirely left of it (b_x <= x).
+        bool operator()(const Node* n, const XQuery& q) const { return sgn(self->position(n->b).x - q.x) <= 0; }
+        bool operator()(const XQuery& q, const Node* n) const { return sgn(q.x - self->position(n->a).x) < 0; }
     };
 
     // Left foot X and down foot Y, as rational functions of t in quadrant q.
@@ -353,6 +389,8 @@ class MaintainedStaircase {
         }
         for (Node* x : old) {
             if (x->has_ev) Q_.erase(x->ev);
+            for (int w : {x->a, x->b})
+                if (w >= 0) --ext_count_[static_cast<size_t>(w)];
             T_.erase(x);
             delete x;
         }
@@ -364,6 +402,8 @@ class MaintainedStaircase {
                                lo + (hi - lo) * Rational(static_cast<long>(i + 1), static_cast<long>(fresh.size() + 1)),
                                Q_.end(), false, {}};
             T_.insert(x);
+            for (int w : {x->a, x->b})
+                if (w >= 0) ++ext_count_[static_cast<size_t>(w)];
             made.push_back(x);
         }
         for (Node* x : made) schedule(x, nullptr);
@@ -599,6 +639,8 @@ class MaintainedStaircase {
     long seq_ = 0;
     Stats stats_;
     std::vector<Angle> events_;
+    std::vector<int> ext_count_;  // steps having each vertex as an end
+    mutable const Angle* eval_ = nullptr;  // orientation for queries other than now
 };
 
 }  // namespace choi
