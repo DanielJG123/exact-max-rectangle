@@ -1245,8 +1245,20 @@ its edges, so the corner can slide along e to a larger rectangle: not LMRs.
 **Not covered.** No polygon in either set has an interior maximum of the midpoint shape:
 they occur only as interval ends. So a fault confined to the midpoint piece of step 1 would
 not be caught by these tests. Disabling the endpoint pieces is caught (3 required maxima
-missed on the default polygons). Why the midpoint shape has no interior maxima here is not
-explained.
+missed on the default polygons).
+
+**Midpoint maxima, searched for (evidence, not a proof).** 22 more polygons (stars with 8 to
+16 points and varying spikiness, combs, spirals, notched squares; lattices and histograms
+skipped, they have collinear vertices), both placements, sweep solver: 0 interior midpoint
+maxima, 158 midpoint interval ends. `tools/b3_midpoint_search.py` drops the polygon
+entirely: u = (0, 1), a random right contact v and a random line l, 20,000 configurations at
+4000 orientations each. With u and v strictly inside their sides (the contact conditions)
+it finds no interior maximum. Without those two conditions it finds them (for example
+v ~ (0.286, -0.754), l through (-0.099, -1.198) with direction (-0.132, 0.991), maximum at
+theta ~ 5.686). So the contact conditions appear to exclude interior maxima of the midpoint
+shape, as the pinwheel argument does for B1 (3.9). If that holds, the midpoint piece only
+ever matters at interval ends, and there is no interior case for a test to miss. It is not
+proved here.
 
 **Assembly.** `tools/compare_projectmir_results.py`: 23 cases compared, 0 failing (the
 corpus run took 136 s).
