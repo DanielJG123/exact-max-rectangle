@@ -11,8 +11,11 @@
 #include "choi/algebraic.hpp"
 #include "choi/staircase_traversal.hpp"
 #include "polygons.hpp"
+#include "prs/visibility.hpp"
 
 #include <iostream>
+#include <cstdlib>
+#include <memory>
 #include <random>
 
 using choi::Rational;
@@ -73,6 +76,8 @@ struct Witness {
     }
 };
 
+static const char* names[3] = {"end-only", "direction-aware", "visible-chain end-only"};
+
 int main() {
     // Same corpus and random stream as test_staircase_traversal.
     std::mt19937_64 g(31);
@@ -82,8 +87,9 @@ int main() {
         for (auto& r : choi::RealRoot::real_roots(c))
             if (!r.is_rational() && r > choi::RealRoot(Rational(0))) roots.push_back(r);
     }
-    long staircases = 0, sweep_bad = 0, mismatches[2] = {0, 0}, trav_bad[2] = {0, 0};
-    for (int s = 0; s < 240; ++s) {
+    long staircases = 0, sweep_bad = 0, mismatches[3] = {0, 0, 0}, trav_bad[3] = {0, 0, 0}, vis_ref_differs = 0, vis_failed = 0;
+    const int polygons = std::getenv("WITNESS_POLYGONS") ? std::atoi(std::getenv("WITNESS_POLYGONS")) : 240;
+    for (int s = 0; s < polygons; ++s) {
         const auto ring = s % 3 == 0 ? prs_test::star(8 + s % 60, s, 0.05)
                         : s % 3 == 1 ? prs_test::comb(1 + s % 9, s)
                                      : prs_test::spiral(2 + s % 14, s);
@@ -117,11 +123,45 @@ int main() {
                                   << " generous=" << gen << " cautious=" << cau << std::endl;
                     }
                 }
-                for (int mode = 0; mode < 2; ++mode) {
+                // Mode 2: the end-only traversal over the boundary of u's visibility polygon.
+                std::unique_ptr<prs::SimplePolygon> Pv;
+                choi::Staircase<Rational> Sv;
+                try {
+                    const auto vis = prs::visibility_from_vertex(P, u);
+                    std::vector<prs::Point> ring{P.vertex(u)};
+                    for (const auto& c : vis.chain)
+                        if (!(c.p.x == ring.back().x && c.p.y == ring.back().y)) ring.push_back(c.p);
+                    // Drop points in the middle of straight runs (the same polygon; u is reflex, so it stays at 0).
+                    for (bool changed = true; changed;) {
+                        changed = false;
+                        for (size_t i = 1; i < ring.size(); ++i) {
+                            const auto& a = ring[i - 1];
+                            const auto& b = ring[i];
+                            const auto& c = ring[(i + 1) % ring.size()];
+                            if (sgn(Rational((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))) == 0) {
+                                ring.erase(ring.begin() + static_cast<long>(i));
+                                changed = true;
+                                break;
+                            }
+                        }
+                    }
+                    Pv = std::make_unique<prs::SimplePolygon>(ring);
+                    Sv = choi::staircase(*Pv, 0, q, t);
+                    if (polyline(Sv.nodes).size() != A.size()) ++vis_ref_differs;
+                } catch (const std::exception& e) {
+                    if (++vis_failed <= 3) std::cout << "visibility chain unusable: " << e.what() << std::endl;
+                    Pv.reset();
+                }
+                for (int mode = 0; mode < 3; ++mode) {
                     std::vector<LP> B;
                     try {
-                        B = polyline(choi::staircase_by_traversal(P, S, q, t, mode == 1));
+                        if (mode < 2) B = polyline(choi::staircase_by_traversal(P, S, q, t, mode == 1));
+                        else if (Pv) B = polyline(choi::staircase_by_traversal(*Pv, Sv, q, t, false));
+                        else continue;
                     } catch (const std::exception&) {
+                        ++mismatches[mode];
+                        ++trav_bad[mode];
+                        std::cout << "mode " << mode << " threw: s=" << s << " q=" << q << " u=" << u << std::endl;
                         continue;
                     }
                     bool same = A.size() == B.size();
@@ -130,7 +170,7 @@ int main() {
                     ++mismatches[mode];
                     const auto [gen, cau] = W.judge(B, len / 1000000000);
                     if (gen + cau > 0) ++trav_bad[mode];
-                    std::cout << (mode ? "direction-aware" : "end-only") << " traversal differs: s=" << s
+                    std::cout << names[mode] << " traversal differs: s=" << s
                               << " q=" << q << " t=" << t << " u=" << u << "  witness on traversal: generous=" << gen
                               << " cautious=" << cau << std::endl;
                 }
@@ -138,8 +178,9 @@ int main() {
         }
     }
     std::cout << "staircases " << staircases << ", sweep failing witness " << sweep_bad << "\n";
-    for (int mode = 0; mode < 2; ++mode)
-        std::cout << (mode ? "direction-aware" : "end-only") << " traversal: " << mismatches[mode]
+    std::cout << "visibility chain: unusable " << vis_failed << ", its sweep differs from P's " << vis_ref_differs << std::endl;
+    for (int mode = 0; mode < 3; ++mode)
+        std::cout << names[mode] << " traversal: " << mismatches[mode]
                   << " differ from sweep, " << trav_bad[mode] << " of those fail the witness\n";
     return sweep_bad == 0 ? 0 : 1;
 }
