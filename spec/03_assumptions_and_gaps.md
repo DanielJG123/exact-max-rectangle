@@ -974,3 +974,16 @@ O(n^3 log n) per top contact as an upper bound, with O(n) active candidates.
 On the three default polygons, the exact modes agree across 22 rotations, and all 61
 reported configurations pass the independent feasibility check. Ignoring changes to the
 last right step produces exact disagreements and false rectangles (44 failed checks).
+
+### D
+
+D uses only the first low step and last right step, as in 3.12. A change to either
+regenerates the constant number of candidates. The conditions also give the tip
+height alignments as roots, so these alignments need no separate regeneration.
+Beyond staircase maintenance, a batch takes O(r) to inspect r changed steps and
+O(1) per regenerated candidate or condition event. The D candidate state has
+constant size.
+
+On the three default polygons, the exact modes agree on 45 maxima, all verified
+independently as rectangles in P. Ignoring first low step changes causes 23 failed
+checks, including exact mode disagreements.

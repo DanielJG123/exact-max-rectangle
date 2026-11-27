@@ -90,6 +90,22 @@ static void verify(const prs::SimplePolygon& P, int u, const choi::LocalMaxF& m,
             break;
 }
 
+template <class Solver>
+static void verify_type(const choi::EventMap& M, int u, const std::string& where, long& n, std::map<int, long>& count) {
+    try {
+        const Solver incremental(M, u);
+        const Solver recomputed(M, u, /*recompute=*/true);
+        check(same_family_maxima(incremental.maxima(), recomputed.maxima(), [](const auto& m) { return m.id; }),
+              where + ": incremental and recomputed maxima differ");
+        for (const auto& m : incremental.maxima()) {
+            verify(M.polygon(), u, m, where, n);
+            ++count[m.id[0]];
+        }
+    } catch (const std::exception& e) {
+        check(false, where + ": " + e.what());
+    }
+}
+
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
     const std::string only_type = argc > 2 ? argv[2] : "";
@@ -106,24 +122,9 @@ int main(int argc, char** argv) {
                 if (!Q->is_reflex(u) || !choi::DoubleStaircase::tangent_range(*Q, u)) continue;
                 const std::string where = "polygon " + std::to_string(s) + (Q == &P ? "" : " (mirror)") + " u " + std::to_string(u);
                 ++rotations;
-                if (only_type.empty() || only_type == "C") {
-                    try {
-                        const choi::TypeC C(M, u);
-                        const choi::TypeC recomputed(M, u, /*recompute=*/true);
-                        check(same_family_maxima(C.maxima(), recomputed.maxima(), [](const auto& m) { return m.id; }),
-                              where + ": incremental and recomputed C maxima differ");
-                        for (const auto& m : C.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];
-                    } catch (const std::exception& e) {
-                        check(false, where + " type C: " + e.what());
-                    }
-                }
+                if (only_type.empty() || only_type == "C") verify_type<choi::TypeC>(M, u, where + " type C", n, count);
                 if (Q != &P) continue;
-                if (only_type.empty() || only_type == "D") try {
-                    const choi::TypeD D(M, u);
-                    for (const auto& m : D.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];
-                } catch (const std::exception& e) {
-                    check(false, where + " type D: " + e.what());
-                }
+                if (only_type.empty() || only_type == "D") verify_type<choi::TypeD>(M, u, where + " type D", n, count);
                 if (only_type.empty() || only_type == "E") try {
                     const choi::TypeE E(M, u);
                     for (const auto& m : E.maxima()) verify(*Q, u, m, where, n), ++count[m.id[0]];

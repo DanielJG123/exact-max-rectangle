@@ -197,10 +197,12 @@ class TypeC {
 
 class TypeD {
    public:
-    TypeD(const EventMap& M, int u)
+    TypeD(const EventMap& M, int u, bool recompute = false)
         : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
               generate(ds, out);
-          }) {}
+          }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
+              update(ds, changes);
+          }, recompute) {}
     const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
 
    private:
@@ -208,7 +210,8 @@ class TypeD {
         const Charts H{P_};
         const int u = u_;
         const int le = ds.low().left_edge(), re = ds.right().down_edge(), de = ds.low().down_edge(), rle = ds.right().left_edge();
-        const Step fl = ds.low().steps().front(), rl = ds.right().steps().back();
+        const Step fl = ds.low().step_starting_at(Step::left_foot).value();
+        const Step rl = ds.right().step_ending_at(Step::down_foot).value();
         const int fb = fl.b, fo = fl.oblique, ra = rl.a, ro = rl.oblique;
         auto L = [H, u, le](int c) { return H.x_on(le, c, H.Y(u, c)); };
         auto R = [H, u, re](int c) { return H.x_on(re, c, H.Y(u, c)); };
@@ -226,6 +229,7 @@ class TypeD {
         auto family = [&](std::vector<int> id, std::function<Frac(int)> bottom, std::function<std::vector<Poly>(int)> cond) {
             Family f;
             f.id = std::move(id);
+            f.anchors = {step_anchor(StaircaseSide::Low, fl), last_step_anchor(StaircaseSide::Right)};
             f.rect = [H, u, L, R, bottom](int c) { return std::array<Frac, 4>{L(c), bottom(c), R(c), H.Y(u, c)}; };
             f.conditions = std::move(cond);
             out.push_back(f);
@@ -248,6 +252,14 @@ class TypeD {
             auto y = [H, ra](int c) { return H.Y(ra, c); };
             family({cd_detail::D2, ra, le, re}, y, [y, left_ok](int c) { return left_ok(c, y(c)); });
         }
+    }
+
+    void update(const DoubleStaircase& ds, FamilyChanges& changes) const {
+        if (any_step_changed(ds.low(), [](const Step& st) { return st.a == Step::left_foot; }))
+            changes.invalidated.push_back({StaircaseSide::Low, FamilyAnchor::Kind::Step, Step::left_foot});
+        if (any_step_changed(ds.right(), [](const Step& st) { return st.b == Step::down_foot; }))
+            changes.invalidated.push_back(last_step_anchor(StaircaseSide::Right));
+        if (!changes.invalidated.empty()) generate(ds, changes.families);
     }
 
     const prs::SimplePolygon& P_;
