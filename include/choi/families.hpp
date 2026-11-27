@@ -1,4 +1,4 @@
-// A shared engine for the types read from the double staircase of u (C and D, Section 5): the
+// A shared engine for rectangle families read from the double staircase of u: the
 // rotation is split into windows between consecutive events; in each window a generator lists
 // the candidate rectangle families, each with its sides and the sign conditions under which
 // it lies in P; the engine finds the closed intervals on which each family is feasible (exact
@@ -6,11 +6,60 @@
 // maxima of the area on each interval as for type B (spec/03 3.9).
 #pragma once
 
-#include "choi/type_b.hpp"
+#include "choi/double_staircase.hpp"
 
 #include <functional>
+#include <map>
 
 namespace choi {
+
+namespace b_detail {
+
+inline Rational eval_poly(const Poly& p, const Rational& t) {
+    Rational v = 0;
+    for (auto it = p.rbegin(); it != p.rend(); ++it) v = v * t + *it;
+    return v;
+}
+// Sign of p just before the root (or point) x, from a rational between x and the next
+// smaller root of p. The chart's parametrisation extends to t < 0, so this also works at
+// t = 0.
+inline int sign_before(const Poly& p, const RealRoot& x) {
+    if (p.empty()) return 0;
+    std::optional<RealRoot> lo;
+    if (p.size() >= 2)
+        for (const auto& r : RealRoot::real_roots(p))
+            if (r < x && (!lo || r > *lo)) lo = r;
+    const RealRoot a = lo ? *lo : RealRoot(Rational(static_cast<long>(std::floor(x.approx())) - 1));
+    return sgn(eval_poly(p, rational_between(a, x)));
+}
+// A rational strictly above x.
+inline Rational rational_above(const RealRoot& x) {
+    return rational_between(x, RealRoot(Rational(static_cast<long>(std::floor(x.approx())) + 2)));
+}
+
+// Closed intervals of orientations, merged when one ends where the next starts.
+struct Intervals {
+    std::vector<std::pair<Angle, Angle>> v;
+    void add(const Angle& a, const Angle& b) {
+        if (!v.empty() && v.back().second == a) v.back().second = b;
+        else v.emplace_back(a, b);
+    }
+};
+
+inline Frac frac_sub(const Frac& a, const Frac& b) { return {a.N * b.D - b.N * a.D, a.D * b.D}; }
+// x on the line of edge e (chart c) at height Y.
+inline Frac x_on_edge_at(const prs::SimplePolygon& P, int e, int c, const Frac& Y) {
+    const LocalLin E1 = local_lin(P.vertex(e), c), E2 = local_lin(P.vertex(P.next(e)), c);
+    const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+    return {E1.X * dY * Y.D + (Y.N - E1.Y * Y.D) * dX, dY * Y.D};
+}
+// The point (X, Y) is on P's side of the line of edge e (cross >= 0), as a polynomial whose
+// sign is that of the cross product.
+inline Poly side_poly(const prs::SimplePolygon& P, int e, int c, const Frac& X, const Frac& Y) {
+    const LocalLin E1 = local_lin(P.vertex(e), c), E2 = local_lin(P.vertex(P.next(e)), c);
+    return corner_on_line(X, Y, E1, E2) * X.D * Y.D;
+}
+}  // namespace b_detail
 
 // N/D with the common factor of N and D cancelled (FLINT's polynomial gcd). A side written as
 // a composition, such as the x on an edge of a point taken on the same edge, has a removable

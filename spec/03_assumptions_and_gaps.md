@@ -898,3 +898,17 @@ used for A. The corpus comparison now requires agreement with the recorded doubl
 for all types, and also checks the F result itself for the five recorded F optima.
 All 23 cases with records pass. CTest runs polygon 3 of `test_type_f` (`7 3`),
 which passed 2,049 checks in 41 s. The type F feasibility cost is recorded in spec/06 6.2.
+
+## 3.15 B2 and B3 on the shared family engine (2026-11-27)
+
+B2 and B3 now supply sides and sign conditions to `FamilyEngine`, which reduces the
+rational sides and area as in 3.14. B2 keeps the interval key of its previous implementation
+(placement, contacts, and the features used in its conditions). B3 keeps its determining
+set and shape as the interval key, so changes to the steps around them join across windows.
+The public B2 and B3 results keep their original fields.
+
+An exact comparison against the previous implementations on four polygons and their
+mirrors passed all 38 rotations (88 B2 and 242 B3 maxima). It compared contacts, full
+angles, areas and endpoint flags. The default `test_type_b2` and `test_type_b3` runs
+also passed against the brute-force reference. Candidate enumeration still follows 3.10
+and 3.11.

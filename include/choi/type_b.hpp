@@ -28,7 +28,7 @@
 //   O(n log n) per event. It is the check for the incremental way.
 #pragma once
 
-#include "choi/double_staircase.hpp"
+#include "choi/families.hpp"
 
 #include <array>
 #include <map>
@@ -44,41 +44,6 @@ struct LocalMaxB {
     RealRoot area;   // exact area
     bool endpoint = false;
 };
-
-namespace b_detail {
-
-inline Rational eval_poly(const Poly& p, const Rational& t) {
-    Rational v = 0;
-    for (auto it = p.rbegin(); it != p.rend(); ++it) v = v * t + *it;
-    return v;
-}
-// Sign of p just before the root (or point) x, from a rational between x and the next
-// smaller root of p. The chart's parametrisation extends to t < 0, so this also works at
-// t = 0.
-inline int sign_before(const Poly& p, const RealRoot& x) {
-    if (p.empty()) return 0;
-    std::optional<RealRoot> lo;
-    if (p.size() >= 2)
-        for (const auto& r : RealRoot::real_roots(p))
-            if (r < x && (!lo || r > *lo)) lo = r;
-    const RealRoot a = lo ? *lo : RealRoot(Rational(static_cast<long>(std::floor(x.approx())) - 1));
-    return sgn(eval_poly(p, rational_between(a, x)));
-}
-// A rational strictly above x.
-inline Rational rational_above(const RealRoot& x) {
-    return rational_between(x, RealRoot(Rational(static_cast<long>(std::floor(x.approx())) + 2)));
-}
-
-// Closed intervals of orientations, merged when one ends where the next starts.
-struct Intervals {
-    std::vector<std::pair<Angle, Angle>> v;
-    void add(const Angle& a, const Angle& b) {
-        if (!v.empty() && v.back().second == a) v.back().second = b;
-        else v.emplace_back(a, b);
-    }
-};
-
-}  // namespace b_detail
 
 class TypeB1 {
    public:
@@ -393,155 +358,79 @@ struct LocalMaxB2 {
     bool endpoint = false;
 };
 
-namespace b_detail {
-inline Frac frac_sub(const Frac& a, const Frac& b) { return {a.N * b.D - b.N * a.D, a.D * b.D}; }
-// x on the line of edge e (chart c) at height Y.
-inline Frac x_on_edge_at(const prs::SimplePolygon& P, int e, int c, const Frac& Y) {
-    const LocalLin E1 = local_lin(P.vertex(e), c), E2 = local_lin(P.vertex(P.next(e)), c);
-    const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
-    return {E1.X * dY * Y.D + (Y.N - E1.Y * Y.D) * dX, dY * Y.D};
-}
-// The point (X, Y) is on P's side of the line of edge e (cross >= 0), as a polynomial whose
-// sign is that of the cross product.
-inline Poly side_poly(const prs::SimplePolygon& P, int e, int c, const Frac& X, const Frac& Y) {
-    const LocalLin E1 = local_lin(P.vertex(e), c), E2 = local_lin(P.vertex(P.next(e)), c);
-    return corner_on_line(X, Y, E1, E2) * X.D * Y.D;
-}
-}  // namespace b_detail
-
 class TypeB2 {
    public:
     TypeB2(const EventMap& M, int u) : P_(M.polygon()), u_(u) {
-        DoubleStaircase ds(M, u);
-        std::map<Key, b_detail::Intervals> feasible;
-        std::map<Key, Cand> cands;
-        Angle th = ds.start();
-        for (;;) {
-            const auto nx = ds.peek();
-            const Angle until = nx ? *nx : ds.end();
-            if (th < until) window(ds, th, until, feasible, cands);
-            if (!nx) break;
-            th = until;
-            while (ds.peek() && *ds.peek() == until) ds.process_next();
+        const FamilyEngine engine(M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
+            generate(ds, s, out);
+        });
+        for (const auto& m : engine.maxima()) {
+            const auto& id = m.id;
+            out_.push_back({id[0], u, id[1], id[2], id[3], id[4], m.th, m.area, m.endpoint});
         }
-        for (const auto& [key, iv] : feasible)
-            for (const auto& [a, b] : iv.v)
-                if (a < b) maxima_on(cands.at(key), a, b);
     }
     const std::vector<LocalMaxB2>& maxima() const { return out_; }
 
    private:
-    // A candidate. Its rectangle and conditions depend only on these fields and the chart.
-    struct Cand {
-        int kind = -1, p = -1, q = -1, v = -1, e = -1;
-        int cut_edge = -1;   // kinds 0, 2: the oblique edge that may cut the right corner
-        int left_end = -1;   // kind 1: upper end p' of the step of S_theta(u) at q's height
-        int left_edge = -1;  // kind 1 with p' the left foot: the edge holding it
+    struct Candidate {
+        int kind, p, q, v, edge;
+        int cut = -1;        // kinds 0 and 2: edge that may cut the right corner
+        int upper = -1;      // kind 1: upper end of the low step at q's height
+        int left_edge = -1;  // kind 1: edge holding the upper end when it is the left foot
     };
-    using Key = std::tuple<int, int, int, int, int, int, int, int>;
-    static Key key(const Cand& c) { return {c.kind, c.p, c.q, c.v, c.e, c.cut_edge, c.left_end, c.left_edge}; }
 
-    Frac X(int w, int c) const { return frac(local_lin(P_.vertex(w), c).X); }
-    Frac Y(int w, int c) const { return frac(local_lin(P_.vertex(w), c).Y); }
-    // Left, bottom, right, top of the rectangle in chart c.
-    std::array<Frac, 4> rect(const Cand& k, int c) const {
-        const Frac T = Y(u_, c), B = Y(k.q, c);
-        if (k.kind == 2) return {X(k.p, c), B, b_detail::x_on_edge_at(P_, k.e, c, T), T};
-        return {b_detail::x_on_edge_at(P_, k.e, c, B), B, X(k.v, c), T};
-    }
-    // Polynomials that must be >= 0 for the rectangle to be feasible (within a window).
-    std::vector<Poly> conditions(const Cand& k, int c) const {
-        const auto r = rect(k, c);
-        std::vector<Poly> out;
-        if (k.cut_edge >= 0) out.push_back(b_detail::side_poly(P_, k.cut_edge, c, r[2], r[1]));
-        if (k.kind == 1) {
-            // The corner is right of the upper end p' of the step (or of the left foot).
-            const Frac px = k.left_end >= 0 ? X(k.left_end, c) : b_detail::x_on_edge_at(P_, k.left_edge, c, Y(u_, c));
-            const Frac d = b_detail::frac_sub(r[0], px);
-            out.push_back(d.N * d.D);
-        }
-        return out;
-    }
-    Frac area(const Cand& k, int c) const {
-        const auto r = rect(k, c);
-        const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
-        return {w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}};
-    }
-
-    void window(const DoubleStaircase& ds, const Angle& a, const Angle& b, std::map<Key, b_detail::Intervals>& feasible,
-                std::map<Key, Cand>& cands) const {
-        const Angle s = angle_between(a, b);
-        const Angle s2 = DoubleStaircase::to_right(s);
-        std::vector<Cand> found;
-        auto reflex = [&](int w) { return w >= 0 && P_.is_reflex(w); };
-        for (const Step& st : ds.low().steps()) {
-            const int p = st.a, q = st.b;
-            if (!reflex(q)) continue;
-            const auto rs = ds.right().step_at_x(local_at(P_.vertex(q), s).y, &s2);
-            if (!rs) continue;
-            // The oblique edge must not end at q: then the corner eta-bar(q) is q itself, a corner
-            // contact on a vertex with u and v (type B3), not a side contact on the bottom.
-            if (st.oblique >= 0 && st.oblique != P_.prev(q) && reflex(rs->b))
-                found.push_back({0, -1, q, rs->b, st.oblique, rs->oblique, -1, -1});
-            if (st.oblique < 0 && reflex(p) && rs->b == MaintainedStaircase::D)
-                found.push_back({2, p, q, -1, ds.right().down_edge(), rs->oblique, -1, -1});
-        }
-        for (const Step& rs : ds.right().steps()) {
-            const int q = rs.a, v = rs.b;
-            if (!reflex(q) || !reflex(v) || rs.oblique >= 0) continue;
-            const auto ls = ds.low().step_at_height(local_at(P_.vertex(q), s).y, &s);
-            if (!ls || ls->oblique < 0) continue;
-            found.push_back({1, -1, q, v, ls->oblique, -1, ls->a, ls->a < 0 ? ds.low().left_edge() : -1});
-        }
-        for (const Cand& k : found) {
-            cands[key(k)] = k;
-            auto& iv = feasible[key(k)];
-            for (int qq = a.q; qq <= b.q; ++qq) {
-                const bool first = qq == a.q, last = qq == b.q;
-                const RealRoot lo = first ? a.t : RealRoot(Rational(0));
-                if (last && !(lo < b.t)) continue;
-                const auto conds = conditions(k, qq);
-                std::vector<RealRoot> cuts{lo};
-                for (const Poly& g0 : conds) {
-                    const Poly g = trim(g0);
-                    if (g.size() >= 2)
-                        for (const auto& r : RealRoot::real_roots(g))
-                            if (r > lo && (!last || r < b.t)) cuts.push_back(r);
-                }
-                std::sort(cuts.begin(), cuts.end());
-                cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-                for (size_t i = 0; i < cuts.size(); ++i) {
-                    const bool tail = i + 1 == cuts.size();
-                    const Rational x = tail ? (last ? rational_between(cuts[i], b.t) : b_detail::rational_above(cuts[i]))
-                                            : rational_between(cuts[i], cuts[i + 1]);
-                    bool ok = true;
-                    for (const Poly& g : conds) ok = ok && sgn(b_detail::eval_poly(g, x)) >= 0;
-                    if (!ok) continue;
-                    iv.add(Angle(qq, cuts[i]), tail ? (last ? b : Angle(qq + 1, Rational(0))) : Angle(qq, cuts[i + 1]));
-                }
-            }
-        }
-    }
-
-    void maxima_on(const Cand& k, const Angle& a, const Angle& b) {
-        auto push = [&](int qq, const RealRoot& t, bool endpoint) {
-            out_.push_back({k.kind, u_, k.p, k.q, k.v, k.e, Angle(qq, t), value_at(area(k, qq), t).to_root(), endpoint});
+    Family family(const Candidate& k) const {
+        const Charts H{P_};
+        const int u = u_;
+        Family f;
+        // Preserve the original interval key, including the conditions for the placement.
+        f.id = {k.kind, k.p, k.q, k.v, k.edge, k.cut, k.upper, k.left_edge};
+        f.rect = [H, u, k](int c) {
+            const Frac T = H.Y(u, c), B = H.Y(k.q, c);
+            if (k.kind == 2) return std::array<Frac, 4>{H.X(k.p, c), B, H.x_on(k.edge, c, T), T};
+            return std::array<Frac, 4>{H.x_on(k.edge, c, B), B, H.X(k.v, c), T};
         };
-        for (int qq = a.q; qq <= b.q; ++qq) {
-            const Frac A = area(k, qq);
-            const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
-            const bool first = qq == a.q, last = qq == b.q;
-            const RealRoot lo = first ? a.t : RealRoot(Rational(0));
-            if (last && lo > b.t) continue;
-            if (!first && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 && (!last || lo < b.t)) push(qq, lo, false);
-            if (g.size() >= 2)
-                for (const auto& x : RealRoot::real_roots(g)) {
-                    if (!(x > lo) || (last && !(x < b.t))) continue;
-                    if (b_detail::sign_before(g, x) > 0 && sign_after(g, x) < 0) push(qq, x, false);
-                }
-            if (first && sign_after(g, a.t) <= 0) push(qq, a.t, true);
-            if (last && b_detail::sign_before(g, b.t) >= 0) push(qq, b.t, true);
-        }
+        f.conditions = [H, u, k, rect = f.rect](int c) {
+            std::vector<Poly> g;
+            if (k.cut >= 0) {
+                const auto r = rect(c);
+                g.push_back(H.side(k.cut, c, r[2], r[1]));
+            }
+            if (k.kind == 1) {
+                const Frac upper = k.upper >= 0 ? H.X(k.upper, c) : H.x_on(k.left_edge, c, H.Y(u, c));
+                g.push_back(Charts::ge(H.x_on(k.edge, c, H.Y(k.q, c)), upper));
+            }
+            return g;
+        };
+        return f;
+    }
+
+    bool reflex(int w) const { return w >= 0 && P_.is_reflex(w); }
+
+    void from_low(const DoubleStaircase& ds, const Step& st, const Angle& s, std::vector<Family>& out) const {
+        const int p = st.a, q = st.b;
+        if (!reflex(q)) return;
+        const Angle s2 = DoubleStaircase::to_right(s);
+        const auto rs = ds.right().step_at_x(local_at(P_.vertex(q), s).y, &s2);
+        if (!rs) return;
+        // An oblique edge ending at q would put q at the corner (type B3).
+        if (st.oblique >= 0 && st.oblique != P_.prev(q) && reflex(rs->b))
+            out.push_back(family({0, -1, q, rs->b, st.oblique, rs->oblique}));
+        if (st.oblique < 0 && reflex(p) && rs->b == MaintainedStaircase::D)
+            out.push_back(family({2, p, q, -1, ds.right().down_edge(), rs->oblique}));
+    }
+
+    void from_right(const DoubleStaircase& ds, const Step& rs, const Angle& s, std::vector<Family>& out) const {
+        const int q = rs.a, v = rs.b;
+        if (!reflex(q) || !reflex(v) || rs.oblique >= 0) return;
+        const auto ls = ds.low().step_at_height(local_at(P_.vertex(q), s).y, &s);
+        if (ls && ls->oblique >= 0)
+            out.push_back(family({1, -1, q, v, ls->oblique, -1, ls->a, ls->a < 0 ? ds.low().left_edge() : -1}));
+    }
+
+    void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) const {
+        for (const Step& st : ds.low().steps()) from_low(ds, st, s, out);
+        for (const Step& st : ds.right().steps()) from_right(ds, st, s, out);
     }
 
     const prs::SimplePolygon& P_;
@@ -578,168 +467,51 @@ struct LocalMaxB3 {
 class TypeB3 {
    public:
     TypeB3(const EventMap& M, int u) : P_(M.polygon()), u_(u) {
-        DoubleStaircase ds(M, u);
-        std::map<DsKey, b_detail::Intervals> feasible;
-        std::map<DsKey, Cand> cands;
-        Angle th = ds.start();
-        for (;;) {
-            const auto nx = ds.peek();
-            const Angle until = nx ? *nx : ds.end();
-            if (th < until) window(ds, th, until, feasible, cands);
-            if (!nx) break;
-            th = until;
-            while (ds.peek() && *ds.peek() == until) ds.process_next();
-        }
-        for (const auto& [key, iv] : feasible)
-            for (const auto& [a, b] : iv.v)
-                if (a < b) maxima_on(cands.at(key), a, b);
+        const FamilyEngine engine(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
+            generate(ds, out);
+        });
+        for (const auto& m : engine.maxima())
+            out_.push_back({u, m.id[0], m.id[1], m.id[2], m.th, m.area, m.endpoint});
     }
     const std::vector<LocalMaxB3>& maxima() const { return out_; }
 
    private:
-    struct Cand {
-        int e = -1, v = -1, corner = -1;     // corner: -1 midpoint (on e), else a vertex (e = -1)
-        int up = -1, up_edge = -1;           // upper end p' of e's step (or the left foot's edge)
-        int low = -1, low_edge = -1;         // lower end b' of e's step (or the down foot's edge)
-        int below = -1, below_edge = -1;     // lower end a' of v's step (or the foot delta-bar's edge)
-        int cut = -1;                        // oblique edge of v's step
-    };
-    using Key = std::tuple<int, int, int, int, int, int, int, int, int, int>;
-    // The determining set and shape: intervals are kept per DS, whatever steps surround it.
-    using DsKey = std::tuple<int, int, int>;
-    static DsKey ds_key(const Cand& c) { return {c.e, c.v, c.corner}; }
-    static Key key(const Cand& c) {
-        return {c.e, c.v, c.corner, c.up, c.up_edge, c.low, c.low_edge, c.below, c.below_edge, c.cut};
-    }
-
-    Frac X(int w, int c) const { return frac(local_lin(P_.vertex(w), c).X); }
-    Frac Y(int w, int c) const { return frac(local_lin(P_.vertex(w), c).Y); }
-    // y on the line of edge e at abscissa x.
-    Frac y_on_edge_at(int e, int c, const Frac& x) const {
-        const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
-        const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
-        return {E1.Y * dX * x.D + (x.N - E1.X * x.D) * dY, dX * x.D};
-    }
-    // The corner c in chart ch.
-    std::pair<Frac, Frac> corner(const Cand& k, int ch) const {
-        if (k.corner >= 0) return {X(k.corner, ch), Y(k.corner, ch)};
-        const Frac T = Y(u_, ch), R = X(k.v, ch);
-        const Frac px = b_detail::x_on_edge_at(P_, k.e, ch, T), qy = y_on_edge_at(k.e, ch, R);
-        auto half_sum = [](const Frac& a, const Frac& b) { return Frac{a.N * b.D + b.N * a.D, a.D * b.D * Poly{Rational(2)}}; };
-        return {half_sum(px, R), half_sum(T, qy)};
-    }
-    std::vector<Poly> conditions(const Cand& k, int ch) const {
-        const auto [cx, cy] = corner(k, ch);
-        const Frac T = Y(u_, ch), R = X(k.v, ch), UX = X(u_, ch);
-        auto ge = [](const Frac& a, const Frac& b) {  // a >= b
-            const Frac d = b_detail::frac_sub(a, b);
-            return d.N * d.D;
+    void pair(const DoubleStaircase& ds, const Step& ls, int w, const Step& rs, std::vector<Family>& out) const {
+        const int v = rs.b;
+        if (v < 0 || !P_.is_reflex(v) || v == w) return;
+        const Charts H{P_};
+        const int u = u_, e = w >= 0 ? -1 : ls.oblique;
+        const int le = ds.low().left_edge(), de = ds.low().down_edge(), rle = ds.right().left_edge();
+        Family f;
+        f.id = {e, v, w};
+        f.rect = [H, u, e, v, w](int c) {
+            const Frac T = H.Y(u, c), R = H.X(v, c);
+            if (w >= 0) return std::array<Frac, 4>{H.X(w, c), H.Y(w, c), R, T};
+            return std::array<Frac, 4>{Charts::mid(H.x_on(e, c, T), R), Charts::mid(T, H.y_on(e, c, R)), R, T};
         };
-        std::vector<Poly> out;
-        // The midpoint on the oblique segment of e: right of its step's upper end, above its
-        // lower end. (A corner on a vertex is on S_theta(u) because the vertex is extremal.)
-        if (k.e >= 0) {
-            out.push_back(ge(cx, k.up >= 0 ? X(k.up, ch) : b_detail::x_on_edge_at(P_, k.up_edge, ch, T)));
-            out.push_back(ge(cy, k.low >= 0 ? Y(k.low, ch) : y_on_edge_at(k.low_edge, ch, UX)));
-        }
-        // v's step of S_{theta+pi/2}(u) holds c's height; v above c.
-        out.push_back(ge(cy, k.below >= 0 ? Y(k.below, ch) : y_on_edge_at(k.below_edge, ch, UX)));
-        out.push_back(ge(Y(k.v, ch), cy));
-        if (k.cut >= 0) out.push_back(b_detail::side_poly(P_, k.cut, ch, R, cy));
-        return out;
-    }
-    Frac area(const Cand& k, int ch) const {
-        const auto [cx, cy] = corner(k, ch);
-        const Frac w = b_detail::frac_sub(X(k.v, ch), cx), h = b_detail::frac_sub(Y(u_, ch), cy);
-        return {w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}};
-    }
-
-    void window(const DoubleStaircase& ds, const Angle& a, const Angle& b, std::map<DsKey, b_detail::Intervals>& feasible,
-                std::map<DsKey, Cand>& cands) const {
-        std::vector<Cand> found;
-        // Corners: the midpoint on each oblique segment of S_theta(u), and each extremal vertex
-        // of S_theta(u) (the endpoint shapes: a corner on a vertex is the same rectangle
-        // whichever of its edges is e).
-        std::vector<std::pair<int, const Step*>> corners;  // (vertex or -1, the step for a midpoint)
-        std::vector<int> vertices;
-        const auto lows = ds.low().steps();
-        for (const Step& ls : lows) {
-            if (ls.oblique >= 0) corners.emplace_back(-1, &ls);
-            for (int w : {ls.a, ls.b})
-                if (w >= 0 && std::find(vertices.begin(), vertices.end(), w) == vertices.end()) vertices.push_back(w);
-        }
-        for (int w : vertices) corners.emplace_back(w, nullptr);
-        for (const auto& [w, ls] : corners) {
-            for (const Step& rs : ds.right().steps()) {
-                if (rs.b < 0 || !P_.is_reflex(rs.b) || rs.b == w) continue;
-                Cand k;
-                k.v = rs.b;
-                k.corner = w;
-                if (ls) {
-                    k.e = ls->oblique;
-                    k.up = ls->a >= 0 ? ls->a : -1;
-                    k.up_edge = ls->a < 0 ? ds.low().left_edge() : -1;
-                    k.low = ls->b >= 0 ? ls->b : -1;
-                    k.low_edge = ls->b < 0 ? ds.low().down_edge() : -1;
-                }
-                k.below = rs.a >= 0 ? rs.a : -1;
-                k.below_edge = rs.a < 0 ? ds.right().left_edge() : -1;
-                k.cut = rs.oblique;
-                found.push_back(k);
+        f.conditions = [H, u, e, v, ls, rs, le, de, rle, rect = f.rect](int c) {
+            const auto [L, B, R, T] = rect(c);
+            std::vector<Poly> g;
+            if (e >= 0) {
+                g.push_back(Charts::ge(L, ls.a >= 0 ? H.X(ls.a, c) : H.x_on(le, c, T)));
+                g.push_back(Charts::ge(B, ls.b >= 0 ? H.Y(ls.b, c) : H.y_on(de, c, H.X(u, c))));
             }
-        }
-        for (const Cand& k : found) {
-            bool any = false;
-            b_detail::Intervals iv;
-            for (int qq = a.q; qq <= b.q; ++qq) {
-                const bool first = qq == a.q, last = qq == b.q;
-                const RealRoot lo = first ? a.t : RealRoot(Rational(0));
-                if (last && !(lo < b.t)) continue;
-                const auto conds = conditions(k, qq);
-                std::vector<RealRoot> cuts{lo};
-                for (const Poly& g0 : conds) {
-                    const Poly g = trim(g0);
-                    if (g.size() >= 2)
-                        for (const auto& r : RealRoot::real_roots(g))
-                            if (r > lo && (!last || r < b.t)) cuts.push_back(r);
-                }
-                std::sort(cuts.begin(), cuts.end());
-                cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-                for (size_t i = 0; i < cuts.size(); ++i) {
-                    const bool tail = i + 1 == cuts.size();
-                    const Rational x = tail ? (last ? rational_between(cuts[i], b.t) : b_detail::rational_above(cuts[i]))
-                                            : rational_between(cuts[i], cuts[i + 1]);
-                    bool ok = true;
-                    for (const Poly& g : conds) ok = ok && sgn(b_detail::eval_poly(g, x)) >= 0;
-                    if (!ok) continue;
-                    iv.add(Angle(qq, cuts[i]), tail ? (last ? b : Angle(qq + 1, Rational(0))) : Angle(qq, cuts[i + 1]));
-                    any = true;
-                }
-            }
-            if (!any) continue;
-            cands[ds_key(k)] = k;
-            for (const auto& [x, y] : iv.v) feasible[ds_key(k)].add(x, y);
-        }
-    }
-
-    void maxima_on(const Cand& k, const Angle& a, const Angle& b) {
-        auto push = [&](int qq, const RealRoot& t, bool endpoint) {
-            out_.push_back({u_, k.e, k.v, k.corner, Angle(qq, t), value_at(area(k, qq), t).to_root(), endpoint});
+            g.push_back(Charts::ge(B, rs.a >= 0 ? H.Y(rs.a, c) : H.y_on(rle, c, H.X(u, c))));
+            g.push_back(Charts::ge(H.Y(v, c), B));
+            if (rs.oblique >= 0) g.push_back(H.side(rs.oblique, c, R, B));
+            return g;
         };
-        for (int qq = a.q; qq <= b.q; ++qq) {
-            const Frac A = area(k, qq);
-            const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
-            const bool first = qq == a.q, last = qq == b.q;
-            const RealRoot lo = first ? a.t : RealRoot(Rational(0));
-            if (last && lo > b.t) continue;
-            if (!first && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 && (!last || lo < b.t)) push(qq, lo, false);
-            if (g.size() >= 2)
-                for (const auto& x : RealRoot::real_roots(g)) {
-                    if (!(x > lo) || (last && !(x < b.t))) continue;
-                    if (b_detail::sign_before(g, x) > 0 && sign_after(g, x) < 0) push(qq, x, false);
-                }
-            if (first && sign_after(g, a.t) <= 0) push(qq, a.t, true);
-            if (last && b_detail::sign_before(g, b.t) >= 0) push(qq, b.t, true);
+        out.push_back(std::move(f));
+    }
+
+    void generate(const DoubleStaircase& ds, std::vector<Family>& out) const {
+        const auto rights = ds.right().steps();
+        for (const Step& ls : ds.low().steps()) {
+            // Each extremal vertex is the lower end of exactly one step.
+            for (const Step& rs : rights) {
+                if (ls.oblique >= 0) pair(ds, ls, -1, rs, out);
+                if (ls.b >= 0) pair(ds, ls, ls.b, rs, out);
+            }
         }
     }
 
