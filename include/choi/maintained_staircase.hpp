@@ -15,11 +15,17 @@
 //   and the hinge crossing an edge;
 // - the last step (a, delta-bar(u)): L(u, e) for the edge e holding delta-bar(u), the
 //   next vertex of V(a) met by delta(a), and the hinge crossing an edge.
+// The hinge of a first or last step can only cross an edge that the two rays through it
+// (delta(eta-bar(u)) or delta(a) down, eta(b) or eta(delta-bar(u)) left) hit just beyond
+// it, so the hinge event comes from the edges those rays hit: by binary search on V(b) or
+// V(a), and by ray shooting from a foot, O(log n) each. Those queries are repeated at
+// every entry of V(b), V(a) and L(u, e) popped for the step, which is when the edges hit
+// can change.
 // Ray events come from V(u) sorted angularly: the next vertex met by eta(u) or delta(u).
 //
 // A candidate is checked when it is popped; one that does not change the staircase is
 // dropped and the step's next candidate is scheduled. Where the paper leaves the update
-// rule or the candidate source open, the reading used is in spec/03 (Section 3.5).
+// rule or the candidate source open, the reading used is in spec/03 (Sections 3.5, 3.6).
 //
 // The rotation runs over the interval of orientations in which the closed lower-left
 // quadrant at u lies in P near u (where S_theta(u) is defined, see staircase.hpp): it
@@ -44,10 +50,13 @@ namespace choi {
 class MaintainedStaircase {
    public:
     static constexpr int L = Step::left_foot, D = Step::down_foot;
-    enum Src { Merge, CList, LLeft, LDown, VSplit, VDelta, Hinge, RayEta, RayDelta, NumSrc };
+    // Candidates at the same orientation are processed in this order. A foot hinge comes
+    // before the L(u, e) entries: when a foot's own edge turns horizontal (vertical), the
+    // hinge reaches it at the same instant as the entry for that edge's endpoint.
+    enum Src { Merge, CList, Hinge, LLeft, LDown, VSplit, VDelta, RayEta, RayDelta, NumSrc };
     static const char* src_name(int s) {
-        static const char* names[] = {"merge", "C(a,b)", "L(u,e) left foot", "L(u,e) down foot", "V(b) eta(b)",
-                                      "V(a) delta(a)", "foot hinge", "ray eta(u)", "ray delta(u)"};
+        static const char* names[] = {"merge", "C(a,b)", "foot hinge", "L(u,e) left foot", "L(u,e) down foot",
+                                      "V(b) eta(b)", "V(a) delta(a)", "ray eta(u)", "ray delta(u)"};
         return names[s];
     }
     struct Stats {
@@ -55,6 +64,7 @@ class MaintainedStaircase {
         long eta_jump = 0, eta_tip_removed = 0, eta_edge = 0;      // ray events of eta(u)
         long delta_nearer = 0, delta_nearer_tip = 0, delta_farther = 0, delta_edge = 0;  // ray events of delta(u)
         long steps_built_at_ray_events = 0;
+        long hinge_by_visibility = 0, hinge_by_ray_shooting = 0;  // hinge edge queries
     };
 
     // The orientations (start, end) over which S_theta(u) is defined.
@@ -293,11 +303,76 @@ class MaintainedStaircase {
         if (c && (!best || compare_cand(*c, *best) < 0)) best = c;
     }
 
-    // Hinge candidates of a first or last step (Section 3.5 of spec/03: not in the event map).
-    void build_hinge(Node* x) {
+    // The edges the hinge of a first or last step can hit next (spec/03, Section 3.6).
+    // Just before the hinge r reaches an edge g, both rays through r (the one from the
+    // step's upper end down, the one from its lower end leftward) hit g just beyond r,
+    // except a ray whose source lies on g, which never hits it. So g is among the edges
+    // hit by the two rays (Lemma 12: "binary search on L(u, e) and V(v) with queries
+    // delta(eta-bar(u)) and eta(v)"):
+    // - type (B): g is the oblique edge (the oblique segment shrinks to the hinge);
+    // - first step (eta-bar(u), b): eta(b), by binary search on V(b), and delta(eta-bar(u));
+    // - last step (a, delta-bar(u)): delta(a), by binary search on V(a), and eta(delta-bar(u));
+    // - single step (eta-bar(u), delta-bar(u)): delta(eta-bar(u)) and eta(delta-bar(u)).
+    // A ray from a foot is answered by ray shooting (the structure of Lemma 5). The edge a
+    // ray hits changes only when it meets a vertex (entries of V(b), V(a), L(u, e)) or when
+    // a foot changes edge (a ray event), and the step is rescheduled at each of these.
+    std::vector<int> hinge_edges(const Node* x, const Angle& ref) {
+        if (x->o >= 0) return {x->o};
+        std::vector<int> out;
+        if (x->a == L) {
+            if (x->b >= 0) {
+                ++stats_.hinge_by_visibility;
+                out.push_back(M_.edge_hit_after(x->b, ref, Dir::MinusX));
+            } else {
+                ++stats_.hinge_by_ray_shooting;
+                out.push_back(foot_ray_edge(ref, true));
+            }
+            ++stats_.hinge_by_ray_shooting;
+            out.push_back(foot_ray_edge(ref, false));
+        } else {
+            ++stats_.hinge_by_visibility;
+            out.push_back(M_.edge_hit_after(x->a, ref, Dir::MinusY));
+            ++stats_.hinge_by_ray_shooting;
+            out.push_back(foot_ray_edge(ref, true));
+        }
+        if (out[0] == out[1]) out.pop_back();
+        return out;
+    }
+    // The edge hit just after ref by eta(delta-bar(u)) (from_down) or by delta(eta-bar(u)).
+    // It stays the same until the next entry of L(u, e) for the edge e holding that foot, or
+    // the next ray event moving the foot, so the ray is shot at a rational orientation
+    // before both.
+    int foot_ray_edge(const Angle& ref, bool from_down) const {
+        const Cand strict{ref, NumSrc, 0};
+        Angle ub = end_;
+        const auto& Llist = from_down ? M_.L_down(u_, de_) : M_.L_left(u_, le_);
+        if (auto c = next_in(Llist, from_down ? LDown : LLeft, &strict); c && c->th < ub) ub = c->th;
+        const auto& rays = from_down ? M_.met_downward(u_) : M_.met_leftward(u_);
+        if (auto c = next_in(rays, from_down ? RayDelta : RayEta, &strict); c && c->th < ub) ub = c->th;
+        const Angle th = angle_between(ref, ub);
+        const Rational t = th.t.rational_value();
+        const int q = th.quadrant();
+        auto eval = [&](const Poly& p) {
+            Rational v = 0;
+            for (auto it = p.rbegin(); it != p.rend(); ++it) v = v * t + *it;
+            return v;
+        };
+        const LocalLin U = local_lin(P_.vertex(u_), q);
+        const Frac f = from_down ? foot_y(de_, q) : foot_x(le_, q);
+        const Rational fv = eval(f.N) / eval(f.D);
+        const prs::Point src = from_down ? world_of(eval(U.X), fv, q, t) : world_of(fv, eval(U.Y), q, t);
+        const auto W = world_axis(q, from_down ? Dir::MinusX : Dir::MinusY);
+        const prs::Hit h = M_.ray_shooter().shoot(src, prs::Point(eval(W.first), eval(W.second)));
+        if (h.kind != prs::Hit::Edge || sgn(h.t) <= 0)
+            unexpected(std::string(from_down ? "eta(delta-bar(u))" : "delta(eta-bar(u))") +
+                       " does not leave through the relative interior of an edge");
+        return h.index;
+    }
+    // Orientations at which the hinge of x lies on one of the edges (cubic or quartic in t).
+    void build_hinge(Node* x, const std::vector<int>& edges) {
         x->hinge.clear();
         const int viewer = x->a == L && x->b == D ? u_ : (x->a == L ? x->b : x->a);
-        for (int e : M_.visible_edges(viewer)) {
+        for (int e : edges) {
             for (int q = 0; q < 4; ++q) {
                 const Frac X = coord(x->a, true, q), Y = coord(x->b, false, q);
                 const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
@@ -346,7 +421,7 @@ class MaintainedStaircase {
             take_min(best, next_in(merge, Merge, after));
             take_min(best, next_in(M_.C(x->a, x->b), CList, after));
         } else {
-            if (after == nullptr) build_hinge(x);
+            build_hinge(x, hinge_edges(x, after ? after->th : now_));
             take_min(best, next_in(x->hinge, Hinge, after));
             if (first) {
                 take_min(best, next_in(M_.L_left(u_, le_), LLeft, after));

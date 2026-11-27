@@ -184,18 +184,55 @@ when e is vertical (left foot) or horizontal (down foot):
 - left foot, t the lower end of e: real only when t is the first tip (a merge).
   Otherwise it is the same instant as the first step's hinge event, and it is dropped.
 
-**The hinge of the first and last steps (gap).** Lemma 12 schedules the first step's
-events from L(u, e) and V(v) only. Those give vertex events, never "the hinge hits an
-edge" for a step with a foot as an endpoint. The catalogue shows these events occur.
-Our reading: when a first or last step is created, list the orientations at which its
-hinge lies on an edge visible from its vertex end (from u for the single step (eta-bar,
-delta-bar)). The hinge is (L_x, b_y), (a_x, D_y) or (L_x, D_y), so each orientation is a
-root of a cubic or quartic in t. This costs O(n) per creation of a first or last step,
-not O(log n). Popped: 346 applied, 54 dropped.
+**The hinge of the first and last steps: the queries are ray shots, not vertex events
+(revised 2026-11-27).** Lemma 12 schedules a first step's events by "binary search on
+L(u, e) and V(v) with queries delta(eta-bar(u)) and eta(v)" (for a last step,
+eta(delta-bar(u)) and delta(v)). The hinge hitting an edge is an event of this step
+whose angle is a cubic or quartic, never a vertex alignment. Our first reading took both
+queries as sources of vertex events, so the hinge events had no source in the paper.
+They were then found by testing the hinge against every edge visible from the step's
+vertex end, at a cost of O(n) per creation of a first or last step. Creations can number
+Theta(n^2) per u, so that reading broke Lemma 10's bound (review of 2026-11-27).
 
-**V(a) with query delta(a) on the last step.** The paper prescribes it. By the same
-argument as for C(a, b) it never produces an event: 0 of 150 popped candidates applied.
-It is kept, and fails loudly if one ever applies.
+Reading now used: each query asks which edge the ray hits now. A binary search on V(v)
+with the ray eta(v) is a ray shot from v through its visibility polygon. The hinge event
+follows from those edges in O(1):
+1. Type (A) step, hinge r. Just before r reaches an edge g, both rays through r hit g just
+   beyond r: nothing else fits in the shrinking corner. The exception is a ray whose
+   source lies on g, which never hits it. This happens when g is the foot's own edge
+   turning vertical (or horizontal), or an edge at the vertex end turning horizontal (or
+   vertical). The other ray still hits g. So g is one of the (at most) two edges hit by
+   the rays through r, and the event is the first root of "r on the line of that edge".
+2. Type (B) step: the oblique segment shrinks to the hinge on its own edge.
+3. The edge a ray hits changes only when the ray meets a vertex or its source changes
+   edge. Those are the entries of V(b), V(a) and L(u, e), and the ray events, all already
+   in the queue. The step is rescheduled when each of them is popped.
+
+So a first step queries eta(b) on V(b) and delta(eta-bar(u)). A last step queries delta(a)
+on V(a) and eta(delta-bar(u)). The single step (eta-bar(u), delta-bar(u)) queries both foot
+rays.
+- A ray from a foot has no visibility polygon. It is answered by the ray-shooting structure
+  of Lemma 5 (pedestrian-ray-shooting), shot at a rational orientation between the query
+  and the next entry of L(u, e) or the next ray event, an interval in which its edge cannot
+  change. The text names no structure for this query. Ray shooting is our choice and costs
+  O(log n), as the lemma requires.
+- Ties: the hinge reaching a foot's own edge happens at the same instant as the L(u, e)
+  entry for that edge's endpoint. Hinge candidates are therefore processed first among
+  candidates at one orientation.
+
+Evidence. The default run of `test_maintained_staircase` is unchanged in every count
+against the reading it replaces: 1,911 events, 71,456 compared orientations, 0 failures.
+It gives 346 hinge events applied and 0 dropped (the old reading dropped 54). The stress
+run (`test_maintained_staircase 0 -1 -1 12 22`: stars of 22 to 28 vertices, combs,
+spirals; 108 rotations, 2,851 events) has 0 failures. Querying one ray only fails, as the
+exception predicts. With eta(delta-bar(u)) alone for the single step, comb(2, seed 7)
+u = 2 throws when edge 0 turns horizontal. With eta(b) alone for the first step,
+comb(2, seed 1) u = 5 throws when an edge at b turns horizontal.
+
+**V(a) with query delta(a) on the last step.** Read as a vertex event source, it never
+produced an event (0 of 112 popped candidates applied). Its role is the query above: each
+popped entry re-queries the edge delta(a) hits. A popped entry that would change the
+staircase still fails loudly.
 
 **V(b) with query eta(b) on the first step.** A vertex v met by eta(b) splits the step only
 if v lies on the step's horizontal segment: between the hinge (type A) or eta-bar(b) on
@@ -251,8 +288,8 @@ were taken from S(q).
 that may occur". When popped, a candidate that does not change the staircase is dropped
 and the step's next one is scheduled. Most drops are L(u, e) entries for vertices that
 are not on the foot's vertical or horizontal segment, or are hidden behind the chain.
-- Default run: 637 left-foot and 652 down-foot entries dropped, against 148 and 147
-  applied.
+- Default run: 570 left-foot and 590 down-foot entries dropped, against 148 and 147
+  applied. (Before hinge candidates took precedence at equal orientations: 637 and 652.)
 - This is within Lemma 10's count: L(u, e) has O(n) entries per edge.
 
 ## 3.7 Step 5: the double staircase (Section 4.3), readings and evidence (2026-11-27)

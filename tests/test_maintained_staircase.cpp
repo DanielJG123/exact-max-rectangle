@@ -40,6 +40,8 @@ static void accumulate(choi::MaintainedStaircase::Stats& total, const choi::Main
     total.delta_farther += st.delta_farther;
     total.delta_edge += st.delta_edge;
     total.steps_built_at_ray_events += st.steps_built_at_ray_events;
+    total.hinge_by_visibility += st.hinge_by_visibility;
+    total.hinge_by_ray_shooting += st.hinge_by_ray_shooting;
 }
 
 static std::string show(const catalogue::Signature& s) {
@@ -174,6 +176,8 @@ int main(int argc, char** argv) {
               << total.eta_tip_removed << ", foot changes edge " << total.eta_edge << "; delta(u) foot jumps nearer "
               << total.delta_nearer << " (q becomes a tip " << total.delta_nearer_tip << "), farther " << total.delta_farther << ", foot changes edge "
               << total.delta_edge << "; steps taken from S(q) " << total.steps_built_at_ray_events << "\n";
+    std::cout << "foot hinge edges queried: binary search on V(v) " << total.hinge_by_visibility
+              << ", ray shooting from a foot " << total.hinge_by_ray_shooting << "\n";
     std::cout << "test_maintained_staircase: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

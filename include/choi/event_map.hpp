@@ -18,10 +18,12 @@
 #pragma once
 
 #include "choi/rotation.hpp"
+#include "prs/ray_shooter.hpp"
 #include "prs/visibility.hpp"
 
 #include <array>
 #include <map>
+#include <memory>
 
 namespace choi {
 
@@ -43,6 +45,9 @@ class EventMap {
     };
 
     explicit EventMap(const prs::SimplePolygon& P) : P_(P), n_(P.size()) {
+        prs::Options opt;
+        opt.check_simple = false;
+        rs_ = std::make_unique<prs::RayShooter>(P.vertices(), opt);
         build_visibility();
         build_C();
         build_L();
@@ -71,6 +76,49 @@ class EventMap {
             if (on_closed_segment(local_at(s, a), local_at(f, a), x)) return true;
         return false;
     }
+    // The edge hit just after orientation th by the ray from vertex p in local direction d
+    // ("binary search on V(v) with query eta(v)", Lemma 12): the boundary of V(p) is sorted
+    // by angle around p, so the segment the ray leaves through is found by binary search.
+    // The ray turns counterclockwise as theta grows, so a ray through a vertex of V(p) is
+    // resolved to the segment counterclockwise after it.
+    int edge_hit_after(int p, const Angle& th, Dir d) const {
+        const auto W = world_axis(th.quadrant(), d);
+        const FieldValue dx = value_at(W.first, th.t), dy = value_at(W.second, th.t);
+        const auto& ch = V_[p].chain;
+        const prs::Point& Z = P_.vertex(p);
+        const FieldValue rx(Rational(ch[0].p.x - Z.x)), ry(Rational(ch[0].p.y - Z.y));
+        // Half-turn of a direction measured counterclockwise from s_0: [0, pi) or [pi, 2 pi).
+        auto half = [&](const FieldValue& x, const FieldValue& y) {
+            const int c = sgn(rx * y - ry * x);
+            return (c > 0 || (c == 0 && sgn(rx * x + ry * y) > 0)) ? 0 : 1;
+        };
+        const int hd = half(dx, dy);
+        auto beyond = [&](size_t k) {  // s_k is strictly counterclockwise of the ray
+            const FieldValue vx(Rational(ch[k].p.x - Z.x)), vy(Rational(ch[k].p.y - Z.y));
+            const int hv = half(vx, vy);
+            if (hv != hd) return hv > hd;
+            return sgn(dx * vy - dy * vx) > 0;
+        };
+        size_t lo = 0, hi = ch.size();
+        while (lo < hi) {
+            const size_t mid = (lo + hi) / 2;
+            if (beyond(mid)) hi = mid;
+            else lo = mid + 1;
+        }
+        if (lo == 0 || lo == ch.size()) throw std::logic_error("choi: ray from a vertex leaves its visibility polygon's wedge");
+        const int e = chain_edge(ch[lo - 1], ch[lo]);
+        if (e < 0) throw std::logic_error("choi: ray from a vertex leaves through a window");
+        return e;
+    }
+    // The polygon edge holding the boundary segment ab of a visibility polygon, or -1 (a window).
+    int chain_edge(const prs::VisibilityPoint& a, const prs::VisibilityPoint& b) const {
+        if (a.vertex >= 0 && (b.vertex == P_.next(a.vertex) || b.edge == a.vertex)) return a.vertex;
+        if (a.edge >= 0 && (b.vertex == P_.next(a.edge) || b.edge == a.edge)) return a.edge;
+        return -1;
+    }
+    // Ray shooting in P (Hershberger and Suri, as in Lemma 5).
+    const prs::RayShooter& ray_shooter() const { return *rs_; }
+
     // The edge hit just behind vertex q by the ray from p through q (q a vertex of V(p)
     // where the boundary of V(p) leaves along a window), or -1.
     int edge_behind(int p, int q) const {
@@ -216,6 +264,7 @@ class EventMap {
 
     const prs::SimplePolygon& P_;
     int n_;
+    std::unique_ptr<prs::RayShooter> rs_;
     std::vector<prs::VisibilityPolygon> V_;
     std::vector<std::vector<char>> vis_;
     std::vector<std::vector<std::vector<std::pair<prs::Point, prs::Point>>>> pieces_;

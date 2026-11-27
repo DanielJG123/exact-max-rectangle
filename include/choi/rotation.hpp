@@ -142,6 +142,37 @@ inline std::vector<Angle> roots_in_quadrant(const Poly& p0, int q, bool* degener
 // Local axis directions.
 enum class Dir { PlusX, PlusY, MinusX, MinusY };
 
+// World vector of the local axis direction d in quadrant q, as polynomials in t (scaled
+// by 1/cos(phi) > 0). It turns counterclockwise as t grows.
+inline std::pair<Poly, Poly> world_axis(int quadrant, Dir d) {
+    const Rational one(1), zero(0);
+    Poly x, y;
+    switch (d) {
+        case Dir::PlusX: x = {one}; y = {zero, one}; break;
+        case Dir::MinusX: x = {-one}; y = {zero, -one}; break;
+        case Dir::PlusY: x = {zero, -one}; y = {one}; break;
+        case Dir::MinusY: x = {zero, one}; y = {-one}; break;
+    }
+    for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {  // undo the clockwise quarter turns
+        Poly nx = -y, ny = x;
+        x = nx;
+        y = ny;
+    }
+    return {trim(x), trim(y)};
+}
+
+// World coordinates of the point with local coordinates (X, Y) at rational t in quadrant q.
+inline prs::Point world_of(const Rational& X, const Rational& Y, int quadrant, const Rational& t) {
+    const Rational s = 1 + t * t;
+    Rational x = (X - t * Y) / s, y = (Y + t * X) / s;
+    for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
+        Rational nx = -y, ny = x;
+        x = nx;
+        y = ny;
+    }
+    return prs::Point(x, y);
+}
+
 // The unique orientation theta in [0, 2*pi) at which the vector w - p points along the
 // local direction d. p != w.
 inline Angle alignment_angle(const prs::Point& p, const prs::Point& w, Dir d) {
