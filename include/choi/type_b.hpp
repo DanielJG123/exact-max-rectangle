@@ -327,15 +327,26 @@ class TypeB1 {
             return Frac{(Vl.X - Pl.X) * (Ul.Y - Ql.Y), Poly{Rational(1), Rational(0), Rational(1)}};
         };
         auto deriv = [&](const Frac& A) { return trim(derivative(A.N) * A.D - A.N * derivative(A.D)); };
+        // Pruned mode (largest(), area_bounds.hpp): maxima that cannot exceed the floor are
+        // dropped, and charts whose area is bounded below it are skipped.
+        const RealRoot* floor = area_floor();
         auto push = [&](int qq, const RealRoot& t, bool endpoint) {
-            out_.push_back({u_, p, q, v, Angle(qq, t), value_at(area(qq), t).to_root(), endpoint});
+            const FieldValue a = value_at(area(qq), t);
+            if (floor && !a.exceeds(*floor)) return;
+            out_.push_back({u_, p, q, v, Angle(qq, t), a.to_root(), endpoint});
         };
         for (int qq = a.q; qq <= b.q; ++qq) {
             const Frac A = area(qq);
-            const Poly g = deriv(A);
             const bool first = qq == a.q, last = qq == b.q;
             const RealRoot lo = first ? a.t : RealRoot(Rational(0));
             if (last && lo > b.t) continue;
+            if (floor) {
+                Rational lo_q = rational_below(lo);
+                if (lo_q < 0) lo_q = 0;
+                const auto ub = area_upper_bound(A.N, A.D, lo_q, last ? std::optional<Rational>(rational_above(b.t)) : std::nullopt);
+                if (ub && *ub < lower_double(*floor)) continue;
+            }
+            const Poly g = deriv(A);
             // The joint with the previous chart, inside [a, b].
             if (!first && lo == RealRoot(Rational(0)) && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 &&
                 (!last || lo < b.t))

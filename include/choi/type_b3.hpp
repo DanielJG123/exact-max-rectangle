@@ -130,10 +130,22 @@ class TypeB3 {
             const Frac s1 = reduced(b_detail::frac_sub(s, frac(Poly{Rational(1)})));
             std::array<Poly, 3> g;
             std::array<Frac, 3> A;
-            for (int k = 0; k < 3; ++k) {
-                A[k] = area(sides(e, v, c, static_cast<Shape>(k)));
-                g[k] = trim(derivative(A[k].N) * A[k].D - A[k].N * derivative(A[k].D));
+            for (int k = 0; k < 3; ++k) A[k] = area(sides(e, v, c, static_cast<Shape>(k)));
+            // Pruned mode (largest(), area_bounds.hpp): every candidate here has the area of one
+            // of the three shapes, so the chart is skipped if all three are bounded below the floor.
+            if (const RealRoot* floor = area_floor()) {
+                Rational lo_q = rational_below(lo);
+                if (lo_q < 0) lo_q = 0;
+                const std::optional<Rational> hi_q = last ? std::optional<Rational>(rational_above(I_.second.t)) : std::nullopt;
+                const double fl = lower_double(*floor);
+                bool below = true;
+                for (int k = 0; k < 3 && below; ++k) {
+                    const auto ub = area_upper_bound(A[k].N, A[k].D, lo_q, hi_q);
+                    below = ub && *ub < fl;
+                }
+                if (below) continue;
             }
+            for (int k = 0; k < 3; ++k) g[k] = trim(derivative(A[k].N) * A[k].D - A[k].N * derivative(A[k].D));
             std::set<RealRoot> seen;
             for (int k = 0; k < 3; ++k) {
                 if (g[k].size() < 2) continue;
