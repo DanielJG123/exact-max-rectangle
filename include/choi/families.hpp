@@ -215,6 +215,19 @@ struct Charts {
 // rotation (FamilyEngine::run_shared).
 struct DeferredFamilies {};
 
+// Another sweep on a shared rotation (FamilyEngine::run_shared), with its own condition cuts:
+// TypeB1 (spec/03 3.24). The driver calls start once, after the families' initial
+// generation; cut(a) when a is the earliest pending cut of all sweeps and comes strictly
+// before the next structural event; structural(ds, a) after every event at a has been
+// processed and before the change logs are cleared; finish at the end.
+struct RotationListener {
+    std::function<void(DoubleStaircase&)> start;
+    std::function<std::optional<Angle>()> next_cut;
+    std::function<void(const Angle&)> cut;
+    std::function<void(DoubleStaircase&, const Angle&)> structural;
+    std::function<void(DoubleStaircase&)> finish;
+};
+
 class FamilyEngine {
    public:
     using Generator = std::function<void(const DoubleStaircase&, const Angle& sample, std::vector<Family>&)>;
@@ -234,11 +247,12 @@ class FamilyEngine {
     // staircase and its events are shared. Each pair sees the same staircase states at the
     // same angles as in a run of its own, so its maxima are the same.
     static std::vector<std::vector<LocalMaxF>> run_shared(const EventMap& M, int u,
-                                                          const std::vector<std::pair<Generator, Updater>>& parts) {
+                                                          const std::vector<std::pair<Generator, Updater>>& parts,
+                                                          const std::vector<RotationListener>& listeners = {}) {
         FamilyEngine engine(nullptr);
         std::vector<std::vector<LocalMaxF>> outs(parts.size());
         DoubleStaircase ds(M, u);
-        engine.incremental_shared(ds, parts, outs);
+        engine.incremental_shared(ds, parts, outs, listeners);
         return outs;
     }
     // Pruned mode (area_floor() set): families skipped at insertion, and maxima skipped.
@@ -490,7 +504,7 @@ class FamilyEngine {
     // incremental() for several pairs on one staircase: the same loop, with each pair's cuts
     // and changes applied to its own sweep.
     void incremental_shared(DoubleStaircase& ds, const std::vector<std::pair<Generator, Updater>>& parts,
-                            std::vector<std::vector<LocalMaxF>>& outs) {
+                            std::vector<std::vector<LocalMaxF>>& outs, const std::vector<RotationListener>& listeners) {
         auto sample_after = [&ds](const Angle& at) {
             const auto next = ds.peek();
             return angle_between(at, next ? *next : ds.end());
@@ -503,14 +517,19 @@ class FamilyEngine {
             sweeps[i]->apply(std::move(init), ds.start());
         }
         ds.clear_changes();
+        for (const auto& l : listeners) l.start(ds);
         for (;;) {
             const auto structural = ds.peek();
             std::optional<Angle> cut;
             for (const auto& sw : sweeps)
                 if (const auto c = sw->next_cut(); c && (!cut || *c < *cut)) cut = c;
+            for (const auto& l : listeners)
+                if (const auto c = l.next_cut(); c && (!cut || *c < *cut)) cut = c;
             if (cut && (!structural || *cut < *structural)) {
                 for (const auto& sw : sweeps)
                     if (const auto c = sw->next_cut(); c && *c == *cut) sw->apply({}, *cut);
+                for (const auto& l : listeners)
+                    if (const auto c = l.next_cut(); c && *c == *cut) l.cut(*cut);
                 continue;
             }
             if (!structural) break;
@@ -523,9 +542,11 @@ class FamilyEngine {
                 const auto c = sweeps[i]->next_cut();
                 if (update_families || (c && *c == *structural)) sweeps[i]->apply(std::move(changes), *structural);
             }
+            for (const auto& l : listeners) l.structural(ds, *structural);
             ds.clear_changes();
         }
         for (const auto& sw : sweeps) sw->finish();
+        for (const auto& l : listeners) l.finish(ds);
     }
 
     void window(const DoubleStaircase& ds, const Angle& a, const Angle& b, const Generator& gen) {

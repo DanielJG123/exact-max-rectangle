@@ -1,7 +1,8 @@
 // FamilyEngine::run_shared (largest(), spec/08): types B2, C, D and E on one rotation of the
 // double staircase must give exactly the maxima they give with an engine of their own (ids,
 // orientation, exact area, endpoint flag, in the same order), for every reflex top vertex
-// with a nonempty interval, on P and on its mirror image.
+// with a nonempty interval, on P and on its mirror image. So must B1, which listens to the
+// same rotation with its own procedure (TypeB1::listener, spec/03 3.24).
 #include "choi/mirror.hpp"
 #include "choi/type_b.hpp"
 #include "choi/type_cd.hpp"
@@ -29,7 +30,7 @@ static bool same_f(const choi::LocalMaxF& x, const choi::LocalMaxF& y) {
 
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 6;
-    long tops = 0, maxima = 0;
+    long tops = 0, maxima = 0, b1_maxima = 0;
     for (int s = 0; s < polygons; ++s) {
         const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : choi_test::notched(1 + (s / 3) % 2, 200 + s);
         const prs::SimplePolygon P(ring);
@@ -45,8 +46,18 @@ int main(int argc, char** argv) {
                 choi::TypeC c(*Q, u, choi::DeferredFamilies{});
                 choi::TypeD d(*Q, u, choi::DeferredFamilies{});
                 choi::TypeE e(*Q, u, choi::DeferredFamilies{});
+                choi::TypeB1 b1(M, u, choi::DeferredFamilies{});
                 const auto outs = choi::FamilyEngine::run_shared(
-                    M, u, {{b2.generator(), b2.updater()}, {c.generator(), c.updater()}, {d.generator(), d.updater()}, {e.generator(), e.updater()}});
+                    M, u, {{b2.generator(), b2.updater()}, {c.generator(), c.updater()}, {d.generator(), d.updater()}, {e.generator(), e.updater()}},
+                    {b1.listener()});
+                const choi::TypeB1 B1(M, u);
+                check(same_lists(B1.maxima(), b1.maxima(),
+                                 [](const choi::LocalMaxB& x, const choi::LocalMaxB& y) {
+                                     return x.left == y.left && x.bottom == y.bottom && x.right == y.right && x.th == y.th &&
+                                            x.area == y.area && x.endpoint == y.endpoint;
+                                 }),
+                      where + ": B1 differs");
+                b1_maxima += static_cast<long>(b1.maxima().size());
                 const choi::TypeB2 B2(M, u);
                 check(same_lists(B2.maxima(), outs[0],
                                  [&](const choi::LocalMaxB2& x, const choi::LocalMaxF& y) {
@@ -64,7 +75,7 @@ int main(int argc, char** argv) {
             }
         }
     }
-    std::cout << "top vertices " << tops << ", maxima from the shared runs " << maxima << "\n";
+    std::cout << "top vertices " << tops << ", maxima from the shared runs " << maxima << " (B2 to E), " << b1_maxima << " (B1)\n";
     std::cout << "test_shared_families: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
