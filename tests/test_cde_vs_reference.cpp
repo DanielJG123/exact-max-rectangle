@@ -151,8 +151,22 @@ int main(int argc, char** argv) {
     std::map<std::string, long> matched_by;  // "production type / reference subtype"
     for (int s = 0; s < polygons; ++s) {
         if (only_polygon >= 0 && s != only_polygon) continue;
-        const auto ring = s == 2 ? d2_polygon() : s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
-        const std::string name = "polygon " + std::to_string(s);
+        // Polygons 0 to 2 (the default): notched, star, the D2 polygon. Beyond them (wider
+        // validation, issue #4): comb, spiral, a spiky star and a mild star, in turn.
+        std::string family;
+        prs_test::Ring ring;
+        if (s < 3) {
+            ring = s == 2 ? d2_polygon() : s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
+            family = s == 2 ? "d2" : s % 2 == 0 ? "notched(1)" : "star(10, 0.4)";
+        } else {
+            switch ((s - 3) % 4) {
+                case 0: ring = prs_test::comb(2, 500 + s), family = "comb(2)"; break;
+                case 1: ring = prs_test::spiral(2, 500 + s), family = "spiral(2)"; break;
+                case 2: ring = prs_test::star(12, 500 + s, 0.05), family = "star(12, 0.05)"; break;
+                default: ring = prs_test::star(10, 500 + s, 0.4), family = "star(10, 0.4)"; break;
+            }
+        }
+        const std::string name = "polygon " + std::to_string(s) + " (" + family + ", n " + std::to_string(ring.size()) + ")";
         const prs::SimplePolygon P(ring);
         // Reference.
         const pref::Reference ref(P);

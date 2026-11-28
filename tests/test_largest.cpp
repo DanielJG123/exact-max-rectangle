@@ -6,12 +6,21 @@
 //   small margin (contacts lie on its boundary).
 // This checks the corner computation, including the mapping back from the mirror pass. The
 // containment itself is decided exactly by the solvers; this is a second, approximate check.
+// Also, the pruned solver on 4 threads, largest(P, nullptr, 4), must return exactly the
+// rectangle largest_rectangle(P) returns (type, area, corners).
+//
+//   test_largest [polygons, default 2]      generated polygons
+//   test_largest <rings file>               the polygons of a rings file ("POLYGON <name>",
+//                                           "RING x0 y0 ..."), e.g. from tools/benchmark.py
 #include "choi/largest.hpp"
 #include "notched_ring.hpp"
 #include "polygons.hpp"
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 
 static long failures = 0, checks = 0;
 static bool check(bool ok, const std::string& what) {
@@ -91,6 +100,14 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring) {
         }
         check(clear, where + ": an edge of P cuts the rectangle");
     }
+    const auto fast = choi::largest(P, nullptr, 4);
+    check(fast.has_value() == overall.has_value(), name + ": largest and largest_rectangle disagree on existence");
+    if (fast && overall) {
+        bool same = fast->type == overall->type && fast->area == overall->area;
+        for (int i = 0; i < 4; ++i)
+            same = same && fast->corners[i].first == overall->corners[i].first && fast->corners[i].second == overall->corners[i].second;
+        check(same, name + ": largest (pruned, 4 threads) differs from largest_rectangle");
+    }
     std::cout << name << ":";
     for (const auto& [type, r] : best) std::cout << " " << type << " " << r.area.approx();
     if (overall) std::cout << "; largest " << overall->type << " " << overall->area.approx() << " at angle " << overall->angle();
@@ -98,6 +115,31 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring) {
 }
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]).find_first_not_of("0123456789") != std::string::npos) {
+        std::ifstream in(argv[1]);
+        if (!in) {
+            std::cerr << "cannot read " << argv[1] << "\n";
+            return 2;
+        }
+        std::string line, name;
+        long skipped = 0;
+        while (std::getline(in, line)) {
+            if (line.rfind("POLYGON ", 0) == 0) name = line.substr(8);
+            if (line.rfind("RING", 0) != 0) continue;
+            std::istringstream ss(line.substr(4));
+            prs_test::Ring ring;
+            double x, y;
+            while (ss >> x >> y) ring.emplace_back(x, y);
+            try {
+                check_polygon(name, ring);
+            } catch (const std::exception& e) {
+                ++skipped;
+                std::cout << name << ": rejected (" << e.what() << ")\n";
+            }
+        }
+        std::cout << "test_largest: " << checks << " checks, " << failures << " failures (" << skipped << " polygons rejected)\n";
+        return failures == 0 ? 0 : 1;
+    }
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
     for (int s = 0; s < polygons; ++s) {
         switch (s % 4) {
