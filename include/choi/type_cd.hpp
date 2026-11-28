@@ -182,7 +182,7 @@ class TypeC {
                 // The closed window from t0 to ts, widened to rationals around t0: tight ones
                 // (t0_below and t0_above are a unit off, and with them the window held most
                 // polynomials' other roots, so almost every check fell through to an exact
-                // isolation; spec/03 3.35).
+                // isolation; spec/03 3.36).
                 const Rational lo = m.side > 0 ? t0_lo : ts, hi = m.side > 0 ? ts : t0_hi;
                 if (root_free(p, lo, hi)) break;
                 if (halvings == 24) {  // inconclusive: isolate exactly and move the window's end

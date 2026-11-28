@@ -25,6 +25,7 @@
 #include "choi/type_cd.hpp"
 #include "choi/type_f.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -69,6 +70,56 @@ struct Rectangle {
 };
 
 namespace largest_detail {
+
+// Candidates rejected by the exact containment check below, over the process (tests: 0 on
+// input in general position, where every type's conditions are complete).
+inline std::atomic<long>& invalid_candidates() {
+    static std::atomic<long> n{0};
+    return n;
+}
+
+// Whether the closed box [L, R] x [B, T] (left, bottom, right, top in the axes at th) lies in
+// the closed polygon Q, exactly in Q(t) (issue #3: on collinear input a type's conditions can
+// admit a rectangle outside Q, lattice 26). No edge of Q meets the open box, and its centre is
+// inside Q. O(n); run only on candidates that could become an answer or raise the floor.
+inline bool box_in_polygon(const prs::SimplePolygon& Q, const Angle& th, const std::array<FieldValue, 4>& box) {
+    const auto& [L, B, R, T] = box;
+    if (!(L < R) || !(B < T)) return false;
+    const int n = Q.size();
+    std::vector<LocalValue> V;
+    V.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) V.push_back(local_at(Q.vertex(i), th));
+    // The closed segment ab meets the open box: s in [0, 1] with L < x(s) < R and B < y(s) < T.
+    auto meets = [&](const LocalValue& a, const LocalValue& b) {
+        FieldValue lo(0), hi(1);
+        bool lo_open = false, hi_open = false;
+        auto clip = [&](const FieldValue& p0, const FieldValue& d, const FieldValue& lim, bool upper) {
+            const int sd = sgn(d);
+            if (sd == 0) return upper ? p0 < lim : p0 > lim;
+            const FieldValue t = (lim - p0) / d;
+            if (upper == (sd > 0)) {
+                if (t < hi || (t == hi && !hi_open)) hi = t, hi_open = true;
+            } else if (t > lo || (t == lo && !lo_open)) {
+                lo = t, lo_open = true;
+            }
+            return true;
+        };
+        const FieldValue dx = b.x - a.x, dy = b.y - a.y;
+        if (!clip(a.x, dx, L, false) || !clip(a.x, dx, R, true) || !clip(a.y, dy, B, false) || !clip(a.y, dy, T, true))
+            return false;
+        return lo < hi || (lo == hi && !lo_open && !hi_open);
+    };
+    for (int i = 0; i < n; ++i)
+        if (meets(V[static_cast<size_t>(i)], V[static_cast<size_t>(Q.next(i))])) return false;
+    const FieldValue cx = (L + R) / FieldValue(2), cy = (B + T) / FieldValue(2);
+    bool inside = false;  // crossing number; the centre is not on the boundary here
+    for (int i = 0; i < n; ++i) {
+        const auto& a = V[static_cast<size_t>(i)];
+        const auto& b = V[static_cast<size_t>(Q.next(i))];
+        if ((a.y > cy) != (b.y > cy) && a.x + (cy - a.y) * (b.x - a.x) / (b.y - a.y) > cx) inside = !inside;
+    }
+    return inside;
+}
 
 // Corners in world coordinates of the box [L, R] x [B, T] in the axes at th, counterclockwise
 // from the box's bottom-left; for a rectangle found on the mirror image (x -> -x), mapped back
@@ -135,14 +186,18 @@ class Best {
    public:
     // Keeps every rectangle of the largest area per type (exact ties are all kept); corners
     // are computed only for those.
+    // valid: an exact containment check, run only for a rectangle that would be kept.
     void offer(const std::string& type, const RealRoot& area,
-               const std::function<std::array<std::pair<RealRoot, RealRoot>, 4>()>& corners) {
+               const std::function<std::array<std::pair<RealRoot, RealRoot>, 4>()>& corners,
+               const std::function<bool()>& valid = {}) {
         auto& list = best_[type];
-        if (!list.empty()) {
-            const int c = compare(area, list.front().area);
-            if (c < 0) return;
-            if (c > 0) list.clear();
+        const int c = list.empty() ? 1 : compare(area, list.front().area);
+        if (c < 0) return;
+        if (valid && !valid()) {
+            ++invalid_candidates();
+            return;
         }
+        if (c > 0) list.clear();
         list.push_back(Rectangle{type, area, corners()});
     }
     // Per type, its distinct largest rectangles in canonical order.
@@ -235,7 +290,9 @@ inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_
         for (int u = 0; u < Q->size(); ++u) {
             if (!Q->is_reflex(u) || !DoubleStaircase::tangent_range(*Q, u)) continue;
             auto offer_all = [&](const std::string& type, const auto& maxima) {
-                for (const auto& m : maxima) best.offer(type, m.area, [&] { return corners(m.th, m.box, mirror); });
+                for (const auto& m : maxima)
+                    best.offer(type, m.area, [&] { return corners(m.th, m.box, mirror); },
+                               [&] { return largest_detail::box_in_polygon(*Q, m.th, m.box); });
             };
             // Each solver in its own scope, timed. (Named objects: a range-for over a
             // temporary's maxima() would dangle.)
@@ -420,6 +477,12 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         const bool mirror = task.pass == 1;
         auto offer_all = [&](const std::string& type, const auto& maxima) {
             for (const auto& m : maxima) {
+                // A candidate that could be an answer (at least this worker's best) is checked
+                // exactly first (issue #3); smaller ones cannot be the answer.
+                if ((!v.best || !(m.area < *v.best)) && !largest_detail::box_in_polygon(Q, m.th, m.box)) {
+                    ++largest_detail::invalid_candidates();
+                    continue;
+                }
                 found[i].push_back({type, m.area, [th = m.th, box = m.box, mirror] { return corners(th, box, mirror); }});
                 if (!v.best || m.area > *v.best) {  // raise this worker's floor, and the shared best
                     incumbent.offer(m.area);

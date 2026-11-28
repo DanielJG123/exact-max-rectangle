@@ -19,15 +19,29 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libflint-dev ninja-build
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install gmp flint ninja
+        run: brew install gmp mpfr flint ninja
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_FAST_TESTS=ON -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON -DCHOI_FAST_TESTS=ON -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
       # Each test is a large template-heavy translation unit (about 3 GB to compile): limit
       # parallel compiles. The default build is the suite only; experiments are not built.
       - name: Build
         run: cmake --build build -j 2
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j 2
+        run: ctest --test-dir build --output-on-failure --no-tests=error -j 2
+      - name: Test relocated CMake package
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location \
+            --output "$RUNNER_TEMP/prs.tar.gz" \
+            https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.1.1/pedestrian-ray-shooting-0.1.1.tar.gz
+          tar -xzf "$RUNNER_TEMP/prs.tar.gz" -C "$RUNNER_TEMP"
+          cmake --install build --prefix "$RUNNER_TEMP/choi-install"
+          mv "$RUNNER_TEMP/choi-install" "$RUNNER_TEMP/choi-relocated"
+          cmake -S tests/package_consumer -B "$RUNNER_TEMP/choi-consumer" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/choi-relocated;$RUNNER_TEMP/pedestrian-ray-shooting-0.1.1;$(brew --prefix 2>/dev/null || echo /usr)"
+          cmake --build "$RUNNER_TEMP/choi-consumer" -j1
+          ctest --test-dir "$RUNNER_TEMP/choi-consumer" --output-on-failure --no-tests=error

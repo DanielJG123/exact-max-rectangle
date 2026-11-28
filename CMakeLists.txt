@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 project(choi_exact VERSION 0.1.0 LANGUAGES CXX)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)  # find_package(Boost) uses Boost's own CMake config
 endif()
@@ -11,34 +13,71 @@ set(PRS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pedestrian-ray-shooting" CACH
 set(PROJECTMIR_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../ProjectMIR/cpp/src" CACHE PATH
     "Optional: sources of ProjectMIR, an earlier exact solver (not public), for a cross-check in test_algebraic")
 
-find_path(GMP_INCLUDE_DIR NAMES gmpxx.h REQUIRED)
-find_library(GMP_LIBRARY NAMES gmp REQUIRED)
-find_library(GMPXX_LIBRARY NAMES gmpxx REQUIRED)
-find_library(MPFR_LIBRARY NAMES mpfr REQUIRED)  # FLINT's dependency; parallel.hpp asks it whether it is thread-safe
-find_path(FLINT_INCLUDE_DIR NAMES flint/qqbar.h REQUIRED)
-find_library(FLINT_LIBRARY NAMES flint REQUIRED)
+if(NOT CHOI_BUILD_TESTS AND NOT TARGET prs::prs AND NOT EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
+    find_package(pedestrian_ray_shooting 0.1.1 CONFIG QUIET)
+endif()
+if(NOT TARGET prs::prs)
+    set(PRS_BUILD_TESTS OFF)
+    set(PRS_BUILD_TOOLS OFF)
+    if(EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
+        add_subdirectory("${PRS_SOURCE_DIR}" prs EXCLUDE_FROM_ALL)
+    else()
+        include(FetchContent)
+        FetchContent_Declare(prs
+            GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git
+            GIT_TAG 390a4bc0b2bd5b8700d19768602a5f2da0eb2b47)  # v0.1.1
+        FetchContent_MakeAvailable(prs)
+        set(PRS_SOURCE_DIR "${prs_SOURCE_DIR}")  # its tests/ holds helpers the tests include
+        # Match the local checkout path: consumers install ray shooting separately.
+        set_property(DIRECTORY "${PRS_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL ON)
+    endif()
+endif()
 
-set(PRS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(PRS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
-if(EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
-    add_subdirectory("${PRS_SOURCE_DIR}" prs EXCLUDE_FROM_ALL)
-else()
-    include(FetchContent)
-    FetchContent_Declare(prs GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git GIT_TAG fd863233cd1817f2974a54682c8d6e78de261f5f)
-    FetchContent_MakeAvailable(prs)
-    set(PRS_SOURCE_DIR "${prs_SOURCE_DIR}")  # its tests/ holds helpers the tests include
+find_package(Threads REQUIRED)
+include(cmake/ChoiDependencies.cmake)
+if(NOT TARGET choi::dependencies)
+    message(FATAL_ERROR "choi_exact requires the FLINT 3 and MPFR development files")
 endif()
 
 add_library(choi INTERFACE)
 add_library(choi::choi ALIAS choi)
-target_include_directories(choi INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_include_directories(choi SYSTEM INTERFACE ${FLINT_INCLUDE_DIR} ${GMP_INCLUDE_DIR})
-target_link_libraries(choi INTERFACE prs::prs ${FLINT_LIBRARY} ${MPFR_LIBRARY} ${GMPXX_LIBRARY} ${GMP_LIBRARY})
+target_include_directories(choi INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_link_libraries(choi INTERFACE choi::dependencies)
 target_compile_features(choi INTERFACE cxx_std_17)
-find_package(Threads REQUIRED)
-target_link_libraries(choi INTERFACE Threads::Threads)
+
+set(choi_config_dir "${CMAKE_INSTALL_LIBDIR}/cmake/choi_exact")
+configure_package_config_file(cmake/choi_exactConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfig.cmake"
+    INSTALL_DESTINATION "${choi_config_dir}")
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfigVersion.cmake"
+    COMPATIBILITY SameMinorVersion
+    ARCH_INDEPENDENT)
+
+install(DIRECTORY include/choi DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(TARGETS choi EXPORT ChoiExactTargets)
+install(EXPORT ChoiExactTargets NAMESPACE choi:: DESTINATION "${choi_config_dir}")
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfigVersion.cmake"
+    cmake/ChoiDependencies.cmake
+    DESTINATION "${choi_config_dir}")
+install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(CPACK_GENERATOR "TGZ")
+    set(CPACK_PACKAGE_NAME "exact-max-rectangle")
+    set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${PROJECT_VERSION}")
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+    include(CPack)
+endif()
 
 if(CHOI_BUILD_TESTS)
+    if(NOT EXISTS "${PRS_SOURCE_DIR}/tests/polygons.hpp")
+        message(FATAL_ERROR "CHOI_BUILD_TESTS requires PRS_SOURCE_DIR to point to the ray-shooting sources")
+    endif()
     enable_testing()
     set(split_tests test_b_reference test_pattern_reference test_parallel test_shared_families test_largest test_ties)
     set(tests test_algebraic test_algebraic_rays test_staircase test_event_catalogue test_maintained_staircase test_double_staircase test_staircase_construction test_coincident_events test_order_labels test_b_reference test_type_a test_type_b1 test_type_b2 test_type_b3 test_type_cd test_type_f test_pattern_reference test_largest test_area_bounds test_shared_families test_parallel test_ties test_general_position test_regressions)
