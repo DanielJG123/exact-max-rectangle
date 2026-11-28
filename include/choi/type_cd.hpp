@@ -123,14 +123,17 @@ inline bool feasible_inside(const prs::SimplePolygon& P_, const LocalMaxF& m, co
         else others.push_back(std::move(p));
     }
     const Rational t0_below = rational_strictly_below(t0), t0_above = rational_strictly_above(t0);
+    const Rational t0_lo = choi::rational_below(t0), t0_hi = choi::rational_above(t0);  // t0_lo <= t0 <= t0_hi
     auto sample = [&] {
         return m.side > 0 ? (near ? rational_between(t0, *near) : t0_above) : (near ? rational_between(*near, t0) : t0_below);
     };
     Rational ts = sample();
     for (const Poly& p : others) {
         for (int halvings = 0;; ++halvings) {
-            // The closed window from t0 to ts, widened to rationals around t0.
-            const Rational lo = m.side > 0 ? t0_below : ts, hi = m.side > 0 ? ts : t0_above;
+            // The closed window from t0 to ts, widened to rationals around t0: tight ones (a
+            // unit off, as t0_below and t0_above are, the window would hold most polynomials'
+            // other roots, and every check would fall through to an exact isolation).
+            const Rational lo = m.side > 0 ? t0_lo : ts, hi = m.side > 0 ? ts : t0_hi;
             if (root_free(p, lo, hi)) break;
             if (halvings == 24) {  // inconclusive: isolate exactly and move the window's end
                 nearest(p, near);
@@ -488,7 +491,7 @@ class TypeD {
 //   oblique edge of the first step of S_theta(u), or the mirror case at lambda-bar(u).
 // E is its own mirror image.
 //
-// Families by edge (issue #2, spec/03 3.33). As in the paper (Lemmas 17 and 18) and as for C
+// Families by edge (issue #2, spec/03 3.34). As in the paper (Lemmas 17 and 18) and as for C
 // (3.20), a family's interval is one where it is possibly feasible, and every candidate is
 // checked for containment exactly (`contained`, O(log n)). A family's conditions do not refer
 // to staircase steps: each corner lies on its edge (between the edge's endpoints), and E1's
@@ -580,8 +583,20 @@ class TypeE {
     // opposite staircases (a cross alignment, popped by the double staircase), where it is
     // paired. A family is generated only if its id is not live (live_); it stays live until
     // one of its anchors is invalidated, which a step change keeping its edges does not do
-    // (3.33). live_by_anchor_ indexes live_ by anchor. The recompute mode generates every
-    // family in each window, as the reference for the incremental one (test_type_cd).
+    // (3.34). live_by_anchor_ indexes live_ by anchor. The recompute mode generates every
+    // overlapping pair's families in each window, as the reference for the incremental one
+    // (test_type_cd). A family's conditions no longer refer to the segments, so the filter
+    // sets where its interval may start (and, in the recompute mode, end). Hence:
+    // - two segments are paired only while they overlap, in both modes. Where they start or
+    //   stop overlapping, their ranges share one height, at an endpoint of each; a rectangle
+    //   of the pair there has its bottom side at that height, a coincidence (B is fixed by
+    //   the family: E1's optimum, E2's contact, E3's foot) that general position excludes.
+    //   So the interval's extra length in either mode holds no rectangle in P, and the
+    //   containment check removes whatever is reported there;
+    // - a vertex and a segment are paired whenever both are on their staircases, in both
+    //   modes: where they start or stop overlapping, the rectangle has its corner at the
+    //   segment's end, which is generic (an interval end of the old step conditions), so a
+    //   filter would give the two modes different ends. That rectangle is now a hand-over.
     struct Range {  // heights in C_theta at the sample orientation
         FieldValue lo, hi;
     };
@@ -590,18 +605,10 @@ class TypeE {
     static Range low_range(const DoubleStaircase& ds, const Step& L, const Angle& s) {
         return ordered(ds.low().position_at(L.b, s).y, ds.low().position_at(L.a, s).y);
     }
-    static Range low_point(const DoubleStaircase& ds, int w, const Angle& s) {
-        const FieldValue y = ds.low().position_at(w, s).y;
-        return {y, y};
-    }
     // The right staircase is in its own axes, a quarter turn on: its x is C_theta's y.
     static Range right_range(const DoubleStaircase& ds, const Step& R, const Angle& s) {
         const Angle s2 = DoubleStaircase::to_right(s);
         return ordered(ds.right().position_at(R.a, s2).x, ds.right().position_at(R.b, s2).x);
-    }
-    static Range right_point(const DoubleStaircase& ds, int w, const Angle& s) {
-        const FieldValue x = ds.right().position_at(w, DoubleStaircase::to_right(s)).x;
-        return {x, x};
     }
 
     // The anchors a step provides: its oblique edge, and a step with that edge from its
@@ -624,22 +631,21 @@ class TypeE {
             for (const FamilyAnchor& k : ks) ++present_[k];
             le_ = ds.low().left_edge(), re_ = ds.right().down_edge();
         }
-        generate_selected(ds, items(ds.low()), items(ds.right()), out, nullptr, filtered_ ? &s : nullptr);
+        generate_selected(ds, items(ds.low()), items(ds.right()), out, nullptr, &s);
     }
 
-    // With `s` (the incremental mode): only pairs that overlap in height at s, and only
-    // families whose id is not live; they are recorded in live_.
+    // Only pairs of segments that overlap in height at the sample s (both modes: overlap
+    // changes only at events, so it is the same throughout a window). In the incremental
+    // mode, only families whose id is not live; they are recorded in live_.
     void generate_selected(const DoubleStaircase& ds, const Items& low, const Items& right,
                            std::vector<Family>& out, FamilyChanges* changes = nullptr, const Angle* s = nullptr) {
         if (changes && changes->stats)
             changes->pair_attempts += low.segments.size() * right.segments.size() +
                 low.vertices.size() * right.segments.size() + low.segments.size() * right.vertices.size();
-        std::vector<Range> lseg, lver, rseg, rver;
+        std::vector<Range> lseg, rseg;
         if (s) {
             for (const Step& L : low.segments) lseg.push_back(low_range(ds, L, *s));
-            for (int w : low.vertices) lver.push_back(low_point(ds, w, *s));
             for (const Step& R : right.segments) rseg.push_back(right_range(ds, R, *s));
-            for (int w : right.vertices) rver.push_back(right_point(ds, w, *s));
         }
         const Charts H{P_};
         const int u = u_;
@@ -651,7 +657,7 @@ class TypeE {
         };
         auto add = [&](std::vector<int> id, std::vector<FamilyAnchor> anchors, std::function<std::array<Frac, 4>(int)> rect,
                        std::function<std::vector<Poly>(int)> conditions) {
-            if (s) {
+            if (filtered_) {
                 if (!live_.emplace(id, anchors).second) return;
                 for (const FamilyAnchor& a : anchors) live_by_anchor_[a].insert(id);
             }
@@ -727,7 +733,6 @@ class TypeE {
             for (size_t ri = 0; ri < right.segments.size(); ++ri) {
                 const int w = low.vertices[wi];
                 const Step& R = right.segments[ri];
-                if (s && !overlap(lver[wi], rseg[ri])) continue;
                 const int er = R.oblique;
                 add({51, 1, w, er}, {vertex_anchor(Lo, w), edge_anchor(Ri, er)}, [H, u, w, er](int c) {
                     const Frac y = H.Y(w, c);
@@ -738,7 +743,6 @@ class TypeE {
             for (size_t li = 0; li < low.segments.size(); ++li) {
                 const int w = right.vertices[wi];
                 const Step& L = low.segments[li];
-                if (s && !overlap(lseg[li], rver[wi])) continue;
                 const int el = L.oblique;
                 add({51, 2, el, w}, {edge_anchor(Lo, el), vertex_anchor(Ri, w)}, [H, u, w, el](int c) {
                     const Frac y = H.Y(w, c);
