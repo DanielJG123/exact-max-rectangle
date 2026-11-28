@@ -1479,3 +1479,39 @@ to the shared rotation, keeping its own procedure (spec/03 3.9):
   mainly for faithfulness to the paper's single queue per vertex.
 - Full suite: 22 of 22 tests pass; corpus comparison 23 cases, 0 failing; check mode with 6
   threads equal to the full solver on all 25 rings.
+
+## 3.25 Wider validation (issue #4, 2026-11-28)
+
+Every reference test was run beyond its suite default, and the public result was checked on
+the corpus and on generated polygons. All runs at commit 59ba283 plus the test changes
+below, one run each, on this machine.
+
+| Test (what it compares) | Suite default | Wider run | Result |
+|---|---|---|---|
+| `test_cde_vs_reference` (C, D, E against the brute-force reference) | 3 polygons | 11 polygons (added comb, spiral, spiky and mild stars) | 1 failure, below; otherwise every production maximum is a reference maximum and every reference maximum is found or a hand-over |
+| `test_type_b3` (B3 against the B reference) | 2 | 12 | 232 checks, 0 failures |
+| `test_type_b2` | 3 | 10 | 321 checks, 0 failures |
+| `test_type_cd` (incremental against recomputed, exact) | 3 | 10 | 52,598 checks, 0 failures |
+| `test_type_b1` | 9 | 30 | 252 checks, 0 failures |
+| `test_b_reference` (the B reference itself) | 3 | 8 | 28,951,930 checks, 0 failures (65 min) |
+| `test_type_f` (F against brute force over every F1 and F2 set) | polygon 3 of 7 | all 12 | 21,734 checks, 0 failures |
+| `test_ties` | 6 | 18 | 173 checks, 0 failures; 7 polygons with ties |
+| `test_largest` on the 25 corpus rings | | 25 | 660 checks, 0 failures |
+| `test_largest` on generated polygons (`tools/benchmark.py rings`, families star, spiky, mild; n 8, 12, 16; 3 seeds) | | 27 | 1,130 checks, 0 failures |
+
+`test_largest` now also checks that the pruned solver on 4 threads returns exactly
+`largest_rectangle`'s rectangle, and reads rings files (`test_largest <rings file>`), so
+the same independent geometric checks run on any polygons.
+
+**C, D, E on the new polygons.** Polygons 3 to 10: 223 reference maxima, 214 matched, 9
+hand-overs (reference interval ends with an extra contact, as in 3.20), and 1 production
+interval end not in the reference, on polygon 5 (`star(12, 505, 0.05)`). That end is a
+spurious C candidate at a ray event: feasible at its orientation but not a local maximum,
+because the family it starts is infeasible just after it and the neighbouring feasible
+rectangles are larger (issue #9 has the scan). It cannot affect the largest rectangle: it
+is strictly smaller than feasible rectangles next to it. No real misses.
+
+**Coverage that is still thin.** D2 occurs only on the hand-made `d2_polygon`; no test
+polygon has an interior maximum of B3's midpoint shape (3.19). All test polygons have at
+most 20 vertices: the brute-force references grow too fast for larger ones.
+- Full suite after these test changes: 22 of 22 tests pass.
