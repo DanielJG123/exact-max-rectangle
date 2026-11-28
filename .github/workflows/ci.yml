@@ -9,8 +9,10 @@ jobs:
   test:
     strategy:
       fail-fast: false
+      # macOS runs only when the repository is public or the run is started by hand
+      # (Actions > CI > Run workflow): in a private repository its minutes count ten times.
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || !github.event.repository.private) && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
