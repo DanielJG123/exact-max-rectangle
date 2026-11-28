@@ -177,6 +177,21 @@ static Rational sample_t(int k) {
     return t;
 }
 
+// notched(1, 500) as GCC's libstdc++ generates it, written out exactly (hex floats). The
+// regression below names its vertices, and std::uniform_real_distribution is
+// implementation-defined, so other standard libraries (libc++ on macOS) generate a
+// different polygon from the same seed.
+static prs_test::Ring e2_regression_ring() {
+    return {{-0x1.0637c6e817fd3p+0, -0x1.079a86a683be3p+0}, {-0x1.f67a1c6d4ceb2p-2, -0x1.fc7dd9ce5d0d7p-1},
+            {-0x1.447d1f1e3fbb8p-6, -0x1.a28481a53689p-1},  {0x1.fcc2cd1bdc2c3p-2, -0x1.fb25dd3b56355p-1},
+            {0x1.054f22a134698p+0, -0x1.01c3d82fd9c01p+0},  {0x1.025cf882a01f4p+0, -0x1.f8d5fae189cc8p-2},
+            {0x1.9407201d9e5fcp-1, -0x1.2f8f44f04c57ep-6},  {0x1.00f9e9d29c1a9p+0, 0x1.fe2f778842ee2p-2},
+            {0x1.fbb329854dbb1p-1, 0x1.f46082743616fp-1},   {0x1.f86e236125597p-2, 0x1.014ac075bbd8dp+0},
+            {-0x1.02cc6b9bb5a39p-6, 0x1.b7c90f495cafap-1},  {-0x1.f9adb2791dd14p-2, 0x1.fbab23b9be96cp-1},
+            {-0x1.0005ef1dd8b1p+0, 0x1.01855f30c1238p+0},   {-0x1.00c7a6a3a0d03p+0, 0x1.facebe53a1363p-2},
+            {-0x1.2de8faf3ea979p-1, -0x1.1944ea137455p-8},  {-0x1.fd79eb9ea21f4p-1, -0x1.fab064b19f5cep-2}};
+}
+
 // The E2 disagreement of polygon 0 (notched(1, 500)), u 2, at q 1, t = 3989/997: the
 // rectangle is in P with all four contacts, and both tests must say so, with t built
 // canonical or not (the latter canonicalized as sample_t does).
@@ -370,7 +385,10 @@ int main(int argc, char** argv) {
     const std::set<std::string> cde = subtypes_from_env({"C1", "C2", "C3", "D1", "D2", "E1", "E2", "E3"}), b{"B1", "B2", "B3"};
     const auto t0 = std::chrono::steady_clock::now();
     {
-        const prs::SimplePolygon P0(notched(1, 500));
+#ifdef __GLIBCXX__
+        check(notched(1, 500) == e2_regression_ring(), "the written-out regression polygon is notched(1, 500)");
+#endif
+        const prs::SimplePolygon P0(e2_regression_ring());
         regression_e2(P0);
     }
     long ds = 0, lm = 0;
