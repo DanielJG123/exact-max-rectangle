@@ -106,11 +106,47 @@ several types is labelled with the earliest of them (A, B1, ..., F). `largest_re
 `prs::exact(double)` turns a double into an exact rational. `tests/test_largest.cpp` checks
 the returned corners independently (a rectangle, its area, inside P).
 
+## Installing the C++ package
+
+The versioned `exact-max-rectangle-<version>.tar.gz` archive is a relocatable CMake
+package for a C++17 compiler on Linux, macOS, or Windows (MSYS2 MinGW-w64). Install
+FLINT 3, MPFR, and GMP with GMPXX for your compiler, and extract the
+[ray-shooting CMake package](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)
+at version 0.1.1 or a compatible 0.1.x version. CMake resolves these dependencies
+and thread support on the consumer's machine.
+
+Add both extracted prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard
+dependency prefix such as `C:/msys64/mingw64`. The two archives may also be installed
+into a single prefix. A minimal consumer `CMakeLists.txt` is:
+
+```cmake
+cmake_minimum_required(VERSION 3.18)
+project(rectangle_example LANGUAGES CXX)
+find_package(choi_exact 0.1 CONFIG REQUIRED)
+add_executable(rectangle_example main.cpp)
+target_link_libraries(rectangle_example PRIVATE choi::choi)
+```
+
+Use [`tests/package_consumer/main.cpp`](tests/package_consumer/main.cpp) as
+`main.cpp`. It calls `choi::largest_rectangle` and checks that the area is exactly 12.
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-0.1.0;/path/to/pedestrian-ray-shooting-0.1.1"
+cmake --build build
+```
+
+To install the package from a source checkout, configure with
+`-DCHOI_BUILD_TESTS=OFF` and run `cmake --install build --prefix /path/to/install`.
+To produce the release archive from that configuration, run
+`cpack --config build/CPackConfig.cmake -B dist`.
+
 ## Building
 
 Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread.
-pedestrian-ray-shooting is taken from `../pedestrian-ray-shooting` if that directory
-exists, otherwise fetched from GitHub.
+Source builds use `PRS_SOURCE_DIR` (by default `../pedestrian-ray-shooting`) if it
+points to a checkout. Without a checkout, a build with tests disabled can use the
+installed ray-shooting package. Otherwise CMake fetches the pinned v0.1.1 sources
+from GitHub. The tests use fixtures from those sources.
 
 **Windows (MSYS2).** Install MSYS2's mingw64 toolchain and libraries:
 
