@@ -23,14 +23,17 @@
 // The proof is in spec/03 (reading R3). On the raw boundary of P the same rules fail
 // where a spike or dip hidden from u turns back in angle.
 //
-// Reference (`staircase_by_sweep`, O(n log n)). At height h the staircase is at
+// Reference (`staircase_by_sweep`: an O(n log n) sweep, then a labelling of its k nodes
+// with the chain's vertices in O(nk), so O(n^2) at worst; it is only a test reference, and
+// the production traversal labels nodes as it makes them). At height h the staircase is at
 // L(h) = sup{ b_x : b on the chain of P from eta-bar(u) to delta-bar(u), h < b_y < u_y }.
 // L changes only at chain-vertex heights; between two consecutive heights the nearest
 // wall is one chain edge, kept as the rightmost element of a balanced tree of the edges
 // crossing the current height. The tests check the two constructions against each other.
 //
-// Requirements: theta is not an event angle for u. No chain vertex lies on u's
-// horizontal or vertical line, two extremal vertices are never at the same height (the
+// Requirements: theta is not an event angle for u. No vertex lies on u's horizontal
+// (vertical) line between u and the leftward (downward) foot (hidden ones behind a foot are
+// fine), two extremal vertices are never at the same height (the
 // sweep checks this for every chain vertex), and the leftward and downward rays from u
 // enter P. Otherwise DegenerateInput is raised.
 #pragma once
@@ -124,8 +127,11 @@ Prepared<FT> prepare(const prs::SimplePolygon& P, int u, int quadrant, const FT&
         if (!inside) detail::degenerate("the lower-left quadrant at u is outside the polygon");
     }
     // Feet: nearest crossing of the leftward (downward) ray with an edge not at u.
+    // A vertex on a ray's line is degenerate only if no edge blocks the ray before it: the
+    // nearest such vertex (hx, hy) is compared with the foot after the loop (review 2).
     int le = -1, de = -1;
-    FT lx, dy;
+    FT lx, dy, hx, hy;
+    bool on_h = false, on_v = false;
     for (int i = 0; i < n; ++i) {
         const int j = P.next(i);
         if (i == u || j == u) continue;
@@ -133,8 +139,11 @@ Prepared<FT> prepare(const prs::SimplePolygon& P, int u, int quadrant, const FT&
         const auto& b = V[j];
         const int sa = sgn(FT(a.y - uy)), sb = sgn(FT(b.y - uy));
         if (sa == 0 || sb == 0) {
-            if ((sa == 0 && sgn(FT(a.x - ux)) < 0) || (sb == 0 && sgn(FT(b.x - ux)) < 0))
-                detail::degenerate("a vertex on u's horizontal line");
+            for (const auto* w : {&a, &b})
+                if (sgn(FT(w->y - uy)) == 0 && sgn(FT(w->x - ux)) < 0 && (!on_h || sgn(FT(w->x - hx)) > 0)) {
+                    hx = w->x;
+                    on_h = true;
+                }
         } else if (sa != sb) {
             const FT x = a.x + (uy - a.y) * (b.x - a.x) / (b.y - a.y);
             if (sgn(FT(x - ux)) < 0 && (le < 0 || sgn(FT(x - lx)) > 0)) {
@@ -144,8 +153,11 @@ Prepared<FT> prepare(const prs::SimplePolygon& P, int u, int quadrant, const FT&
         }
         const int ta = sgn(FT(a.x - ux)), tb = sgn(FT(b.x - ux));
         if (ta == 0 || tb == 0) {
-            if ((ta == 0 && sgn(FT(a.y - uy)) < 0) || (tb == 0 && sgn(FT(b.y - uy)) < 0))
-                detail::degenerate("a vertex on u's vertical line");
+            for (const auto* w : {&a, &b})
+                if (sgn(FT(w->x - ux)) == 0 && sgn(FT(w->y - uy)) < 0 && (!on_v || sgn(FT(w->y - hy)) > 0)) {
+                    hy = w->y;
+                    on_v = true;
+                }
         } else if (ta != tb) {
             const FT y = a.y + (ux - a.x) * (b.y - a.y) / (b.x - a.x);
             if (sgn(FT(y - uy)) < 0 && (de < 0 || sgn(FT(y - dy)) > 0)) {
@@ -154,6 +166,8 @@ Prepared<FT> prepare(const prs::SimplePolygon& P, int u, int quadrant, const FT&
             }
         }
     }
+    if (on_h && (le < 0 || sgn(FT(hx - lx)) >= 0)) detail::degenerate("a vertex on u's horizontal line");
+    if (on_v && (de < 0 || sgn(FT(hy - dy)) >= 0)) detail::degenerate("a vertex on u's vertical line");
     if (le < 0 || de < 0) detail::degenerate("a ray from u has no foot");
     R.le = le;
     R.de = de;
