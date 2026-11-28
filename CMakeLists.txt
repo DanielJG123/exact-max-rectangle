@@ -24,7 +24,7 @@ if(EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
     add_subdirectory("${PRS_SOURCE_DIR}" prs EXCLUDE_FROM_ALL)
 else()
     include(FetchContent)
-    FetchContent_Declare(prs GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git GIT_TAG 6c23f1d708fb49e6d0a1324d040bdbc851e7d468)
+    FetchContent_Declare(prs GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git GIT_TAG fd863233cd1817f2974a54682c8d6e78de261f5f)
     FetchContent_MakeAvailable(prs)
     set(PRS_SOURCE_DIR "${prs_SOURCE_DIR}")  # its tests/ holds helpers the tests include
 endif()

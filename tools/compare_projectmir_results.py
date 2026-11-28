@@ -11,7 +11,8 @@ instead of running ProjectMIR again.
 Only cases without collinear vertex triples are in this library's scope. The largest area
 over types A to F must agree with ProjectMIR's recorded area to a relative tolerance TOL
 (both finite). When ProjectMIR reports type F, this library's type F area must also agree.
-The exit code is nonzero if any case differs or errors, if an in-scope case with a recorded
+The exit code is nonzero if any case differs or errors (a case with more than one section in
+ours.txt counts as an error), if an in-scope case with a recorded
 result is missing from ours.txt, or if the recorded results for a case disagree among
 themselves.
 """
@@ -44,7 +45,16 @@ def compare(ours_path, corpus_path, results_path):
             continue
         if parts[0] == "POLYGON":
             cur = parts[1]
+            if cur in ours:
+                # A repeated section (logs of a run and a retry, concatenated) must not erase an
+                # error or mix results: the case fails (review 5 follow-up).
+                ours[cur]["error"] = ours[cur]["error"] or "the output has more than one section for this case"
+                ours[cur]["best"] = {}
+                cur = None
+                continue
             ours[cur] = {"best": {}, "error": None}
+        elif cur is None:
+            continue  # inside a rejected repeated section
         elif parts[0] == "BEST":
             ours[cur]["best"][parts[1]] = float(parts[2])
         elif parts[0] == "ERROR":

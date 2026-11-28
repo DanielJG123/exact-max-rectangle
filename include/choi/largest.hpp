@@ -40,19 +40,30 @@ struct Rectangle {
     // In P's coordinates, counterclockwise, exact.
     std::array<std::pair<RealRoot, RealRoot>, 4> corners;
     // The direction of the side from corner 0 to corner 1, in radians in [0, pi/2) (approximate).
-    // The corners' difference is taken exactly before rounding, so translating the polygon does
-    // not change it (review 4: rounding each corner first lost it far from the origin).
+    // Computed from the exact ratio of the side's components, folded to magnitude at most 1,
+    // so neither translation nor scale loses it (reviews 4 and its follow-up: rounding the
+    // components overflowed to infinity or underflowed to zero at extreme scales).
     double angle() const {
-        auto minus = [](const RealRoot& a, const RealRoot& b) {
-            RealRoot r;
-            qqbar_sub(r.raw(), a.raw(), b.raw());
-            return r.approx();
-        };
-        const double dx = minus(corners[1].first, corners[0].first), dy = minus(corners[1].second, corners[0].second);
-        double a = std::atan2(dy, dx);
-        const double q = 1.5707963267948966;
-        while (a < 0) a += q;
-        while (a >= q) a -= q;
+        RealRoot dx, dy;
+        qqbar_sub(dx.raw(), corners[1].first.raw(), corners[0].first.raw());
+        qqbar_sub(dy.raw(), corners[1].second.raw(), corners[0].second.raw());
+        const RealRoot zero(Rational(0));
+        if (dx == zero || dy == zero) return 0.0;  // an axis-parallel side
+        RealRoot adx, ady, r;
+        qqbar_abs(adx.raw(), dx.raw());
+        qqbar_abs(ady.raw(), dy.raw());
+        const double half_pi = 1.5707963267948966;
+        double a;  // the direction modulo pi, in (-pi/2, pi/2)
+        if (!(ady > adx)) {
+            qqbar_div(r.raw(), dy.raw(), dx.raw());  // |r| <= 1
+            a = std::atan(r.approx());
+        } else {
+            qqbar_div(r.raw(), dx.raw(), dy.raw());  // |r| < 1
+            const double s = r > zero ? 1.0 : -1.0;
+            a = s * half_pi - std::atan(r.approx());
+        }
+        while (a < 0) a += half_pi;
+        while (a >= half_pi) a -= half_pi;
         return a;
     }
 };
