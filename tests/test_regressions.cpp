@@ -213,7 +213,8 @@ int main() {
         const choi::EventMap M(P);
         bool found = false;
         if (no_throw([&] {
-                for (const auto& m : choi::TypeB3(M, 10).maxima())
+                const choi::TypeB3 b(M, 10);  // named: a temporary's maxima() would dangle in the loop
+                for (const auto& m : b.maxima())
                     found = found || (std::abs(m.area.approx() - 1.604981) < 1e-6 && std::abs(m.th.t.approx() - 0.282151) < 1e-6);
             }, "issue #45"))
             check(found, "issue #45: B3 at top 10 does not report the corner end at the end of I");
@@ -237,7 +238,8 @@ int main() {
         const choi::EventMap M(P);
         bool found = false;
         if (no_throw([&] {
-                for (const auto& m : choi::TypeB3(M, 2).maxima())
+                const choi::TypeB3 b(M, 2);  // named: a temporary's maxima() would dangle in the loop
+                for (const auto& m : b.maxima())
                     found = found || (m.edge == 4 && m.right == 0 && std::abs(m.th.t.approx() - 2.171244) < 1e-6);
             }, "issue #45 (2)"))
             check(found, "issue #45: B3 at top 2 does not report the corner end past a local minimum");
