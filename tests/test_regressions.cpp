@@ -2,7 +2,6 @@
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
 #include "notched_ring.hpp"
-#include "polygons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -225,7 +224,16 @@ int main() {
     // theta_Z: star(12, 207, 0.05), top 2, right 0, the midpoint on edge 4, area 0.0310719 at
     // chart 3, t 2.171244.
     {
-        const prs::SimplePolygon P(prs_test::star(12, 207, 0.05));
+        // star(12, 207, 0.05) as MinGW-w64 GCC generates it, written out exactly: the generator's
+        // std::uniform_real_distribution differs between standard libraries.
+        const std::vector<std::pair<double, double>> ring{
+            {0x1.9bbe293b9163cp-3, 0x1.db2f254ad4657p-8},   {0x1.11599654d1a17p-1, 0x1.75b927521e45bp-1},
+            {0x1.0194186ebe9dap-6, 0x1.c38bbffe71c4fp-4},   {-0x1.738664f40846ap-3, 0x1.cf017d4d11c57p-2},
+            {-0x1.d69f32e478803p-2, 0x1.d72ce92b04c8ap-2},  {-0x1.124f9b99f3417p-4, 0x1.237f56953b635p-7},
+            {-0x1.eaaa8ca7e8918p-1, -0x1.5b914a911fed1p-4}, {-0x1.ec30072f84f0cp-4, -0x1.04c1daf762d78p-3},
+            {-0x1.90269b6a2bd4fp-5, -0x1.855f49ea3551bp-3}, {0x1.79a112d9d9711p-5, -0x1.0620d8e86444ap-3},
+            {0x1.42bc2f244e2c6p-1, -0x1.fc6a8ef176f43p-2},  {0x1.1ef8dfaebee33p-1, -0x1.48082fca203bfp-2}};
+        const prs::SimplePolygon P(ring);
         const choi::EventMap M(P);
         bool found = false;
         if (no_throw([&] {
