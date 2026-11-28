@@ -83,7 +83,75 @@ class TypeC {
         const RectangleContainment::Source right{false, m.id[3], {R, T}};
         const bool on_vertex = m.id[2] < 0;
         const RectangleContainment::Source corner{on_vertex, on_vertex ? m.id[1] : m.id[2], {L, B}};
-        return C.contains(m.th, L, B, R, T, top, right, corner, corner, stats);
+        return C.contains(m.th, L, B, R, T, top, right, corner, corner, stats) && feasible_inside(m);
+    }
+
+    // One-sided feasibility at an interval end (issue #9, spec/03 3.29). The families'
+    // intervals are where they are possibly feasible, and containment is checked at the
+    // candidate itself. At an end (a ray event, say) the rectangle can be contained while the
+    // family is infeasible just inside its interval: it is then the limit of a neighbouring
+    // family, not a maximum of its own. A new crossing of the boundaries can only start where
+    // they touch at the end: a vertex of P on the rectangle's boundary, or a corner of the
+    // rectangle on an edge of P (generic position: no edge along a side). So, one-sidedly into
+    // the interval (just after a start, just before an end), with exact signs of rational
+    // functions of t:
+    // - no vertex touching the boundary moves strictly inside the rectangle;
+    // - no corner on an edge moves out of P: to the right of the edge for a corner inside the
+    //   edge or at a convex vertex (of either edge there), of both edges at a reflex vertex.
+    // The family's own contacts hold identically along it, so their signs are zero.
+    bool feasible_inside(const LocalMaxF& m) const {
+        if (!m.endpoint || m.side == 0) return true;
+        const RealRoot& t = m.th.t;
+        const int c = m.th.quadrant();
+        auto one_sided = [&](const Frac& f) {
+            return m.side > 0 ? sign_after(f, t) : b_detail::sign_before(f.N, t) * b_detail::sign_before(f.D, t);
+        };
+        auto lin = [](const Poly& p) { return Frac{p, Poly{Rational(1)}}; };
+        auto sub = [](const Frac& a, const Frac& b) { return b_detail::frac_sub(a, b); };
+        const auto& [Lf, Bf, Rf, Tf] = m.sides;
+        const auto& [L, B, R, T] = m.box;
+        const int n = P_.size();
+        // Vertices on the boundary at t: none may move strictly inside.
+        for (int w = 0; w < n; ++w) {
+            const LocalLin V = local_lin(P_.vertex(w), c);
+            const FieldValue x = value_at(V.X, t), y = value_at(V.Y, t);
+            if (sgn(x - L) < 0 || sgn(R - x) < 0 || sgn(y - B) < 0 || sgn(T - y) < 0) continue;  // outside at t
+            if (one_sided(sub(lin(V.X), Lf)) > 0 && one_sided(sub(Rf, lin(V.X))) > 0 && one_sided(sub(lin(V.Y), Bf)) > 0 &&
+                one_sided(sub(Tf, lin(V.Y))) > 0)
+                return false;
+        }
+        // Corners on edges at t: none may leave P.
+        const std::array<std::pair<const Frac*, const Frac*>, 4> corner_f{
+            {{&Lf, &Tf}, {&Rf, &Tf}, {&Rf, &Bf}, {&Lf, &Bf}}};
+        const std::array<std::pair<const FieldValue*, const FieldValue*>, 4> corner_v{{{&L, &T}, {&R, &T}, {&R, &B}, {&L, &B}}};
+        // cross(E2 - E1, C - E1) for edge e: positive on P's side (P is counterclockwise).
+        auto side_of = [&](int e, const Frac& cx, const Frac& cy) {
+            const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
+            const Frac dx = lin(E2.X - E1.X), dy = lin(E2.Y - E1.Y);
+            const Frac a = sub(cx, lin(E1.X)), b = sub(cy, lin(E1.Y));
+            return sub(Frac{dx.N * b.N, dx.D * b.D}, Frac{dy.N * a.N, dy.D * a.D});
+        };
+        for (int k = 0; k < 4; ++k) {
+            const FieldValue& cx = *corner_v[static_cast<size_t>(k)].first;
+            const FieldValue& cy = *corner_v[static_cast<size_t>(k)].second;
+            const Frac& fx = *corner_f[static_cast<size_t>(k)].first;
+            const Frac& fy = *corner_f[static_cast<size_t>(k)].second;
+            for (int w = 0; w < n; ++w) {  // a corner at vertex w
+                const LocalLin V = local_lin(P_.vertex(w), c);
+                if (sgn(value_at(V.X, t) - cx) != 0 || sgn(value_at(V.Y, t) - cy) != 0) continue;
+                const int in = one_sided(side_of(P_.prev(w), fx, fy)), out = one_sided(side_of(w, fx, fy));
+                if (P_.is_reflex(w) ? (in < 0 && out < 0) : (in < 0 || out < 0)) return false;
+            }
+            for (int e = 0; e < n; ++e) {  // a corner strictly inside edge e
+                const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
+                const FieldValue x1 = value_at(E1.X, t), y1 = value_at(E1.Y, t), x2 = value_at(E2.X, t), y2 = value_at(E2.Y, t);
+                if (sgn((x2 - x1) * (cy - y1) - (y2 - y1) * (cx - x1)) != 0) continue;
+                if (!(sgn((cx - x1) * (x2 - x1) + (cy - y1) * (y2 - y1)) > 0 && sgn((cx - x2) * (x1 - x2) + (cy - y2) * (y1 - y2)) > 0))
+                    continue;
+                if (one_sided(side_of(e, fx, fy)) < 0) return false;
+            }
+        }
+        return true;
     }
 
     void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out, FamilyChanges* changes = nullptr) const {

@@ -17,7 +17,8 @@
 //   beyond its own determining set's (a hand-over: it belongs to another type there; listed
 //   with the extra contacts). Anything else is a real miss.
 //
-//   test_cde_vs_reference [polygons, default 3] [only polygon]
+//   test_cde_vs_reference [polygons, default 3] [only polygon, -1 for all] [type_cd]
+// With "type_cd", the polygons are test_type_cd's (spiky stars and notched polygons).
 #include "choi/mirror.hpp"
 #include "choi/type_cd.hpp"
 #include "pattern_reference.hpp"
@@ -145,6 +146,7 @@ static std::string type_of_id(int id0) {
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;
+    const bool type_cd_polygons = argc > 3 && std::string(argv[3]) == "type_cd";
     const std::set<std::string> cde{"C1", "C2", "C3", "D1", "D2", "E1", "E2", "E3"};
     const auto t0 = std::chrono::steady_clock::now();
     long matched = 0, prod_ends_only = 0, handovers = 0, misses = 0, ref_total = 0, prod_total = 0;
@@ -155,7 +157,10 @@ int main(int argc, char** argv) {
         // validation, issue #4): comb, spiral, a spiky star and a mild star, in turn.
         std::string family;
         prs_test::Ring ring;
-        if (s < 3) {
+        if (type_cd_polygons) {  // as in test_type_cd.cpp
+            ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : notched(1 + (s / 3) % 2, 200 + s);
+            family = s % 3 == 1 ? "star(12, 0.05)" : "notched(" + std::to_string(1 + (s / 3) % 2) + ")";
+        } else if (s < 3) {
             ring = s == 2 ? d2_polygon() : s % 2 == 0 ? notched(1, 500 + s) : prs_test::star(10, 500 + s, 0.4);
             family = s == 2 ? "d2" : s % 2 == 0 ? "notched(1)" : "star(10, 0.4)";
         } else {
