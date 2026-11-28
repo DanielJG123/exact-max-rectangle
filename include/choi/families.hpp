@@ -323,8 +323,10 @@ class FamilyEngine {
         for (const auto& [id, iv] : feasible_)
             for (const auto& [a, b] : iv.unioned())
                 if (a < b) maxima_on(families_.at(id), a, b, out_);
-        // Singletons not in a feasible interval of their id (issue #42).
+        // Singletons not in a feasible interval of their id (issue #42), one per id and angle.
+        std::set<std::pair<Id, Angle>> pushed;
         for (const auto& [f, at] : singletons_) {
+            if (!pushed.insert({f.id, at}).second) continue;
             bool covered = false;
             if (const auto it = feasible_.find(f.id); it != feasible_.end())
                 for (const auto& [a, b] : it->second.unioned()) covered = covered || (!(at < a) && !(b < at));
@@ -332,7 +334,10 @@ class FamilyEngine {
         }
     }
     // A feasible point with infeasible orientations on both sides (issue #42): at a cut, every
-    // condition is >= 0 exactly there. Needs two condition roots at one angle (or a double
+    // condition is >= 0 exactly there. Only at cuts: at a structural event the conditions
+    // refer to staircase steps that change there, so their holding at the event marks a
+    // hand-over to the next family, not a singleton (tried and reverted: it reported
+    // non-maxima of E and broke the agreement of the two modes; spec/03 3.33). Needs two condition roots at one angle (or a double
     // root): a coincidence that the checked general position (no three collinear vertices)
     // does not exclude. Reported as an endpoint with side 0; the type's containment check
     // decides it.
@@ -383,10 +388,10 @@ class FamilyEngine {
                 engine_.stats_->anchor_fanout += removed.size();
                 engine_.stats_->generated += changes.families.size();
             }
+            pending_.clear();  // singleton candidates at `at`, with: their id was open before
             for (const Support& key : removed) erase(key);
             for (Family& family : changes.families) insert(std::move(family), at);
 
-            std::vector<std::pair<Family, bool>> singletons;  // with: its id was open before
             while (!queue_.empty() && queue_.begin()->first == at) {
                 const auto event = queue_.extract(queue_.begin());
                 const auto& key = event.value().second;
@@ -397,7 +402,7 @@ class FamilyEngine {
                 evaluate(current, at);
                 if (!was && !current.feasible &&
                     holds_at(current.conditions[static_cast<size_t>(at.q - current.first_chart)], at.t))
-                    singletons.emplace_back(current.family, open_.count(current.family.id) != 0);
+                    pending_.emplace_back(current.family, open_.count(current.family.id) != 0);
                 schedule(key, current);
             }
             for (const auto& [id, change] : changes_) {
@@ -414,8 +419,9 @@ class FamilyEngine {
                 }
             }
             changes_.clear();
-            for (const auto& [f, was_open] : singletons)
-                if (!was_open && !open_.count(f.id)) engine_.push_point(f, at, *out_);
+            std::set<Id> pushed;  // one per id (a support removed and another inserted at `at`)
+            for (const auto& [f, was_open] : pending_)
+                if (!was_open && !open_.count(f.id) && pushed.insert(f.id).second) engine_.push_point(f, at, *out_);
         }
 
         void finish() {
@@ -506,6 +512,7 @@ class FamilyEngine {
         std::map<Id, OpenInterval> open_;
         std::map<Id, FeasibilityChange> changes_;
         std::vector<LocalMaxF>* out_;
+        std::vector<std::pair<Family, bool>> pending_;
     };
 
     void incremental(DoubleStaircase& ds, const Generator& gen, const Updater& update) {
