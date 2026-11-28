@@ -102,7 +102,9 @@ For us:
 ## 8.5 Done so far (2026-11-27, branch speed-plan)
 
 Every change keeps `largest_by_type` exact and unchanged. Pruning only runs inside
-`largest(P)`, which returns the largest area and one type that attains it.
+`largest(P)`. Since the merge with main (2026-11-28) it returns a `Rectangle` (exact corners), with
+the type chosen by `largest_rectangle`'s rule (the first type, in the order A to F, that reaches the
+largest area). Its filters keep equal areas, which that rule needs.
 
 **Exact arithmetic (all types, commit 5e5a7e9).**
 - `RealRoot::real_roots` memoizes by primitive integer polynomial and solves linear
@@ -226,3 +228,16 @@ A per-type profile of `largest()` on the corpus, with temporary timers (cumulati
   `FamilyEngine`.
 - The event maps (3.8 s) are built once per polygon and its mirror image.
 - Floating-point filters in the staircase (8.2) are not indicated by the profile.
+
+## 8.7 Merge with main (2026-11-28)
+
+- `largest()` now returns a `Rectangle` with exact corners, built with main's `corners()`. On
+  equal areas it keeps the earlier type, and the filters prune only strictly smaller areas
+  (`FieldValue::below`).
+- `largest_rectangle(P)` and `largest_rectangles_by_type(P)` are unchanged; they still run the full
+  solver. Switching the public `largest_rectangle` to the pruned path waits for issue #6, the
+  canonical order of tied optima.
+- On the 25 corpus rings: `CHOI_LARGEST_MODE=check` gives the same area, type and corners as
+  `largest_rectangle` on all 25. The BEST and RECT lines are byte-identical to main's own binary.
+- In the same session, main's binary took 128 s for the full run, against 51 s for the merged
+  full mode (the exact-arithmetic changes) and 17.8 s for the pruned `largest()`.

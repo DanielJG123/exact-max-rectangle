@@ -318,11 +318,13 @@ class FieldValue {
         if (is_rational()) return rational_value().get_d();
         return to_root().approx();
     }
-    // Exactly whether this value is greater than b. Filtered: ball enclosures of both at
-    // 64 bits decide it unless they overlap; only then is the value built as a qqbar
-    // (to_root, the expensive step) and compared exactly.
-    bool exceeds(const RealRoot& b) const {
-        if (is_rational()) return RealRoot(rational_value()) > b;
+    // Exactly whether this value is greater than b (exceeds) or smaller than b (below).
+    // Filtered: ball enclosures of both at 64 bits decide it unless they overlap; only then
+    // is the value built as a qqbar (to_root, the expensive step) and compared exactly.
+    bool exceeds(const RealRoot& b) const { return compare_filtered(b) > 0; }
+    bool below(const RealRoot& b) const { return compare_filtered(b) < 0; }
+    int compare_filtered(const RealRoot& b) const {
+        if (is_rational()) return compare(RealRoot(rational_value()), b);
         arb_t x, y, v;
         arb_init(x);
         arb_init(y);
@@ -336,14 +338,14 @@ class FieldValue {
         arb_div_fmpz(v, v, fmpq_poly_denref(v_), prec);  // v_ = num / den, den > 0
         fmpz_poly_clear(num);
         b.enclosure(y, prec);
-        int decided = 0;  // 1: greater, -1: not greater
+        int decided = 0;  // 1: greater, -1: smaller, 0: the balls overlap
         if (arb_gt(v, y)) decided = 1;
         else if (arb_lt(v, y)) decided = -1;
         arb_clear(x);
         arb_clear(y);
         arb_clear(v);
-        if (decided != 0) return decided > 0;
-        return to_root() > b;
+        if (decided != 0) return decided;
+        return compare(to_root(), b);
     }
 
     friend FieldValue operator+(const FieldValue& a, const FieldValue& b) {

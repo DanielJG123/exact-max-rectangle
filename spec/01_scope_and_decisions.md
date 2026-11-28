@@ -1,6 +1,6 @@
 # 1. Scope and decisions
 
-## What "as Choi intended" means
+## What following the paper means
 
 Implement the algorithm the way the paper describes it: maintain each reflex vertex's
 double staircase with the event map and an event queue (arXiv Sections 4.2 and 4.3),
@@ -40,7 +40,7 @@ Target bounds: O(n^3 log n) time and O(kn^2) space (arXiv Theorem 1, hole-free c
 | ID | Question | Options | Recommendation |
 |---|---|---|---|
 | D1 | Degenerate input | (a) Reject input that violates general position, and fail loudly when a coincidence the paper excludes shows up at run time. (b) Symbolic perturbation (simulation of simplicity) so every input is handled. | (a) for v1. It matches the paper. (b) is a separate research project. |
-| D2 | Repository name and location | This folder (`Desktop/ChoiExact`) or elsewhere | This folder. |
+| D2 | Repository | | Its own repository. |
 | D3 | One repository with three CMake targets, or three repositories | | One repository with three targets: shared exact layer, one CI. |
 | D4 | Copy ProjectMIR's exact layer, or depend on it | | Copy the few headers with attribution to ProjectMIR (same author, GPL-3.0), then evolve them separately. |
 

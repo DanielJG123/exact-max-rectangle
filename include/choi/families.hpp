@@ -247,8 +247,8 @@ class FamilyEngine {
 
    private:
     explicit FamilyEngine(SweepStats* stats) : stats_(stats) {}
-    // Pruned mode: true if no rectangle of f with orientation in [at, end] can have an area
-    // above floor, by area_upper_bound on each chart piece (fails open: false if any piece
+    // Pruned mode: true if every rectangle of f with orientation in [at, end] has an area
+    // below floor, by area_upper_bound on each chart piece (fails open: false if any piece
     // cannot be bounded). Sound for the maximum: f is then skipped, and a feasible interval
     // of its id cut short by the skip can only gain an end inside [at, end], where its area
     // is below the floor too.
@@ -583,7 +583,7 @@ class FamilyEngine {
             // line at an end of I) is not a rectangle.
             for (const Frac& x : r)
                 if (sign_at(x.D, t) == 0) return;
-            if (const RealRoot* floor = area_floor(); floor && !value_at(area(f, qq), t).exceeds(*floor)) {
+            if (const RealRoot* floor = area_floor(); floor && value_at(area(f, qq), t).below(*floor)) {
                 ++pruned_maxima_;
                 return;
             }

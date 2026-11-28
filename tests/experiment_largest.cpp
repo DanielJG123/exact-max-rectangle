@@ -5,6 +5,7 @@
 //   POLYGON <name>
 //   RING x0 y0 x1 y1 ...
 //   BEST <type> <area>        (one line per type found)
+//   RECT <type> x0 y0 x1 y1 x2 y2 x3 y3   (its corners, counterclockwise, rounded to double)
 #include "choi/largest.hpp"
 #include "notched_ring.hpp"
 
@@ -19,32 +20,41 @@ static void run(const std::string& name, const prs_test::Ring& ring) {
     for (const auto& [x, y] : ring) std::printf(" %.17g %.17g", x, y);
     std::printf("\n");
     std::fflush(stdout);
-    // CHOI_LARGEST_MODE: unset, BEST per type (largest_by_type); "fast", LARGEST only
-    // (largest(), pruned, spec/08); "check", both, and the largest values must be equal.
+    // CHOI_LARGEST_MODE: unset, BEST and RECT per type; "fast", LARGEST only
+    // (largest(), pruned, spec/08); "check", both, comparing area, type and corners.
     static const std::string mode = std::getenv("CHOI_LARGEST_MODE") ? std::getenv("CHOI_LARGEST_MODE") : "";
     try {
         const prs::SimplePolygon P(ring);
-        std::optional<choi::RealRoot> full;
+        // Default (and "check"): every type's largest rectangle (largest_rectangles_by_type).
+        std::optional<choi::Rectangle> full;  // largest_rectangle's choice: largest area, first type
         if (mode != "fast") {
             const auto t0 = std::chrono::steady_clock::now();
-            for (const auto& [type, area] : choi::largest_by_type(P)) {
-                std::printf("BEST %s %.17g\n", type.c_str(), area.approx());
-                if (!full || area > *full) full = area;
+            const auto best = choi::largest_rectangles_by_type(P);
+            for (const auto& [type, r] : best) std::printf("BEST %s %.17g\n", type.c_str(), r.area.approx());
+            for (const auto& [type, r] : best) {
+                std::printf("RECT %s", type.c_str());
+                for (const auto& [x, y] : r.corners) std::printf(" %.17g %.17g", x.approx(), y.approx());
+                std::printf("\n");
+                if (!full || r.area > full->area) full = r;
             }
             if (!mode.empty())
                 std::fprintf(stderr, "%s: by type %.2f s\n", name.c_str(),
                              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         }
+        // "fast" and "check": the pruned largest() (spec/08).
         if (!mode.empty()) {
             const auto t0 = std::chrono::steady_clock::now();
-            const auto L = choi::largest(P);
+            choi::LargestStats st;
+            const auto L = choi::largest(P, &st);
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (L) std::printf("LARGEST %s %.17g\n", L->type.c_str(), L->area.approx());
-            std::fprintf(stderr, "%s: largest %.2f s (F evaluated %ld, pruned %ld)\n", name.c_str(), secs, L ? L->f_evaluated : 0L,
-                         L ? L->f_pruned : 0L);
+            std::fprintf(stderr, "%s: largest %.2f s (F evaluated %ld, pruned %ld)\n", name.c_str(), secs, st.f_evaluated, st.f_pruned);
             if (mode == "check") {
-                const bool same = full.has_value() == L.has_value() && (!full || *full == L->area);
-                std::printf("CHECK %s\n", same ? "same" : "DIFFERENT");
+                std::string verdict = "same";
+                if (full.has_value() != L.has_value() || (full && full->area != L->area)) verdict = "DIFFERENT area";
+                else if (full && full->type != L->type) verdict = "DIFFERENT type";
+                else if (full && full->corners != L->corners) verdict = "different corners (equal area and type: a tie, issue #6)";
+                std::printf("CHECK %s\n", verdict.c_str());
             }
         }
     } catch (const std::exception& e) {

@@ -268,7 +268,7 @@ class TypeB3 {
                                 : reaches_from_edge(e, BL, BR) && reaches_from_edge(e, BL, TL));
         if (!ok) return;
         const FieldValue a = (R - L) * (T - B) / at.s;
-        out_.push_back({u_, w >= 0 ? -1 : e, v, w, th, a.to_root(), endpoint});
+        out_.push_back({u_, w >= 0 ? -1 : e, v, w, th, a.to_root(), endpoint, {L, B, R, T}});
     }
 
     const EventMap& M_;

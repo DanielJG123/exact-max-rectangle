@@ -1,6 +1,6 @@
-"""Compare ChoiExact with ProjectMIR's recorded exact results on ProjectMIR's corpus.
+"""Compare this library with ProjectMIR's recorded exact results on ProjectMIR's corpus.
 
-ProjectMIR's dissertation runs recorded, for each corpus case, the exact solver's largest
+ProjectMIR's recorded runs give, for each corpus case, the exact solver's largest
 rectangle (method "E": its area rounded to double, and its type). This uses those records
 instead of running ProjectMIR again.
 
@@ -8,9 +8,9 @@ instead of running ProjectMIR again.
     experiment_largest rings.txt > ours.txt
     python tools/compare_projectmir_results.py compare ours.txt <corpus.json> <combined.jsonl>
 
-Only cases without collinear vertex triples are in ChoiExact's scope. The largest area
+Only cases without collinear vertex triples are in this library's scope. The largest area
 over types A to F must agree with ProjectMIR's recorded area within TOL. When ProjectMIR
-reports type F, ChoiExact's type F area must also agree.
+reports type F, this library's type F area must also agree.
 """
 
 import json
@@ -62,7 +62,7 @@ def compare(ours_path, corpus_path, results_path):
             print(f"{cid}: recorded results disagree among themselves: {sorted(recorded[cid])}")
         o = ours[cid]
         if o["error"]:
-            print(f"{cid}: ChoiExact error: {o['error']}")
+            print(f"{cid}: error: {o['error']}")
             bad += 1
             continue
         area = max(o["best"].values(), default=0.0)

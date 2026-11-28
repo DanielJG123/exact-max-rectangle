@@ -369,7 +369,7 @@ class TypeF {
 
     // Maximal configurations (Theta_Z, feasible) and BCs with a cc on an end vertex
     // (feasible) of Z over the full turn.
-    // above: if given, candidates whose area does not exceed it are dropped before their
+    // above: if given, candidates whose area is below it are dropped before their
     // feasibility is tested (pruned mode, spec/08): the area comparison is filtered and cheap,
     // feasibility is not.
     std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr, const RealRoot* above = nullptr) const {
@@ -387,7 +387,7 @@ class TypeF {
             const Frac A = area(Z, q);
             auto too_small = [&](const RealRoot& t) {
                 if (!above || sign_at(A.D, t) == 0) return false;
-                return !value_at(A, t).exceeds(*above);
+                return value_at(A, t).below(*above);  // equal areas are kept (ties, issue #6)
             };
             const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
             std::vector<RealRoot> g_roots;  // isolated once, for sign_before

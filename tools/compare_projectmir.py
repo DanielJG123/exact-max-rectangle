@@ -1,4 +1,4 @@
-"""Compare ChoiExact's largest areas per type with ProjectMIR's.
+"""Compare this library's largest areas per type with ProjectMIR's.
 
 Usage:
     experiment_largest [N] > ours.txt
@@ -43,7 +43,7 @@ def main(path):
     bad = 0
     for p in polys:
         if p["error"]:
-            print(f"{p['name']}: ChoiExact error: {p['error']}")
+            print(f"{p['name']}: error: {p['error']}")
             bad += 1
             continue
         pm = {}

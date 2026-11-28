@@ -43,6 +43,7 @@ struct LocalMaxB {
     Angle th;        // orientation (quadrant not reduced)
     RealRoot area;   // exact area
     bool endpoint = false;
+    std::array<FieldValue, 4> box{};  // left, bottom, right, top in the axes at th
 };
 
 class TypeB1 {
@@ -327,13 +328,16 @@ class TypeB1 {
             return Frac{(Vl.X - Pl.X) * (Ul.Y - Ql.Y), Poly{Rational(1), Rational(0), Rational(1)}};
         };
         auto deriv = [&](const Frac& A) { return trim(derivative(A.N) * A.D - A.N * derivative(A.D)); };
-        // Pruned mode (largest(), area_bounds.hpp): maxima that cannot exceed the floor are
+        // Pruned mode (largest(), area_bounds.hpp): maxima below the floor are
         // dropped, and charts whose area is bounded below it are skipped.
         const RealRoot* floor = area_floor();
         auto push = [&](int qq, const RealRoot& t, bool endpoint) {
             const FieldValue a = value_at(area(qq), t);
-            if (floor && !a.exceeds(*floor)) return;
-            out_.push_back({u_, p, q, v, Angle(qq, t), a.to_root(), endpoint});
+            if (floor && a.below(*floor)) return;  // equal areas are kept (ties, issue #6)
+            const int c = ((qq % 4) + 4) % 4;
+            auto X = [&](int w) { return value_at(local_lin(P_.vertex(w), c).X, t); };
+            auto Y = [&](int w) { return value_at(local_lin(P_.vertex(w), c).Y, t); };
+            out_.push_back({u_, p, q, v, Angle(qq, t), a.to_root(), endpoint, {X(p), Y(q), X(v), Y(u_)}});
         };
         for (int qq = a.q; qq <= b.q; ++qq) {
             const Frac A = area(qq);
@@ -397,6 +401,7 @@ struct LocalMaxB2 {
     Angle th;
     RealRoot area;
     bool endpoint = false;
+    std::array<FieldValue, 4> box{};  // left, bottom, right, top in the axes at th
 };
 
 class TypeB2 {
@@ -409,7 +414,7 @@ class TypeB2 {
         }, recompute, stats);
         for (const auto& m : engine.maxima()) {
             const auto& id = m.id;
-            out_.push_back({id[0], u, id[1], id[2], id[3], id[4], m.th, m.area, m.endpoint});
+            out_.push_back({id[0], u, id[1], id[2], id[3], id[4], m.th, m.area, m.endpoint, m.box});
         }
     }
     const std::vector<LocalMaxB2>& maxima() const { return out_; }
@@ -573,6 +578,7 @@ struct LocalMaxB3 {
     Angle th;
     RealRoot area;
     bool endpoint = false;
+    std::array<FieldValue, 4> box{};  // left, bottom, right, top in the axes at th
 };
 
 class TypeB3Sweep {
@@ -584,7 +590,7 @@ class TypeB3Sweep {
             update(ds, changes);
         }, recompute, stats);
         for (const auto& m : engine.maxima())
-            out_.push_back({u, m.id[0], m.id[1], m.id[2], m.th, m.area, m.endpoint});
+            out_.push_back({u, m.id[0], m.id[1], m.id[2], m.th, m.area, m.endpoint, m.box});
     }
     const std::vector<LocalMaxB3>& maxima() const { return out_; }
 
