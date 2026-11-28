@@ -76,6 +76,16 @@ Header-only, in namespace `choi` (`include/choi/largest.hpp`):
     r->type;                                         // "A", "B1", ..., "F"
     r->area.approx(); r->angle();                    // doubles, for display
 
+For speed, use the pruned solver, optionally on several threads:
+
+    const auto r = choi::largest(P, nullptr, 4);      // 4 threads; 0: all hardware threads
+
+It returns the same area and type as `largest_rectangle(P)`, for any number of threads; it
+skips work that provably cannot beat the best rectangle found so far (spec/08). On the test
+corpus it takes about 20 s with one thread, against about 50 s for `largest_rectangle`,
+and about 9 s with 6 threads (spec/03 3.22). On an exact tie of two rectangles of the same
+type, its corners may be the other rectangle's (issue #6).
+
 `largest_rectangles_by_type(P)` gives the largest rectangle of each type, and accepts a
 `std::map<std::string, double>*` that receives the seconds spent per type (and `setup`).
 `prs::exact(double)` turns a double into an exact rational. `tests/test_largest.cpp` checks
@@ -159,6 +169,7 @@ other 23 all agree, including all five type F optima.
     python tools/benchmark.py rings --family star --sizes 8 16 32 --seeds 3 > rings.txt
     python tools/benchmark.py run build/choi_benchmark rings.txt --repeats 3 > results.csv
     python tools/benchmark.py summary results.csv          # median seconds per family and n
+    python tools/benchmark.py run build/choi_benchmark rings.txt --threads 4 > pruned.csv   # largest() only
     python tools/benchmark.py rings --corpus corpus.json > corpus_rings.txt
     python tools/benchmark.py run build/choi_benchmark corpus_rings.txt > corpus.csv
     python tools/benchmark.py projectmir corpus.csv combined.jsonl

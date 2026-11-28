@@ -11,7 +11,8 @@
 //
 // The incumbent: largest() publishes the area of the best certified rectangle so far through
 // area_floor(). Solvers may then skip work that provably cannot exceed it. Null (the
-// default) means no pruning, so every other caller is unaffected.
+// default) means no pruning, so every other caller is unaffected. The floor is per thread:
+// with several threads (parallel.hpp) each worker sets its own copy of the running best.
 #pragma once
 
 #include "choi/rotation.hpp"
@@ -25,7 +26,7 @@
 namespace choi {
 
 inline const RealRoot*& area_floor() {
-    static const RealRoot* floor = nullptr;
+    static thread_local const RealRoot* floor = nullptr;
     return floor;
 }
 // Sets area_floor() for a scope.

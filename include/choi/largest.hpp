@@ -14,6 +14,7 @@
 #pragma once
 
 #include "choi/mirror.hpp"
+#include "choi/parallel.hpp"
 #include "choi/type_a.hpp"
 #include "choi/type_b.hpp"
 #include "choi/type_b3.hpp"
@@ -225,78 +226,177 @@ inline std::map<std::string, RealRoot> largest_by_type(const prs::SimplePolygon&
 // CHOI_LARGEST_MODE=check.
 struct LargestStats {
     long f_evaluated = 0, f_pruned = 0;
+    // Wall time of each stage: ray shooter, mirror image and event maps; types A to E; type F,
+    // split into its candidate generation and its evaluation. With several threads F's
+    // generation runs during types A to E (and is included in a_to_e_seconds as well).
+    double setup_seconds = 0, a_to_e_seconds = 0, f_generate_seconds = 0, f_evaluate_seconds = 0;
 };
-inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStats* stats = nullptr) {
+// threads: how many threads to use (1, the default: the calling thread only; 0: all hardware
+// threads). The result is the same for every value (spec/03 3.22): the solvers' results are
+// combined in the serial order, and pruning only ever removes areas strictly below one
+// already found. Only LargestStats (how much was pruned) can differ.
+inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
     using largest_detail::corners;
-    std::optional<Rectangle> best;
-    const AreaFloorScope floor_scope(nullptr);
-    // A larger area, or an equal area of an earlier type, replaces the best. Corners are
-    // computed only then.
-    auto offer = [&](const std::string& type, const RealRoot& area,
-                     const std::function<std::array<std::pair<RealRoot, RealRoot>, 4>()>& rect_corners) {
-        if (best) {
-            const int c = compare(area, best->area);
-            if (c < 0 || (c == 0 && !(type < best->type))) return;
-        }
-        best = Rectangle{type, area, rect_corners()};
-        area_floor() = &best->area;
+    using Corners = std::array<std::pair<RealRoot, RealRoot>, 4>;
+    threads = resolve_threads(threads);
+    using Clock = std::chrono::steady_clock;
+    auto since = [](Clock::time_point t0) { return std::chrono::duration<double>(Clock::now() - t0).count(); };
+    const auto t_setup = Clock::now();
+    // A rectangle found by one solver; its corners are computed only for the final answer.
+    struct Found {
+        std::string type;
+        RealRoot area;
+        std::function<Corners()> corners;
     };
+    const AreaFloorScope floor_scope(nullptr);
+    Incumbent incumbent;
     prs::Options opt;
     opt.check_simple = false;
     const prs::RayShooter R(P.vertices(), opt);
+    std::vector<Found> found_a;
     {
         const auto A = type_a(R);
-        for (const auto& sq : A.squares)
-            offer("A", RealRoot(sq.area), [&] {
-                std::array<std::pair<RealRoot, RealRoot>, 4> c;
-                for (int i = 0; i < 4; ++i) c[i] = {RealRoot(sq.corner[i].x), RealRoot(sq.corner[i].y)};
-                return c;
-            });
-    }
-    const Mirror Mi(P);
-    for (const prs::SimplePolygon* Q : {&P, &Mi.polygon()}) {
-        const bool mirror = Q != &P;
-        const EventMap M(*Q);
-        for (int u = 0; u < Q->size(); ++u) {
-            if (!Q->is_reflex(u) || !DoubleStaircase::tangent_range(*Q, u)) continue;
-            auto offer_all = [&](const std::string& type, const auto& maxima) {
-                for (const auto& m : maxima) offer(type, m.area, [&] { return corners(m.th, m.box, mirror); });
-            };
-            if (!mirror) {
-                const TypeB1 b1(M, u);
-                offer_all("B1", b1.maxima());
-            }
-            // B2, C, D and E (D and E on P only) on one rotation of u's double staircase.
-            TypeB2 b2(*Q, u, DeferredFamilies{});
-            TypeC c(*Q, u, DeferredFamilies{});
-            TypeD d(*Q, u, DeferredFamilies{});
-            TypeE e(*Q, u, DeferredFamilies{});
-            std::vector<std::pair<FamilyEngine::Generator, FamilyEngine::Updater>> parts{{b2.generator(), b2.updater()},
-                                                                                         {c.generator(), c.updater()}};
-            if (!mirror) {
-                parts.emplace_back(d.generator(), d.updater());
-                parts.emplace_back(e.generator(), e.updater());
-            }
-            const auto outs = FamilyEngine::run_shared(M, u, parts);
-            offer_all("B2", outs[0]);
-            offer_all("C", c.accept(M, outs[1]));
-            if (!mirror) {
-                offer_all("D", outs[2]);
-                offer_all("E", outs[3]);
-            }
-            const TypeB3 b3(M, u);
-            offer_all("B3", b3.maxima());
+        for (const auto& sq : A.squares) {
+            Corners c;
+            for (int i = 0; i < 4; ++i) c[i] = {RealRoot(sq.corner[i].x), RealRoot(sq.corner[i].y)};
+            found_a.push_back({"A", RealRoot(sq.area), [c] { return c; }});
+            incumbent.offer(found_a.back().area);
         }
     }
+    // The event maps of P and of its mirror image, each built on all threads.
+    const Mirror Mi(P);
+    const prs::SimplePolygon* passes[2] = {&P, &Mi.polygon()};
+    std::optional<EventMap> maps[2];
+    for (int i = 0; i < 2; ++i) maps[i].emplace(*passes[i], threads);
+    const double setup_s = since(t_setup);
+    const auto t_tasks = Clock::now();
+    // Tasks, in the serial order: per pass and top vertex u, B1 (P only), then B2, C, D, E
+    // (D and E on P only) on one rotation of u's double staircase, then B3.
+    enum class Kind { B1, Shared, B3 };
+    struct Task {
+        int pass, u;
+        Kind kind;
+    };
+    std::vector<Task> tasks;
+    for (int pass = 0; pass < 2; ++pass) {
+        const prs::SimplePolygon& Q = *passes[pass];
+        for (int u = 0; u < Q.size(); ++u) {
+            if (!Q.is_reflex(u) || !DoubleStaircase::tangent_range(Q, u)) continue;
+            if (pass == 0) tasks.push_back({pass, u, Kind::B1});
+            tasks.push_back({pass, u, Kind::Shared});
+            tasks.push_back({pass, u, Kind::B3});
+        }
+    }
+    struct View {  // a worker's copy of the running best, published as its area floor
+        std::optional<RealRoot> best;
+        unsigned seen = 0;
+    };
+    std::vector<View> views(static_cast<size_t>(threads));
+    std::vector<std::vector<Found>> found(tasks.size());
+    // Type F's DSs are generated meanwhile, as one more item; they need no running best.
     TypeF f(R);
-    const RealRoot seed = best ? best->area : RealRoot(Rational(0));
-    for (const auto& m : best ? f.run(nullptr, &seed) : f.run())
-        offer("F", m.area, [&] {
-            const auto r = f.rect(m.Z, m.th.quadrant());
-            return corners(m.th, {value_at(r.L, m.th.t), value_at(r.B, m.th.t), value_at(r.R, m.th.t), value_at(r.T, m.th.t)}, false);
-        });
-    if (stats) stats->f_evaluated = f.stats().evaluated, stats->f_pruned = f.stats().pruned;
-    return best;
+    // Order of execution (not of combination): with several threads the costly shared
+    // rotations start first, then B3, then B1, and F's generation first of all; one thread
+    // keeps the serial order (and so the serial run's pruning).
+    std::vector<size_t> exec;
+    const size_t f_item = tasks.size();
+    if (threads == 1) {
+        for (size_t i = 0; i < tasks.size(); ++i) exec.push_back(i);
+    } else {
+        exec.push_back(f_item);
+        for (Kind k : {Kind::Shared, Kind::B3, Kind::B1})
+            for (size_t i = 0; i < tasks.size(); ++i)
+                if (tasks[i].kind == k) exec.push_back(i);
+    }
+    parallel_for(exec.size(), threads, [&](size_t x, int w) {
+        const size_t i = exec[x];
+        if (i == f_item) {
+            f.prepare();
+            return;
+        }
+        View& v = views[static_cast<size_t>(w)];
+        incumbent.refresh(v.best, v.seen);
+        const AreaFloorScope task_floor(v.best ? &*v.best : nullptr);
+        const Task& task = tasks[i];
+        const prs::SimplePolygon& Q = *passes[task.pass];
+        const EventMap& M = *maps[task.pass];
+        const bool mirror = task.pass == 1;
+        auto offer_all = [&](const std::string& type, const auto& maxima) {
+            for (const auto& m : maxima) {
+                found[i].push_back({type, m.area, [th = m.th, box = m.box, mirror] { return corners(th, box, mirror); }});
+                if (!v.best || m.area > *v.best) {  // raise this worker's floor, and the shared best
+                    incumbent.offer(m.area);
+                    v.best = m.area;
+                    area_floor() = &*v.best;
+                }
+            }
+        };
+        switch (task.kind) {
+            case Kind::B1: {
+                const TypeB1 b1(M, task.u);
+                offer_all("B1", b1.maxima());
+                break;
+            }
+            case Kind::Shared: {
+                TypeB2 b2(Q, task.u, DeferredFamilies{});
+                TypeC c(Q, task.u, DeferredFamilies{});
+                TypeD d(Q, task.u, DeferredFamilies{});
+                TypeE e(Q, task.u, DeferredFamilies{});
+                std::vector<std::pair<FamilyEngine::Generator, FamilyEngine::Updater>> parts{
+                    {b2.generator(), b2.updater()}, {c.generator(), c.updater()}};
+                if (!mirror) {
+                    parts.emplace_back(d.generator(), d.updater());
+                    parts.emplace_back(e.generator(), e.updater());
+                }
+                const auto outs = FamilyEngine::run_shared(M, task.u, parts);
+                offer_all("B2", outs[0]);
+                offer_all("C", c.accept(M, outs[1]));
+                if (!mirror) {
+                    offer_all("D", outs[2]);
+                    offer_all("E", outs[3]);
+                }
+                break;
+            }
+            case Kind::B3: {
+                const TypeB3 b3(M, task.u);
+                offer_all("B3", b3.maxima());
+                break;
+            }
+        }
+    });
+    const double tasks_s = since(t_tasks);
+    // Combine in the serial order: a larger area, or an equal area of an earlier type,
+    // replaces the best.
+    const Found* best = nullptr;
+    auto consider = [&](const Found& f) {
+        if (best) {
+            const int c = compare(f.area, best->area);
+            if (c < 0 || (c == 0 && !(f.type < best->type))) return;
+        }
+        best = &f;
+    };
+    for (const auto& f : found_a) consider(f);
+    for (const auto& list : found)
+        for (const auto& f : list) consider(f);
+    // Type F last, pruned by the best of A to E.
+    std::vector<Found> found_f;
+    {
+        const std::optional<RealRoot> seed = best ? std::optional<RealRoot>(best->area) : std::nullopt;
+        for (const auto& m : seed ? f.run(nullptr, &*seed, threads) : f.run())
+            found_f.push_back({"F", m.area, [&f, Z = m.Z, th = m.th] {
+                                   const auto r = f.rect(Z, th.quadrant());
+                                   return corners(th, {value_at(r.L, th.t), value_at(r.B, th.t), value_at(r.R, th.t), value_at(r.T, th.t)},
+                                                  false);
+                               }});
+    }
+    for (const auto& x : found_f) consider(x);
+    if (stats) {
+        stats->f_evaluated = f.stats().evaluated, stats->f_pruned = f.stats().pruned;
+        stats->setup_seconds = setup_s, stats->a_to_e_seconds = tasks_s;
+        stats->f_generate_seconds = f.stats().generate_seconds, stats->f_evaluate_seconds = f.stats().evaluate_seconds;
+    }
+    if (!best) return std::nullopt;
+    return Rectangle{best->type, best->area, best->corners()};
 }
 
 }  // namespace choi

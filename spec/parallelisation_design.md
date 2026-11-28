@@ -1,6 +1,7 @@
 # Parallelisation design (2026-11-27, amended 2026-11-28 after pruning)
 
-Design only; no threading code has been written.
+**Status (2026-11-28):** implemented for `largest()`; see spec/03 3.22 for what was built and
+the evidence. The rest of this document is the design as written before the implementation.
 
 **What changed since the first version.** Branch `speed-plan` (spec/08) added:
 - exact-arithmetic speedups;

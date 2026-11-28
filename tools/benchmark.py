@@ -4,6 +4,7 @@ with ProjectMIR's recorded exact runs.
     python tools/benchmark.py rings --family star --sizes 8 16 32 --seeds 3 > rings.txt
     python tools/benchmark.py rings --corpus <corpus.json> > corpus_rings.txt
     python tools/benchmark.py run <choi_benchmark> rings.txt --repeats 3 > results.csv
+    python tools/benchmark.py run <choi_benchmark> rings.txt --threads 4 > pruned.csv
     python tools/benchmark.py summary results.csv
     python tools/benchmark.py projectmir results.csv <combined.jsonl>
 
@@ -19,7 +20,8 @@ Families:
 Corpus polygons with collinear vertex triples are skipped (outside this library's scope).
 
 The results CSV is choi_benchmark's: one row per polygon and part (a type, "setup",
-"total"), times in seconds (the minimum over the repeats).
+"total"), times in seconds (the minimum over the repeats). With --threads, only the pruned
+largest() is timed, on that many threads (0: all), as the part "largest".
 """
 
 import argparse
@@ -65,6 +67,8 @@ def cmd_rings(args):
 def cmd_run(args):
     # Absolute paths: on Windows, CreateProcess does not resolve a relative path with "/".
     cmd = [os.path.abspath(args.binary), os.path.abspath(args.rings), str(args.repeats)]
+    if args.threads is not None:
+        cmd.append(str(args.threads))
     return subprocess.run(cmd, stdout=sys.stdout).returncode
 
 
@@ -89,12 +93,12 @@ def cmd_summary(args):
     print("group,n,polygons,total_median_s," + ",".join(f"{p}_median_s" for p in ["setup"] + parts))
     for (key, n), g in sorted(groups.items(), key=lambda kv: (kv[0][0].rsplit("-n", 1)[0], kv[0][1])):
         med = lambda p: f"{statistics.median(g[p]):.4f}" if p in g else ""
-        print(f"{key},{n},{len(g.get('total', []))},{med('total')}," + ",".join(med(p) for p in ["setup"] + parts))
+        print(f"{key},{n},{max(len(v) for v in g.values())},{med('total')}," + ",".join(med(p) for p in ["setup"] + parts))
     return 1 if errors else 0
 
 
 def cmd_projectmir(args):
-    ours = {r["case"]: r for r in read_results(args.results) if r["part"] == "total"}
+    ours = {r["case"]: r for r in read_results(args.results) if r["part"] in ("total", "largest")}
     recorded = {}
     for line in open(args.combined):
         r = json.loads(line)
@@ -127,6 +131,7 @@ def main():
     x.add_argument("binary")
     x.add_argument("rings")
     x.add_argument("--repeats", type=int, default=1)
+    x.add_argument("--threads", type=int, help="time only the pruned largest(), on this many threads")
     s = sub.add_parser("summary")
     s.add_argument("results")
     p = sub.add_parser("projectmir")

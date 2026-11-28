@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -94,12 +95,28 @@ class RealRoot {
         if (fmpz_sgn(fmpz_poly_lead(z)) < 0) fmpz_poly_neg(z, z);
         std::vector<mpz_class> key(static_cast<size_t>(fmpz_poly_length(z)));
         for (slong i = 0; i < fmpz_poly_length(z); ++i) fmpz_get_mpz(key[static_cast<size_t>(i)].get_mpz_t(), z->coeffs + i);
-        auto& memo = roots_memo();
-        if (auto it = memo.find(key); it != memo.end()) {
-            fmpz_poly_clear(z);
-            return it->second;
+        {
+            // The memo is shared by all threads (parallel.hpp). Only a pointer is copied under
+            // the lock; the roots are copied, or computed, outside it, and a duplicate insert by
+            // another thread is harmless.
+            std::shared_ptr<const std::vector<RealRoot>> hit;
+            {
+                const std::lock_guard<std::mutex> lock(roots_memo_mutex());
+                auto& memo = roots_memo();
+                if (auto it = memo.find(key); it != memo.end()) hit = it->second;
+            }
+            if (hit) {
+                fmpz_poly_clear(z);
+                return *hit;
+            }
         }
-        if (memo.size() >= 200000) memo.clear();
+        auto remember = [&key](const std::vector<RealRoot>& roots) {
+            auto shared = std::make_shared<const std::vector<RealRoot>>(roots);
+            const std::lock_guard<std::mutex> lock(roots_memo_mutex());
+            auto& memo = roots_memo();
+            if (memo.size() >= 200000) memo.clear();
+            memo.emplace(std::move(key), std::move(shared));
+        };
         std::vector<RealRoot> out;
         const slong d = fmpz_poly_degree(z);
         if (d == 1) {  // a z1 x + z0: the rational root -z0 / z1, without qqbar root finding
@@ -113,7 +130,7 @@ class RealRoot {
             fmpq_clear(r);
             fmpz_poly_clear(z);
             out.push_back(std::move(x));
-            memo.emplace(std::move(key), out);
+            remember(out);
             return out;
         }
         if (d > 0) {
@@ -130,7 +147,7 @@ class RealRoot {
         fmpz_poly_clear(z);
         std::sort(out.begin(), out.end());
         out.erase(std::unique(out.begin(), out.end()), out.end());
-        memo.emplace(std::move(key), out);
+        remember(out);
         return out;
     }
 
@@ -167,8 +184,12 @@ class RealRoot {
     friend bool operator!=(const RealRoot& a, const RealRoot& b) { return !qqbar_equal(a.x_, b.x_); }
 
    private:
-    static std::map<std::vector<mpz_class>, std::vector<RealRoot>>& roots_memo() {
-        static std::map<std::vector<mpz_class>, std::vector<RealRoot>> m;
+    static std::map<std::vector<mpz_class>, std::shared_ptr<const std::vector<RealRoot>>>& roots_memo() {
+        static std::map<std::vector<mpz_class>, std::shared_ptr<const std::vector<RealRoot>>> m;
+        return m;
+    }
+    static std::mutex& roots_memo_mutex() {
+        static std::mutex m;
         return m;
     }
     qqbar_t x_;
