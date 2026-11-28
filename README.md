@@ -83,8 +83,13 @@ For speed, use the pruned solver, optionally on several threads:
 It returns the same area and type as `largest_rectangle(P)`, for any number of threads; it
 skips work that provably cannot beat the best rectangle found so far (spec/08). On the test
 corpus it takes about 20 s with one thread, against about 50 s for `largest_rectangle`,
-and about 9 s with 6 threads (spec/03 3.22). On an exact tie of two rectangles of the same
-type, its corners may be the other rectangle's (issue #6).
+and about 9 s with 6 threads (spec/03 3.22).
+
+When several rectangles have exactly the largest area, `largest_rectangles(P)` (full solver)
+and `largest_all(P, stats, threads)` (pruned) return all of them, each once, in a canonical
+order: by their corners, listed counterclockwise from the lowest corner. A rectangle found by
+several types is labelled with the earliest of them (A, B1, ..., F). `largest_rectangle` and
+`largest` return the first, so their answer is the same rectangle every time (spec/03 3.23).
 
 `largest_rectangles_by_type(P)` gives the largest rectangle of each type, and accepts a
 `std::map<std::string, double>*` that receives the seconds spent per type (and `setup`).

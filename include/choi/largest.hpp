@@ -6,6 +6,8 @@
 //   r->area;                                 // exact (a real algebraic number)
 //   r->corners[i].first, r->corners[i].second;  // exact corner coordinates, counterclockwise
 //   r->type;                                 // "A", "B1", ..., "F" (the paper's classification)
+//   choi::largest_rectangles(P);             // every largest rectangle (exact ties), in canonical order
+//   choi::largest(P, nullptr, threads);      // pruned and faster; same answer (largest_all: every one)
 //
 // Types B2, B3 and C are also run on the mirror image of P, for their mirror placements
 // (spec/03 3.10); their rectangles are mapped back to P. Every reflex vertex u with a nonempty
@@ -72,21 +74,83 @@ inline std::array<std::pair<RealRoot, RealRoot>, 4> corners(const Angle& th, con
     return c;
 }
 
+// Exact ties (issue #6, spec/03 3.23). A rectangle's canonical form lists its corners
+// counterclockwise from the lowest one (of two lowest, the left one: sides parallel to the
+// axes). The same rectangle reported several times (by several types at a breaking
+// configuration, by the labellings of an F2 rectangle, or by the mirror pass) has the same
+// canonical corners. Only exact comparisons are used.
+inline Rectangle canonical(Rectangle r) {
+    int k = 0;
+    for (int i = 1; i < 4; ++i) {
+        const auto& a = r.corners[i];
+        const auto& b = r.corners[k];
+        const int cy = compare(a.second, b.second);
+        if (cy < 0 || (cy == 0 && a.first < b.first)) k = i;
+    }
+    std::rotate(r.corners.begin(), r.corners.begin() + k, r.corners.end());
+    return r;
+}
+// The canonical order of rectangles in canonical form: lexicographic in (x0, y0, ..., x3, y3).
+inline int compare_corners(const Rectangle& a, const Rectangle& b) {
+    for (int i = 0; i < 4; ++i) {
+        if (const int c = compare(a.corners[i].first, b.corners[i].first)) return c;
+        if (const int c = compare(a.corners[i].second, b.corners[i].second)) return c;
+    }
+    return 0;
+}
+// The distinct rectangles of v in canonical order, in canonical form. A rectangle reported
+// more than once keeps the earliest of its types in the order A, B1, ..., F.
+inline std::vector<Rectangle> canonical_optima(std::vector<Rectangle> v) {
+    for (auto& r : v) r = canonical(std::move(r));
+    std::sort(v.begin(), v.end(), [](const Rectangle& a, const Rectangle& b) {
+        const int c = compare_corners(a, b);
+        return c != 0 ? c < 0 : a.type < b.type;
+    });
+    std::vector<Rectangle> out;
+    for (auto& r : v)
+        if (out.empty() || compare_corners(out.back(), r) != 0) out.push_back(std::move(r));
+    return out;
+}
+
 class Best {
    public:
-    // Keeps the first rectangle of the largest area per type; corners are computed only for
-    // a new best.
+    // Keeps every rectangle of the largest area per type (exact ties are all kept); corners
+    // are computed only for those.
     void offer(const std::string& type, const RealRoot& area,
                const std::function<std::array<std::pair<RealRoot, RealRoot>, 4>()>& corners) {
-        auto it = best_.find(type);
-        if (it != best_.end() && !(area > it->second.area)) return;
-        best_[type] = Rectangle{type, area, corners()};
+        auto& list = best_[type];
+        if (!list.empty()) {
+            const int c = compare(area, list.front().area);
+            if (c < 0) return;
+            if (c > 0) list.clear();
+        }
+        list.push_back(Rectangle{type, area, corners()});
     }
-    const std::map<std::string, Rectangle>& get() const { return best_; }
+    // Per type, its distinct largest rectangles in canonical order.
+    std::map<std::string, std::vector<Rectangle>> all() const {
+        std::map<std::string, std::vector<Rectangle>> out;
+        for (const auto& [type, list] : best_) out.emplace(type, canonical_optima(list));
+        return out;
+    }
 
    private:
-    std::map<std::string, Rectangle> best_;
+    std::map<std::string, std::vector<Rectangle>> best_;
 };
+
+// Of the per-type lists, the distinct rectangles of the largest area, in canonical order.
+inline std::vector<Rectangle> overall_optima(const std::map<std::string, std::vector<Rectangle>>& by_type) {
+    std::vector<Rectangle> top;
+    for (const auto& [type, list] : by_type) {
+        if (list.empty()) continue;
+        if (!top.empty()) {
+            const int c = compare(list.front().area, top.front().area);
+            if (c < 0) continue;
+            if (c > 0) top.clear();
+        }
+        top.insert(top.end(), list.begin(), list.end());
+    }
+    return canonical_optima(std::move(top));
+}
 
 // Adds the seconds spent in a scope to (*seconds)[key], if seconds is given.
 class ScopeTimer {
@@ -106,11 +170,12 @@ class ScopeTimer {
 
 }  // namespace largest_detail
 
-// The largest rectangle of each type in {"A", "B1", "B2", "B3", "C", "D", "E", "F"}
-// (absent: no rectangle of that type). With `seconds`, the time spent per type is added to
-// it, and the shared preprocessing (ray shooters, event maps, the mirror image) under "setup".
-inline std::map<std::string, Rectangle> largest_rectangles_by_type(const prs::SimplePolygon& P,
-                                                                   std::map<std::string, double>* seconds = nullptr) {
+// Every largest rectangle of each type in {"A", "B1", "B2", "B3", "C", "D", "E", "F"}: the
+// distinct rectangles of the type's largest area, in canonical order (absent: no rectangle of
+// that type). With `seconds`, the time spent per type is added to it, and the shared
+// preprocessing (ray shooters, event maps, the mirror image) under "setup".
+inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_all(
+    const prs::SimplePolygon& P, std::map<std::string, double>* seconds = nullptr) {
     using largest_detail::corners;
     using Timer = largest_detail::ScopeTimer;
     largest_detail::Best best;
@@ -188,16 +253,30 @@ inline std::map<std::string, Rectangle> largest_rectangles_by_type(const prs::Si
             }
         }
     }
-    return best.get();
+    return best.all();
 }
 
-// The largest rectangle in P (of the first type in the order A, B1, ..., F among those that
-// reach the largest area), or nothing if P contains none of these types.
-inline std::optional<Rectangle> largest_rectangle(const prs::SimplePolygon& P) {
-    std::optional<Rectangle> out;
-    for (const auto& [type, r] : largest_rectangles_by_type(P))
-        if (!out || r.area > out->area) out = r;
+// The largest rectangle of each type: the first, in canonical order, of
+// largest_rectangles_by_type_all.
+inline std::map<std::string, Rectangle> largest_rectangles_by_type(const prs::SimplePolygon& P,
+                                                                   std::map<std::string, double>* seconds = nullptr) {
+    std::map<std::string, Rectangle> out;
+    for (auto& [type, list] : largest_rectangles_by_type_all(P, seconds)) out.emplace(type, std::move(list.front()));
     return out;
+}
+
+// Every largest rectangle in P (exact ties): the distinct rectangles of the largest area, in
+// canonical order, each with the earliest type (A, B1, ..., F) that reports it.
+inline std::vector<Rectangle> largest_rectangles(const prs::SimplePolygon& P) {
+    return largest_detail::overall_optima(largest_rectangles_by_type_all(P));
+}
+
+// The largest rectangle in P: the first of largest_rectangles(P) in canonical order, or
+// nothing if P contains none of these types.
+inline std::optional<Rectangle> largest_rectangle(const prs::SimplePolygon& P) {
+    auto all = largest_rectangles(P);
+    if (all.empty()) return std::nullopt;
+    return std::move(all.front());
 }
 
 // Keeps the larger area per type (for experiments that run the solvers themselves).
@@ -213,17 +292,15 @@ inline std::map<std::string, RealRoot> largest_by_type(const prs::SimplePolygon&
     return out;
 }
 
-// The largest rectangle in P, by the pruned solver (spec/08). The area is always that of
-// largest_rectangle(P). The type follows the same rule: the first type in the order A, B1,
-// ..., F among those that reach the largest area.
+// Every largest rectangle in P, by the pruned solver (spec/08): the same list as
+// largest_rectangles(P), the distinct rectangles of the largest area in canonical order, each
+// with the earliest type that reports it (spec/03 3.23).
 // - Types A to E run first, B2, C, D and E on one shared rotation per top vertex.
 // - Their running best is published as the area floor (area_bounds.hpp). The solvers skip
-//   work whose area is provably below it; equal areas are kept.
+//   work whose area is provably below it; equal areas are kept, so every tied rectangle
+//   survives.
 // - Type F runs last, pruned by that floor (TypeF::run with a lower bound).
-// On an exact tie within one type, the rectangle returned may differ from
-// largest_rectangle's, because the pruned run visits candidates in another order (issue #6
-// defines a canonical order). experiment_largest compares the two with
-// CHOI_LARGEST_MODE=check.
+// experiment_largest compares it with the full solver with CHOI_LARGEST_MODE=check.
 struct LargestStats {
     long f_evaluated = 0, f_pruned = 0;
     // Wall time of each stage: ray shooter, mirror image and event maps; types A to E; type F,
@@ -232,10 +309,10 @@ struct LargestStats {
     double setup_seconds = 0, a_to_e_seconds = 0, f_generate_seconds = 0, f_evaluate_seconds = 0;
 };
 // threads: how many threads to use (1, the default: the calling thread only; 0: all hardware
-// threads). The result is the same for every value (spec/03 3.22): the solvers' results are
-// combined in the serial order, and pruning only ever removes areas strictly below one
-// already found. Only LargestStats (how much was pruned) can differ.
-inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
+// threads). The result is the same for every value (spec/03 3.22, 3.23): pruning only ever
+// removes areas strictly below one already found, and the result is put in canonical order.
+// Only LargestStats (how much was pruned) can differ.
+inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
     using largest_detail::corners;
     using Corners = std::array<std::pair<RealRoot, RealRoot>, 4>;
     threads = resolve_threads(threads);
@@ -365,23 +442,18 @@ inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStat
         }
     });
     const double tasks_s = since(t_tasks);
-    // Combine in the serial order: a larger area, or an equal area of an earlier type,
-    // replaces the best.
-    const Found* best = nullptr;
-    auto consider = [&](const Found& f) {
-        if (best) {
-            const int c = compare(f.area, best->area);
-            if (c < 0 || (c == 0 && !(f.type < best->type))) return;
-        }
-        best = &f;
+    // The largest area of A to E (exact; the order of the tasks does not matter).
+    std::optional<RealRoot> top;
+    auto raise = [&](const Found& x) {
+        if (!top || x.area > *top) top = x.area;
     };
-    for (const auto& f : found_a) consider(f);
+    for (const auto& x : found_a) raise(x);
     for (const auto& list : found)
-        for (const auto& f : list) consider(f);
+        for (const auto& x : list) raise(x);
     // Type F last, pruned by the best of A to E.
     std::vector<Found> found_f;
     {
-        const std::optional<RealRoot> seed = best ? std::optional<RealRoot>(best->area) : std::nullopt;
+        const std::optional<RealRoot> seed = top;
         for (const auto& m : seed ? f.run(nullptr, &*seed, threads) : f.run())
             found_f.push_back({"F", m.area, [&f, Z = m.Z, th = m.th] {
                                    const auto r = f.rect(Z, th.quadrant());
@@ -389,14 +461,32 @@ inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStat
                                                   false);
                                }});
     }
-    for (const auto& x : found_f) consider(x);
+    for (const auto& x : found_f) raise(x);
     if (stats) {
         stats->f_evaluated = f.stats().evaluated, stats->f_pruned = f.stats().pruned;
         stats->setup_seconds = setup_s, stats->a_to_e_seconds = tasks_s;
         stats->f_generate_seconds = f.stats().generate_seconds, stats->f_evaluate_seconds = f.stats().evaluate_seconds;
     }
-    if (!best) return std::nullopt;
-    return Rectangle{best->type, best->area, best->corners()};
+    // Every rectangle of the largest area (pruning keeps equal areas), deduplicated and in
+    // canonical order.
+    std::vector<Rectangle> out;
+    if (!top) return out;
+    auto take = [&](const Found& x) {
+        if (x.area == *top) out.push_back(Rectangle{x.type, x.area, x.corners()});
+    };
+    for (const auto& x : found_a) take(x);
+    for (const auto& list : found)
+        for (const auto& x : list) take(x);
+    for (const auto& x : found_f) take(x);
+    return largest_detail::canonical_optima(std::move(out));
+}
+
+// The largest rectangle in P by the pruned solver: the first of largest_all(P) in canonical
+// order, the same as largest_rectangle(P), for any number of threads.
+inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
+    auto all = largest_all(P, stats, threads);
+    if (all.empty()) return std::nullopt;
+    return std::move(all.front());
 }
 
 }  // namespace choi
