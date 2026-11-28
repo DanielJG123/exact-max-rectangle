@@ -106,6 +106,7 @@ if(CHOI_BUILD_TESTS)
     # Issue #3: the solvers on collinear input, against the perturbation limit.
     add_executable(experiment_collinear EXCLUDE_FROM_ALL tests/experiment_collinear.cpp)
     target_link_libraries(experiment_collinear PRIVATE choi::choi)
+    target_include_directories(experiment_collinear PRIVATE ${PRS_SOURCE_DIR}/tests)
     # Issue #42: polygons with isolated feasible orientations, solvers against the references.
     add_executable(experiment_singletons EXCLUDE_FROM_ALL tests/experiment_singletons.cpp)
     target_link_libraries(experiment_singletons PRIVATE choi::choi)

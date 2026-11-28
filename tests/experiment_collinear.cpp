@@ -11,6 +11,7 @@
 // Output: one line per polygon; a summary of the failures by message.
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
+#include "polygons.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -72,8 +73,13 @@ int main(int argc, char** argv) {
     };
     std::mt19937_64 g(seed);
     for (int i = 0; i < generated; ++i) {
-        if (i % 2 == 0) corpus.push_back({"histogram " + std::to_string(i), histogram(g, 3 + i % 3)});
-        else corpus.push_back({"notched grid " + std::to_string(i), notched_grid(g)});
+        if (i % 3 == 0) corpus.push_back({"histogram " + std::to_string(i), histogram(g, 3 + i % 3)});
+        else if (i % 3 == 1) corpus.push_back({"notched grid " + std::to_string(i), notched_grid(g)});
+        else {  // lattice polygons (pedestrian-ray-shooting's generator): shared grid lines both ways
+            std::vector<Point> r;
+            for (const auto& [x, y] : prs_test::lattice(6 + i % 10, static_cast<unsigned>(seed * 1000 + i), 3 + i % 4)) r.emplace_back(x, y);
+            corpus.push_back({"lattice " + std::to_string(i), r});
+        }
     }
     std::map<std::string, int> failures;
     int answered = 0, consistent = 0;
