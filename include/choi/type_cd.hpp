@@ -172,14 +172,18 @@ class TypeC {
             else others.push_back(std::move(p));
         }
         const Rational t0_below = rational_strictly_below(t0), t0_above = rational_strictly_above(t0);
+        const Rational t0_lo = choi::rational_below(t0), t0_hi = choi::rational_above(t0);  // t0_lo <= t0 <= t0_hi
         auto sample = [&] {
             return m.side > 0 ? (near ? rational_between(t0, *near) : t0_above) : (near ? rational_between(*near, t0) : t0_below);
         };
         Rational ts = sample();
         for (const Poly& p : others) {
             for (int halvings = 0;; ++halvings) {
-                // The closed window from t0 to ts, widened to rationals around t0.
-                const Rational lo = m.side > 0 ? t0_below : ts, hi = m.side > 0 ? ts : t0_above;
+                // The closed window from t0 to ts, widened to rationals around t0: tight ones
+                // (t0_below and t0_above are a unit off, and with them the window held most
+                // polynomials' other roots, so almost every check fell through to an exact
+                // isolation; spec/03 3.35).
+                const Rational lo = m.side > 0 ? t0_lo : ts, hi = m.side > 0 ? ts : t0_hi;
                 if (root_free(p, lo, hi)) break;
                 if (halvings == 24) {  // inconclusive: isolate exactly and move the window's end
                     nearest(p, near);
