@@ -14,3 +14,5 @@ __pycache__/
 /results*.csv
 /corpus*.csv
 *.pdf
+# Local to-do list (not published)
+TODO.local.md
