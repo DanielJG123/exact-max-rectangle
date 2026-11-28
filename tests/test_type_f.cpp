@@ -260,6 +260,21 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
         // end when the gap on the other side of it is infeasible.
         for (int q = 0; q < 4; ++q) {
             const int prev = (q + 3) % 4;
+            if (first_feas[q] && last_feas[prev]) {
+                // Feasible on both sides: t = 0 is an interior point, and a stationary maximum
+                // there counts (review 4 and 5: the octagon's F2 maximum). Chart q's formulas
+                // extend to t < 0 as the same family, which TypeF::sign_before samples.
+                const RealRoot zero(Rational(0));
+                const Frac A = F.area(Z, q);
+                const Poly g = choi::trim(choi::derivative(A.N) * A.D - A.N * choi::derivative(A.D));
+                if (g.size() >= 2 && choi::sign_at(g, zero) == 0 && choi::sign_at(A.D, zero) != 0 &&
+                    choi::TypeF::sign_before(g, zero) > 0 && choi::sign_after(g, zero) < 0) {
+                    const RealRoot v = choi::value_at(A, zero).to_root();
+                    if (!zbest || v > *zbest) zbest = v;
+                    if (F.active(Z, q, zero)) out.mc.push_back({Z, {q, zero}});
+                }
+                continue;
+            }
             if (first_feas[q] == last_feas[prev]) continue;
             const RealRoot zero(Rational(0));
             const Frac A = F.area(Z, q);
@@ -304,14 +319,19 @@ int main(int argc, char** argv) {
     const auto t0 = std::chrono::steady_clock::now();
     long mcs = 0, bcs = 0, ds = 0, feasible_ds = 0, events1 = 0, events2 = 0, cand2 = 0, shots = 0, found_ds = 0;
     long fchecks = 0, fshots = 0, ffaces = 0, fmax = 0, all_checks = 0, disagreements = 0;
-    for (int s = 0; s < polygons; ++s) {
+    // After the generated polygons: review 4's octagon, whose largest rectangle is an F2
+    // stationary maximum exactly at a chart boundary (area 16000000).
+    const prs_test::Ring octagon{{-2003, -1998}, {-1997, -2002}, {1995, -2006}, {2005, -1994},
+                                 {2001, 1998},   {1999, 2002},   {-1993, 2006}, {-2007, 1994}};
+    for (int s = 0; s <= polygons; ++s) {
         // Small polygons: the brute force has n^4 F2 sets. Nearly convex stars have many
         // F rectangles; spiky ones and combs have reflex vertices in the way.
-        const auto ring = s % 3 == 0   ? prs_test::star(6 + s % 3, 400 + s, 0.8)
-                          : s % 3 == 1 ? prs_test::star(7 + s % 2, 400 + s, 0.3)
-                                       : prs_test::comb(1, 400 + s);
+        const auto ring = s == polygons ? octagon
+                          : s % 3 == 0  ? prs_test::star(6 + s % 3, 400 + s, 0.8)
+                          : s % 3 == 1  ? prs_test::star(7 + s % 2, 400 + s, 0.3)
+                                        : prs_test::comb(1, 400 + s);
         if (only_polygon >= 0 && s != only_polygon) continue;
-        const std::string name = "polygon " + std::to_string(s);
+        const std::string name = s == polygons ? "review 4 octagon" : "polygon " + std::to_string(s);
         const prs::RayShooter R(ring);
         choi::TypeF F(R);
         F.set_cross_check(true);

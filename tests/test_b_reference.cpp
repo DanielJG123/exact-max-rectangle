@@ -11,6 +11,7 @@
 #include "b_reference.hpp"
 #include "polygons.hpp"
 #include "prs/ray_shooter.hpp"
+#include "notched_ring.hpp"
 
 #include <chrono>
 #include <iostream>
@@ -59,26 +60,9 @@ static std::string show(const DS& Z) {
 // A square with m V-shaped notches on each side, pointing inwards; the tip of each notch
 // is a reflex vertex. Rectangles touching notches on all four sides are of type B1, and
 // every B2 and B3 placement occurs. Jittered for general position.
-static prs_test::Ring notched(int m, unsigned seed) {
-    std::mt19937_64 g(seed);
-    std::uniform_real_distribution<double> jit(-0.03, 0.03), depth(0.15, 0.45);
-    prs_test::Ring r;
-    // Side k runs from corner k to corner k + 1 counterclockwise.
-    const double cx[4] = {-1, 1, 1, -1}, cy[4] = {-1, -1, 1, 1};
-    for (int k = 0; k < 4; ++k) {
-        const double ax = cx[k], ay = cy[k], bx = cx[(k + 1) % 4], by = cy[(k + 1) % 4];
-        const double nx = -(by - ay) / 2, ny = (bx - ax) / 2;  // inward normal (unit)
-        r.emplace_back(ax + jit(g), ay + jit(g));
-        for (int j = 0; j < m; ++j) {
-            const double s0 = (j + 0.25) / m, s1 = (j + 0.5) / m, s2 = (j + 0.75) / m;
-            const double d = depth(g);
-            r.emplace_back(ax + s0 * (bx - ax) + jit(g) / 3, ay + s0 * (by - ay) + jit(g) / 3);
-            r.emplace_back(ax + s1 * (bx - ax) + d * nx + jit(g), ay + s1 * (by - ay) + d * ny + jit(g));
-            r.emplace_back(ax + s2 * (bx - ax) + jit(g) / 3, ay + s2 * (by - ay) + jit(g) / 3);
-        }
-    }
-    return r;
-}
+// The portable notched square (tests/notched_ring.hpp): the same polygon on every platform
+// (review 5; std::uniform_real_distribution and argument order are implementation-defined).
+using choi_test::notched;
 
 // World point of local coordinates (X, Y) in chart q at t: undo the scaled rotation, then
 // the quarter turns.

@@ -87,10 +87,13 @@ if(CHOI_BUILD_TESTS)
     add_executable(experiment_f_feasibility EXCLUDE_FROM_ALL tests/experiment_f_feasibility.cpp)
     target_link_libraries(experiment_f_feasibility PRIVATE choi::choi)
     target_include_directories(experiment_f_feasibility PRIVATE ${PRS_SOURCE_DIR}/tests)
-    # Production C, D and E against the pattern reference (heavy; run by hand).
-    add_executable(test_cde_vs_reference EXCLUDE_FROM_ALL tests/test_cde_vs_reference.cpp)
+    # Production C, D and E against the pattern reference (heavy; more polygons by hand). The
+    # suite runs it on polygon 2, the dedicated D2 witness (review 5).
+    add_executable(test_cde_vs_reference tests/test_cde_vs_reference.cpp)
     target_link_libraries(test_cde_vs_reference PRIVATE choi::choi)
     target_include_directories(test_cde_vs_reference PRIVATE ${PRS_SOURCE_DIR}/tests)
+    add_test(NAME test_cde_vs_reference_2 COMMAND test_cde_vs_reference 3 2)
+    set_tests_properties(test_cde_vs_reference_2 PROPERTIES COST 60)
     # The B3 witness of spec/03 3.18 against the pattern reference.
     add_executable(check_e2_witness EXCLUDE_FROM_ALL tests/check_e2_witness.cpp)
     target_link_libraries(check_e2_witness PRIVATE choi::choi)
@@ -123,5 +126,5 @@ if(CHOI_BUILD_TESTS)
     endif()
     # Experiments, references beyond the suite, and the benchmark are not in the default build
     # (issue #8): cmake --build build --target experiments (or one of them by name).
-    add_custom_target(experiments DEPENDS check_b1_pinwheel_ends experiment_f_feasibility test_cde_vs_reference check_e2_witness experiment_largest_f choi_benchmark experiment_largest experiment_assembly experiment_type_bounds experiment_staircase_traversal experiment_staircase_witness)
+    add_custom_target(experiments DEPENDS check_b1_pinwheel_ends experiment_f_feasibility check_e2_witness experiment_largest_f choi_benchmark experiment_largest experiment_assembly experiment_type_bounds experiment_staircase_traversal experiment_staircase_witness)
 endif()
