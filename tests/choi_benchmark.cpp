@@ -2,7 +2,10 @@
 // library's own entry point (largest_rectangles_by_type with its timing hook). Not part of
 // the suite; driven by tools/benchmark.py.
 //
-//   choi_benchmark <rings file> [repeats, default 1]
+//   choi_benchmark <rings file> [repeats, default 1] [threads]
+//
+// With `threads` (0: all hardware threads), only the pruned largest(P, stats, threads) is
+// timed instead, one row per polygon with part "largest" (spec/03 3.22).
 //
 // Input: "POLYGON <name>" then "RING x0 y0 x1 y1 ..." (as tools/compare_projectmir_results.py
 // writes). Output, CSV on stdout, one row per polygon and timed part:
@@ -16,6 +19,7 @@
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <optional>
 
 static void row(const std::string& name, int n, int k, const std::string& part, double secs, const choi::Rectangle* r) {
     std::printf("%s,%d,%d,%s,%.6f", name.c_str(), n, k, part.c_str(), secs);
@@ -36,6 +40,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const int repeats = argc > 2 ? std::max(1, std::atoi(argv[2])) : 1;
+    const bool pruned = argc > 3;
+    const int threads = pruned ? std::atoi(argv[3]) : 1;
     std::FILE* f = std::fopen(argv[1], "r");
     if (!f) return 2;
     std::printf("case,n,reflex,part,seconds,area,x0,y0,x1,y1,x2,y2,x3,y3,type\n");
@@ -62,6 +68,18 @@ int main(int argc, char** argv) {
                 const prs::SimplePolygon P(pts);
                 int k = 0;
                 for (int i = 0; i < P.size(); ++i) k += P.is_reflex(i);
+                if (pruned) {
+                    double best = 0;
+                    std::optional<choi::Rectangle> r;
+                    for (int rep = 0; rep < repeats; ++rep) {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        r = choi::largest(P, nullptr, threads);
+                        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                        if (rep == 0 || s < best) best = s;
+                    }
+                    row(name, P.size(), k, "largest", best, r ? &*r : nullptr);
+                    continue;
+                }
                 std::map<std::string, double> best_secs;
                 double best_total = 0;
                 std::map<std::string, choi::Rectangle> result;

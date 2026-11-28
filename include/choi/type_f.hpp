@@ -32,6 +32,7 @@
 #pragma once
 
 #include "choi/algebraic.hpp"
+#include "choi/parallel.hpp"
 #include "choi/rotation.hpp"
 #include "choi/sweep_stats.hpp"
 #include "prs/field_ray_shooter.hpp"
@@ -153,10 +154,11 @@ class TypeF {
     // and the shape test at every candidate angle). The cache is cleared when it is large.
     const Rect& rect(const FDS& Z, int q) const {
         const auto key = std::make_pair(Z, q);
-        auto it = rect_cache_.find(key);
-        if (it != rect_cache_.end()) return it->second;
-        if (rect_cache_.size() >= 4096) rect_cache_.clear();
-        return rect_cache_.emplace(key, compute_rect(Z, q)).first->second;
+        auto& cache = worker_ ? worker_->rect_cache : rect_cache_;
+        auto it = cache.find(key);
+        if (it != cache.end()) return it->second;
+        if (cache.size() >= 4096) cache.clear();
+        return cache.emplace(key, compute_rect(Z, q)).first->second;
     }
     Rect compute_rect(const FDS& Z, int q) const {
         using namespace fdetail;
@@ -230,14 +232,14 @@ class TypeF {
         static const bool scan_only = std::getenv("CHOI_F_FEASIBILITY_SCAN") != nullptr;
         if (scan_only) return feasible_by_scan(Z, q, t);
         const bool by_rays = feasible_by_rays(Z, q, t);
-        if (cross_check_ && feasible_by_scan(Z, q, t) != by_rays) ++stats_.scan_disagreements;
+        if (cross_check_ && feasible_by_scan(Z, q, t) != by_rays) ++st().scan_disagreements;
         return by_rays;
     }
     // Corners on their closed edges (O(1)), then the four sides by ray shooting: from the
     // top-left corner (on e1) rightward and downward, from the top-right (on e2) downward,
     // from the bottom-left (on el) rightward. Each must reach the next corner.
     bool feasible_by_rays(const FDS& Z, int q, const RealRoot& t) const {
-        ++stats_.feasibility_checks;
+        ++st().feasibility_checks;
         const Rect r = rect(Z, q);
         for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
             if (sign_at(f->D, t) == 0) return false;
@@ -268,9 +270,9 @@ class TypeF {
         const auto TL = world(L, T), TR = world(R, T), BL = world(L, B), BR = world(R, B);
         auto side = [&](int e, const std::pair<FieldValue, FieldValue>& a, const std::pair<FieldValue, FieldValue>& b) {
             const auto h = FR_.shoot_from_edge(P_.input_edge(e), a.first, a.second, b.first - a.first, b.second - a.second);
-            ++stats_.feasibility_shots;
-            stats_.feasibility_faces += h.faces_visited;
-            stats_.feasibility_max_faces = std::max(stats_.feasibility_max_faces, h.faces_visited);
+            ++st().feasibility_shots;
+            st().feasibility_faces += h.faces_visited;
+            st().feasibility_max_faces = std::max(st().feasibility_max_faces, h.faces_visited);
             return h.reaches(FieldValue(1));
         };
         return side(Z.e1, TL, TR) && side(Z.e1, TL, BL) && side(Z.e2, TR, BR) && side(Z.el, BL, BR);
@@ -424,12 +426,13 @@ class TypeF {
         // those shots (total and largest), and disagreements with feasible_by_scan (cross-check).
         long feasibility_checks = 0, feasibility_shots = 0, feasibility_faces = 0, feasibility_max_faces = 0,
              scan_disagreements = 0;
+        double generate_seconds = 0, evaluate_seconds = 0;  // run(): wall time of its two halves
     };
 
     // Edge hit by the ray from vertex u along local direction d at rational t in chart q,
     // or -1 if the ray leaves P at once.
     int shoot_vertex(int u, int q, const Rational& t, Dir d) const {
-        ++stats_.shots;
+        ++st().shots;
         const auto [px, py] = world_axis(q, d);
         const prs::Hit h = R_.shoot_from_vertex(P_.input_index(u), prs::Point(fdetail::eval(px, t), fdetail::eval(py, t)));
         if (h.t == 0) return -1;
@@ -437,7 +440,7 @@ class TypeF {
         return h.index;
     }
     int shoot_point(const prs::Point& s, int q, const Rational& t, Dir d) const {
-        ++stats_.shots;
+        ++st().shots;
         const auto [px, py] = world_axis(q, d);
         const prs::Hit h = R_.shoot(s, prs::Point(fdetail::eval(px, t), fdetail::eval(py, t)));
         if (h.t == 0) return -1;
@@ -490,7 +493,65 @@ class TypeF {
     // starts at *lower and rises with every feasible candidate found. The candidates
     // returned are then those of the DSs evaluated: the largest of them is F's largest
     // whenever that exceeds *lower.
-    std::vector<FCandidate> run(SweepStats* stats = nullptr, const RealRoot* lower = nullptr) {
+    // threads > 1 (with lower): the DSs are evaluated on that many threads (parallel.hpp),
+    // best first as in the serial loop, sharing the running best. The candidates come back
+    // in the serial loop's order; a DS the serial loop would have pruned may be evaluated
+    // too (its candidates are below the answer), so `evaluated` and `pruned` can differ
+    // from a serial run. `stats` (SweepStats) is not filled by the parallel loop.
+    // prepare(): generate the DSs now (largest() does it on a worker thread while types A to E
+    // run); the next run() uses them instead of generating them again.
+    void prepare() {
+        if (!prepared_) prepared_ = generate();
+    }
+    std::vector<FCandidate> run(SweepStats* stats = nullptr, const RealRoot* lower = nullptr, int threads = 1) {
+        std::set<FDS> found = prepared_ ? std::move(*prepared_) : generate();
+        prepared_.reset();
+        const auto t_evaluate = std::chrono::steady_clock::now();
+        struct EvaluateTimer {  // adds the evaluation's wall time on every return below
+            Stats& s;
+            std::chrono::steady_clock::time_point t0;
+            ~EvaluateTimer() { s.evaluate_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
+        } evaluate_timer{stats_, t_evaluate};
+        std::vector<FCandidate> out;
+        if (!lower) {
+            for (const FDS& Z : found)
+                for (auto& c : evaluate(Z, stats)) out.push_back(std::move(c));
+            return out;
+        }
+        // Best first: decreasing bound, so the running best rises early.
+        std::vector<std::pair<Rational, FDS>> order;
+        for (const FDS& Z : found) order.emplace_back(Rational(0), Z);
+        // The bounds use only P's vertices (no cache or counter), so they are computed in
+        // parallel; the sort below is the same either way.
+        parallel_for(order.size(), threads, [&](size_t i, int) { order[i].first = area_bound_sq(order[i].second); });
+        std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        if (threads > 1) return run_parallel(order, *lower, threads);
+        RealRoot best = *lower;
+        FieldValue best_sq = FieldValue::generator(best) * FieldValue::generator(best);
+        for (const auto& [bound, Z] : order) {
+            if (sgn(FieldValue(bound) - best_sq) < 0) {  // sorted: every later bound is smaller too
+                stats_.pruned += static_cast<long>(order.size()) - stats_.evaluated;
+                break;
+            }
+            ++stats_.evaluated;
+            for (auto& c : evaluate(Z, stats, &best)) {
+                if (c.area > best) {
+                    best = c.area;
+                    best_sq = FieldValue::generator(best) * FieldValue::generator(best);
+                }
+                out.push_back(std::move(c));
+            }
+        }
+        return out;
+    }
+
+   private:
+    // The DSs: candidates from the events of cases (1) and (2), over the full turn.
+    std::set<FDS> generate() {
+        const auto t_generate = std::chrono::steady_clock::now();
+        auto since = [](std::chrono::steady_clock::time_point t0) {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        };
         // Leftward and rightward foot edges of every vertex.
         std::vector<Pieces> left(n_), right(n_);
         for (int u = 0; u < n_; ++u) {
@@ -645,34 +706,11 @@ class TypeF {
                 }
             }
         stats_.ds = static_cast<long>(found.size());
-        std::vector<FCandidate> out;
-        if (!lower) {
-            for (const FDS& Z : found)
-                for (auto& c : evaluate(Z, stats)) out.push_back(std::move(c));
-            return out;
-        }
-        // Best first: decreasing bound, so the running best rises early.
-        std::vector<std::pair<Rational, FDS>> order;
-        for (const FDS& Z : found) order.emplace_back(area_bound_sq(Z), Z);
-        std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-        RealRoot best = *lower;
-        FieldValue best_sq = FieldValue::generator(best) * FieldValue::generator(best);
-        for (const auto& [bound, Z] : order) {
-            if (sgn(FieldValue(bound) - best_sq) < 0) {  // sorted: every later bound is smaller too
-                stats_.pruned += static_cast<long>(order.size()) - stats_.evaluated;
-                break;
-            }
-            ++stats_.evaluated;
-            for (auto& c : evaluate(Z, stats, &best)) {
-                if (c.area > best) {
-                    best = c.area;
-                    best_sq = FieldValue::generator(best) * FieldValue::generator(best);
-                }
-                out.push_back(std::move(c));
-            }
-        }
-        return out;
+        stats_.generate_seconds += since(t_generate);
+        return found;
     }
+
+   public:
     // An upper bound on the squared area of every rectangle of Z oriented in chart q, theta in
     // [q pi/2, (q + 1) pi/2], in rationals; 0 if no such rectangle has a positive width and
     // height. The width is (TR - TL) . u(theta) and the height (TL - BL) . v(theta), with u, v
@@ -765,6 +803,66 @@ class TypeF {
     const prs::SimplePolygon& polygon() const { return P_; }
 
    private:
+    // Per-thread evaluation state (run_parallel): each worker counts and caches into its own.
+    struct Worker {
+        Stats stats;
+        std::map<std::pair<FDS, int>, Rect> rect_cache;
+    };
+    static inline thread_local Worker* worker_ = nullptr;
+    struct WorkerScope {
+        explicit WorkerScope(Worker* w) : saved_(worker_) { worker_ = w; }
+        ~WorkerScope() { worker_ = saved_; }
+        Worker* saved_;
+    };
+    Stats& st() const { return worker_ ? worker_->stats : stats_; }
+    static void merge_stats(Stats& a, const Stats& b) {
+        a.case1_candidates += b.case1_candidates, a.case1_events += b.case1_events;
+        a.case2_candidates += b.case2_candidates, a.case2_events += b.case2_events;
+        a.shots += b.shots, a.ds += b.ds, a.evaluated += b.evaluated, a.pruned += b.pruned;
+        a.feasibility_checks += b.feasibility_checks, a.feasibility_shots += b.feasibility_shots;
+        a.feasibility_faces += b.feasibility_faces, a.scan_disagreements += b.scan_disagreements;
+        a.feasibility_max_faces = std::max(a.feasibility_max_faces, b.feasibility_max_faces);
+    }
+    // The best-first loop of run() on several threads. Item i is order[i]; its candidates are
+    // stored under i and concatenated in order, so the result's order is the serial loop's.
+    std::vector<FCandidate> run_parallel(const std::vector<std::pair<Rational, FDS>>& order, const RealRoot& lower,
+                                         int threads) {
+        Incumbent incumbent;
+        incumbent.offer(lower);
+        const int t = std::max(1, threads);
+        std::vector<Worker> workers(static_cast<size_t>(t));
+        struct View {  // a worker's copy of the running best, and its square
+            std::optional<RealRoot> best;
+            unsigned seen = 0;
+            std::optional<FieldValue> best_sq;
+        };
+        std::vector<View> views(static_cast<size_t>(t));
+        std::vector<std::vector<FCandidate>> found(order.size());
+        std::vector<char> evaluated(order.size(), 0);
+        parallel_for(order.size(), t, [&](size_t i, int w) {
+            const WorkerScope scope(&workers[static_cast<size_t>(w)]);
+            View& v = views[static_cast<size_t>(w)];
+            const unsigned before = v.seen;
+            incumbent.refresh(v.best, v.seen);
+            if (!v.best_sq || v.seen != before) v.best_sq = FieldValue::generator(*v.best) * FieldValue::generator(*v.best);
+            const auto& [bound, Z] = order[i];
+            if (sgn(FieldValue(bound) - *v.best_sq) < 0) return;  // as the serial loop's stop
+            evaluated[i] = 1;
+            const RealRoot above = *v.best;
+            found[i] = evaluate(Z, nullptr, &above);
+            for (const auto& c : found[i])
+                if (c.area > *v.best) incumbent.offer(c.area);
+        });
+        std::vector<FCandidate> out;
+        for (auto& f : found)
+            for (auto& c : f) out.push_back(std::move(c));
+        for (const auto& w : workers) merge_stats(stats_, w.stats);
+        const long e = static_cast<long>(std::count(evaluated.begin(), evaluated.end(), 1));
+        stats_.evaluated += e;
+        stats_.pruned += static_cast<long>(order.size()) - e;
+        return out;
+    }
+
     const prs::RayShooter& R_;
     prs::FieldRayShooter<FieldValue> FR_;
     const prs::SimplePolygon& P_;
@@ -772,6 +870,7 @@ class TypeF {
     mutable Stats stats_;
     bool cross_check_ = false;
     mutable std::map<std::pair<FDS, int>, Rect> rect_cache_;
+    std::optional<std::set<FDS>> prepared_;
 };
 
 }  // namespace choi

@@ -1351,3 +1351,61 @@ equal sectors, so simple), runs the benchmark, summarises medians per family and
 joins the totals with the recorded corpus results. On the 23 recorded cases, every area
 agrees to 1e-12 relative. Type F takes most of the time: 1.41 of 1.75 s at n = 8, 24.9 of
 36.4 s at n = 20 (G3-L20; one run, timings on this machine vary by up to 4x).
+
+## 3.22 largest() on several threads (issue #7, 2026-11-28)
+
+`largest(P, stats, threads)` (largest.hpp, with `parallel.hpp`) runs the pruned solver of
+spec/08 on `threads` threads (default 1; 0: all hardware threads). The design is
+spec/parallelisation_design.md.
+
+**What runs in parallel.**
+- The event maps of P and of its mirror image: each map's visibility polygons, C lists
+  and L lists are built per vertex (or vertex pair) on all threads (`EventMap(P,
+  threads)`).
+- Types A to E: one task per pass, top vertex u and kind (B1; the shared rotation of B2,
+  C, D and E; B3), on a pool with dynamic scheduling. With several threads the shared
+  rotations start first. Type F's DSs are generated as one more task meanwhile.
+- Type F's best-first evaluation (`TypeF::run_parallel`), and the DS bounds it sorts by.
+
+**Why the answer does not depend on the threads.**
+- Each task stores what it finds under its own index. The results are combined afterwards
+  in the serial order, with the serial rule (a larger area, or an equal area of an
+  earlier type, replaces the best); F's candidates come back in its serial loop's order.
+- Pruning reads a per-thread copy of the running best (`Incumbent`, the per-thread
+  `area_floor()`). A copy may be lower than a serial run's, so a thread may prune less,
+  never more. Pruning removes only areas strictly below an area already found, so every
+  rectangle of the final area survives in every schedule, and the serial combination picks
+  the same one.
+- Shared state: the roots memo (algebraic.hpp) is locked, holding only a pointer under the
+  lock; F's counters and rectangle cache are per worker. `RealRoot` copies are deep, and
+  FLINT reads its `const` inputs only, so shared roots and field records are read safely.
+  No other mutable static state was found in this library or in pedestrian-ray-shooting.
+- One thread runs the tasks in the serial order with the serial pruning; only
+  `LargestStats` (how much F evaluated and pruned) may differ between thread counts.
+
+**Evidence.**
+- Full suite: 21 of 21 tests pass (569 s serially); corpus comparison 23 cases, 0 failing;
+  `CHOI_LARGEST_MODE=check` with 6 threads gives the same area, type and corners as
+  `largest_rectangle` on all 25 rings.
+- `test_parallel` (in the suite): on 8 polygons (notched, star, comb, spiral), 1, 3 and 6
+  threads (6 twice) give the same type, exact area and exact corners, and the area and
+  type equal `largest_rectangle`'s: 72 checks, 0 failures. Also with 8 threads on 4
+  polygons: 36 checks, 0 failures.
+- Corpus (25 rings, `experiment_largest` with `CHOI_LARGEST_MODE=fast`): the output with 4,
+  6 and 8 threads is byte-identical to 1 thread's.
+- `choi_benchmark <rings> 1 <threads>` on the 23 recorded corpus cases: every rectangle
+  column identical between 1 and 6 threads; all 23 agree with the recorded results.
+
+**Times** (i7-1280P laptop: 6 performance cores with 2 threads each, 8 efficiency cores;
+one run each):
+- Corpus, sum over the 25 rings: 21.7 s with 1 thread, 11.0 s with 4, 9.9 s with 6, 9.7 s
+  with 8 (2.2x). Many corpus rings are small, so setup and the serial combination weigh.
+- G3-L20 (n = 20): 7.7 s with 1 thread, 2.3 s with 4.
+- On G3-L20 the A-to-E tasks add up to 4.5 s run serially, 4.3 s with 2 threads, 5.3 s
+  with 4 and 11.6 s with 8: each task runs slower when more run at once. That is the
+  hardware (the efficiency cores, and a lower clock when all cores are busy), not a lock:
+  with 2 threads there is no slowdown. So the best thread count on this machine is about
+  4 to 6, and a desktop or server processor should scale further.
+
+**Not parallel.** The full solver (`largest_rectangles_by_type`, used by the tests and for
+per-type results) still runs serially; parallelising it would speed up the suite (#8).

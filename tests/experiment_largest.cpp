@@ -23,6 +23,8 @@ static void run(const std::string& name, const prs_test::Ring& ring) {
     // CHOI_LARGEST_MODE: unset, BEST and RECT per type; "fast", LARGEST only
     // (largest(), pruned, spec/08); "check", both, comparing area, type and corners.
     static const std::string mode = std::getenv("CHOI_LARGEST_MODE") ? std::getenv("CHOI_LARGEST_MODE") : "";
+    // CHOI_THREADS: threads for largest() (default 1; 0: all hardware threads).
+    static const int threads = std::getenv("CHOI_THREADS") ? std::atoi(std::getenv("CHOI_THREADS")) : 1;
     try {
         const prs::SimplePolygon P(ring);
         // Default (and "check"): every type's largest rectangle (largest_rectangles_by_type).
@@ -45,10 +47,12 @@ static void run(const std::string& name, const prs_test::Ring& ring) {
         if (!mode.empty()) {
             const auto t0 = std::chrono::steady_clock::now();
             choi::LargestStats st;
-            const auto L = choi::largest(P, &st);
+            const auto L = choi::largest(P, &st, threads);
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (L) std::printf("LARGEST %s %.17g\n", L->type.c_str(), L->area.approx());
-            std::fprintf(stderr, "%s: largest %.2f s (F evaluated %ld, pruned %ld)\n", name.c_str(), secs, st.f_evaluated, st.f_pruned);
+            std::fprintf(stderr, "%s: largest %.2f s (F evaluated %ld, pruned %ld; setup %.2f, A-E %.2f, F generate %.2f, evaluate %.2f)\n",
+                         name.c_str(), secs, st.f_evaluated, st.f_pruned, st.setup_seconds, st.a_to_e_seconds, st.f_generate_seconds,
+                         st.f_evaluate_seconds);
             if (mode == "check") {
                 std::string verdict = "same";
                 if (full.has_value() != L.has_value() || (full && full->area != L->area)) verdict = "DIFFERENT area";

@@ -17,6 +17,7 @@
 // Size O(kn^2); construction O(kn^2 log n) up to the cost of exact roots.
 #pragma once
 
+#include "choi/parallel.hpp"
 #include "choi/rotation.hpp"
 #include "prs/ray_shooter.hpp"
 #include "prs/visibility.hpp"
@@ -44,7 +45,9 @@ class EventMap {
         bool left_foot;  // delta(eta-bar(p)) meets t (else eta(delta-bar(p)) meets t)
     };
 
-    explicit EventMap(const prs::SimplePolygon& P) : P_(P), n_(P.size()) {
+    // threads: build on that many threads (parallel.hpp). The map is the same for every value:
+    // each vertex's (or vertex pair's) entries are computed independently and stored in place.
+    explicit EventMap(const prs::SimplePolygon& P, int threads = 1) : P_(P), n_(P.size()), threads_(std::max(1, threads)) {
         prs::Options opt;
         opt.check_simple = false;
         rs_ = std::make_unique<prs::RayShooter>(P.vertices(), opt);
@@ -162,7 +165,8 @@ class EventMap {
         vis_edges_.assign(n_, {});
         left_.assign(n_, {});
         down_.assign(n_, {});
-        for (int p = 0; p < n_; ++p) {
+        parallel_for(static_cast<size_t>(n_), threads_, [&](size_t pi, int) {
+            const int p = static_cast<int>(pi);
             V_[p] = prs::visibility_from_vertex(P_, p);
             const auto& ch = V_[p].chain;
             for (const auto& s : ch)
@@ -187,7 +191,7 @@ class EventMap {
             }
             sort_by_angle(left_[p]);
             sort_by_angle(down_[p]);
-        }
+        });
     }
 
     // a strictly upper-left of b at angle th.
@@ -197,11 +201,15 @@ class EventMap {
     }
 
     void build_C() {
-        for (int a = 0; a < n_; ++a)
+        // Per a, the lists C(a, b) in increasing b; inserted into C_ after all are built.
+        std::vector<std::vector<std::pair<long, std::vector<CEntry>>>> rows(static_cast<size_t>(n_));
+        parallel_for(static_cast<size_t>(n_), threads_, [&](size_t ai, int) {
+            const int a = static_cast<int>(ai);
             for (int b = 0; b < n_; ++b) {
                 if (a == b || !(P_.is_reflex(a) || P_.is_reflex(b))) continue;
                 if (!vis_[a][b]) continue;  // a step joins mutually visible vertices
-                auto& list = C_[static_cast<long>(a) * n_ + b];
+                rows[ai].emplace_back(static_cast<long>(a) * n_ + b, std::vector<CEntry>{});
+                auto& list = rows[ai].back().second;
                 const prs::Point& A = P_.vertex(a);
                 const prs::Point& B = P_.vertex(b);
                 for (int v = 0; v < n_; ++v) {
@@ -228,12 +236,16 @@ class EventMap {
                 }
                 sort_by_angle(list);
             }
+        });
+        for (auto& row : rows)
+            for (auto& [key, list] : row) C_.emplace(key, std::move(list));
     }
 
     void build_L() {
         L_.assign(n_, {});
-        for (int p = 0; p < n_; ++p) {
-            if (!P_.is_reflex(p)) continue;
+        parallel_for(static_cast<size_t>(n_), threads_, [&](size_t pi, int) {
+            const int p = static_cast<int>(pi);
+            if (!P_.is_reflex(p)) return;
             L_[p].assign(n_, {});
             for (int e = 0; e < n_; ++e) {
                 auto& lists = L_[p][e];
@@ -260,11 +272,12 @@ class EventMap {
                 sort_by_angle(lists[0]);
                 sort_by_angle(lists[1]);
             }
-        }
+        });
     }
 
     const prs::SimplePolygon& P_;
     int n_;
+    int threads_ = 1;
     std::unique_ptr<prs::RayShooter> rs_;
     std::vector<prs::VisibilityPolygon> V_;
     std::vector<std::vector<char>> vis_;
