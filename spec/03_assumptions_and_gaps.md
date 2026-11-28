@@ -1677,3 +1677,36 @@ conditions.
   misses. This also extends the C, D, E reference coverage of 3.25 from 20 to 28 vertices.
 - Full suite 36 of 36; corpus comparison 23 cases, 0 failing; check mode with 6 threads equal
   to the full solver on all 25 rings.
+
+## 3.30 Review 1: exact arithmetic, bounds and threads (issue #12, 2026-11-28)
+
+An independent read-only review of `algebraic.hpp`, `rotation.hpp`, `infinitesimal.hpp`,
+`area_bounds.hpp`, `general_position.hpp` and `parallel.hpp` reported eight findings, each
+reproduced or checked against the code before fixing (one issue each, #17 to #24). Verifying
+them also turned up a crash in type F (#25).
+
+| Issue | Finding | Fix |
+|---|---|---|
+| #17 | Wrong result. `area_upper_bound` skipped a finite range of one point and returned 0; B1 then skipped a chart made of t = 0 alone and lost a maximum tied with the floor (reproduced: 1 maximum unpruned, 0 pruned) | Evaluate a one-point range |
+| #18 | Crash. Brackets above or below a root went through `approx()` and a machine `long` (32-bit on Windows): `angle_between` near a chart join with t = 2147483650, and `largest_rectangle` on a turned pentagon, threw | `rational_strictly_above` / `below`, exact, from the root's ball enclosure |
+| #19 | Crash. A failed `std::thread` launch after earlier ones terminated the process | Run the items on the threads already started |
+| #20 | Documentation. The zero-numerator case of `area_upper_bound` | Documented: 0 wherever the quotient is defined |
+| #21 | `RealRoot(Rational(2, 4))` compared equal to 1/2 but was not `==` (GMP needs canonical rationals; `mpq_class(a, b)` does not reduce) | Canonicalise at the conversion to FLINT; documented |
+| #22 | Threads need FLINT and MPFR built thread-safe | One thread unless `FLINT_USES_TLS` and `mpfr_buildopt_tls_p()`; README; MPFR linked |
+| #23 | Worker threads left FLINT's per-thread caches (measured by the reviewer: 28 MB over 50 batches) | `flint_cleanup()` at the end of each worker |
+| #24 | `test_area_bounds` compared the exact value in double (GMP truncates) | Exact comparison |
+| #25 | Crash (found here). On the pentagon (0,0), (4,0), (4,4), (2,1), (0,4), type F's downward ray from a foot ran along a vertical edge into its endpoint: the angles where a foot's edge is vertical were not events, and the gap sample landed on one (chart 1, t = 3/2) | Those angles are events of the downward pieces |
+
+**Evidence.** `test_regressions` (in the suite, quick tier) reproduces each testable finding:
+- the tied B1 endpoint survives pruning;
+- the one-point bound is at least the value;
+- `angle_between` with t = 2147483650, and the strict brackets around 10^30 + 1/3;
+- the turned pentagon: solved, with its area exactly the original's times a^2 + b^2 (`qqbar`
+  scaling), by both solvers; the original pentagon, which crashed in F, is solved too;
+- `RealRoot(2/4) == RealRoot(1/2)`.
+
+Also: pedestrian-ray-shooting is pinned at 6c23f1d (its visibility without assumption V0;
+unchanged results for general-position input).
+- Full suite 37 of 37 (with `test_regressions`); corpus comparison 23 cases, 0 failing, and the
+  corpus output byte-identical to before these fixes; check mode with 6 threads equal on all 25
+  rings; `test_type_f 12`: 21,734 checks, 0 failures (the same count as before the F fix).

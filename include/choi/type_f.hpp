@@ -436,7 +436,9 @@ class TypeF {
         const auto [px, py] = world_axis(q, d);
         const prs::Hit h = R_.shoot_from_vertex(P_.input_index(u), prs::Point(fdetail::eval(px, t), fdetail::eval(py, t)));
         if (h.t == 0) return -1;
-        if (h.kind != prs::Hit::Edge) throw std::logic_error("choi: type F ray through a vertex at a rational angle");
+        if (h.kind != prs::Hit::Edge)
+            throw std::logic_error("choi: type F ray from vertex " + std::to_string(u) + " (chart " + std::to_string(q) + ", t " +
+                                   t.get_str() + ", direction " + std::to_string(static_cast<int>(d)) + ") through a vertex");
         return h.index;
     }
     int shoot_point(const prs::Point& s, int q, const Rational& t, Dir d) const {
@@ -444,7 +446,9 @@ class TypeF {
         const auto [px, py] = world_axis(q, d);
         const prs::Hit h = R_.shoot(s, prs::Point(fdetail::eval(px, t), fdetail::eval(py, t)));
         if (h.t == 0) return -1;
-        if (h.kind != prs::Hit::Edge) throw std::logic_error("choi: type F ray through a vertex at a rational angle");
+        if (h.kind != prs::Hit::Edge)
+            throw std::logic_error("choi: type F ray from a point (chart " + std::to_string(q) + ", t " + t.get_str() +
+                                   ", direction " + std::to_string(static_cast<int>(d)) + ") through a vertex");
         return h.index;
     }
 
@@ -591,6 +595,12 @@ class TypeF {
                                 at.push_back(Angle(qq, r.t));
                             }
                         }
+                    }
+                    // Where e is vertical, the downward ray from the foot runs along e into its
+                    // endpoint: an event too (not a candidate), so that no sample falls there.
+                    for (auto& r : roots_in_quadrant(trim(V(P_.next(e), qq).X - V(e, qq).X), qq)) {
+                        const Angle c(q, r.t);
+                        if (a < c && c < b) at.push_back(Angle(qq, r.t));
                     }
                 }
             }
