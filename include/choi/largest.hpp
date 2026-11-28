@@ -40,9 +40,15 @@ struct Rectangle {
     // In P's coordinates, counterclockwise, exact.
     std::array<std::pair<RealRoot, RealRoot>, 4> corners;
     // The direction of the side from corner 0 to corner 1, in radians in [0, pi/2) (approximate).
+    // The corners' difference is taken exactly before rounding, so translating the polygon does
+    // not change it (review 4: rounding each corner first lost it far from the origin).
     double angle() const {
-        const double dx = corners[1].first.approx() - corners[0].first.approx();
-        const double dy = corners[1].second.approx() - corners[0].second.approx();
+        auto minus = [](const RealRoot& a, const RealRoot& b) {
+            RealRoot r;
+            qqbar_sub(r.raw(), a.raw(), b.raw());
+            return r.approx();
+        };
+        const double dx = minus(corners[1].first, corners[0].first), dy = minus(corners[1].second, corners[0].second);
         double a = std::atan2(dy, dx);
         const double q = 1.5707963267948966;
         while (a < 0) a += q;
@@ -457,7 +463,10 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     std::vector<Found> found_f;
     {
         const std::optional<RealRoot> seed = top;
-        for (const auto& m : seed ? f.run(nullptr, &*seed, threads) : f.run())
+        // With no rectangle of A to E, the lower bound 0 prunes nothing but still runs F's
+        // evaluation on the threads (review 4); the result is put in canonical order below.
+        const RealRoot zero(Rational(0));
+        for (const auto& m : f.run(nullptr, seed ? &*seed : &zero, threads))
             found_f.push_back({"F", m.area, [&f, Z = m.Z, th = m.th] {
                                    const auto r = f.rect(Z, th.quadrant());
                                    return corners(th, {value_at(r.L, th.t), value_at(r.B, th.t), value_at(r.R, th.t), value_at(r.T, th.t)},
