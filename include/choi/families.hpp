@@ -190,6 +190,10 @@ struct LocalMaxF {
     RealRoot area;
     bool endpoint = false;
     std::array<FieldValue, 4> box;  // left, bottom, right, top at th
+    // An endpoint maximum: +1 if its feasible interval lies after th (a start), -1 if before
+    // (an end); 0 for an interior maximum.
+    int side = 0;
+    std::array<Frac, 4> sides;  // left, bottom, right, top as functions of t in th's chart
 };
 
 // Coordinates in chart c as rational functions of t, and the helpers the generators share.
@@ -598,7 +602,7 @@ class FamilyEngine {
     }
     void maxima_on(const Family& f, const Angle& a, const Angle& b, std::vector<LocalMaxF>& out) {
         SweepTimer timer(stats_ ? &stats_->maxima_seconds : nullptr);
-        auto push = [&](int qq, const RealRoot& t, bool endpoint) {
+        auto push = [&](int qq, const RealRoot& t, bool endpoint, int side) {
             const auto r = sides(f, qq);
             // A limit where a side is undefined (an edge holding a foot turns parallel to the top
             // line at an end of I) is not a rectangle.
@@ -609,7 +613,7 @@ class FamilyEngine {
                 return;
             }
             out.push_back({f.id, Angle(qq, t), value_at(area(f, qq), t).to_root(), endpoint,
-                            {value_at(r[0], t), value_at(r[1], t), value_at(r[2], t), value_at(r[3], t)}});
+                            {value_at(r[0], t), value_at(r[1], t), value_at(r[2], t), value_at(r[3], t)}, side, r});
         };
         for (int qq = a.q; qq <= b.q; ++qq) {
             const Frac A = area(f, qq);
@@ -617,14 +621,14 @@ class FamilyEngine {
             const bool first = qq == a.q, last = qq == b.q;
             const RealRoot lo = first ? a.t : RealRoot(Rational(0));
             if (last && lo > b.t) continue;
-            if (!first && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 && (!last || lo < b.t)) push(qq, lo, false);
+            if (!first && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 && (!last || lo < b.t)) push(qq, lo, false, 0);
             if (g.size() >= 2)
                 for (const auto& x : RealRoot::real_roots(g)) {
                     if (!(x > lo) || (last && !(x < b.t))) continue;
-                    if (b_detail::sign_before(g, x) > 0 && sign_after(g, x) < 0) push(qq, x, false);
+                    if (b_detail::sign_before(g, x) > 0 && sign_after(g, x) < 0) push(qq, x, false, 0);
                 }
-            if (first && sign_after(g, a.t) <= 0) push(qq, a.t, true);
-            if (last && b_detail::sign_before(g, b.t) >= 0) push(qq, b.t, true);
+            if (first && sign_after(g, a.t) <= 0) push(qq, a.t, true, +1);
+            if (last && b_detail::sign_before(g, b.t) >= 0) push(qq, b.t, true, -1);
         }
     }
 

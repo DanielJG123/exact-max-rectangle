@@ -1636,3 +1636,44 @@ draws of the original generator's emplace_back(x + jit(g), y + jit(g)) in the ot
 its notched(1, 500) differs. The regression itself passed on Linux, since it uses the
 written-out polygon. The check now runs on MinGW only, and the comments of notched_ring.hpp
 (whose portable generator reproduces MinGW's polygons) say so.
+
+## 3.29 Type C: one-sided feasibility at interval ends (issue #9, 2026-11-28)
+
+**The problem** (found by 3.25). C's families are kept on the intervals where they are
+possibly feasible (the bottom-left corner's conditions, 3.20), and each candidate is checked
+for containment at its own orientation. At an interval end the rectangle can be contained
+while the family is infeasible just inside its interval: on `star(12, 505, 0.05)`, u = 3, the
+family (7, -1, 1) starts at the ray event t0 = 0.403070, where u's rightward ray passes vertex
+1. The rectangle there (top-right corner at vertex 1) is the limit of the previous family
+(corner on edge 0), which is feasible and larger just before t0; just after t0, vertex 1 is
+inside the new family's rectangle. The candidate was feasible but not a local maximum, so it
+could never be the answer, but it was a spurious entry in C's list.
+
+**The fix** (`TypeC::feasible_inside`, type_cd.hpp). `LocalMaxF` now records, for an endpoint
+maximum, on which side its interval lies (`side`), and the family's sides as rational
+functions of t in its chart (`sides`). A new crossing of the boundaries of P and of the
+rectangle can only start where they touch at the end (generic position: no edge along a
+side). So, one-sidedly into the interval, with exact one-sided signs (`sign_after`, or
+`sign_before` for an end):
+- no vertex of P on the rectangle's boundary moves strictly inside it;
+- no corner on an edge moves out of P: to the right of the edge for a corner inside the edge
+  or at a convex vertex (of either edge there), of both edges at a reflex vertex.
+The family's own contacts hold identically along it (their signs are 0), so they never
+reject. This applies to C only: the other family types encode containment in their
+conditions.
+
+**Evidence.**
+- `test_cde_vs_reference 11`: 344 of 357 reference maxima matched and 13 hand-overs, as
+  before, and no production end outside the reference (1 before: the case above); no misses.
+- The reference on test_type_cd's polygons (`test_cde_vs_reference 10 s type_cd`), the 16-
+  and 12-vertex ones (s = 0, 1, 2, 4, 6, 7, 8): with the fix, matched 75, 54, 77, 75, 79,
+  59, 81 and no production end outside the reference; with the fix disabled, the same matches
+  and 7 production ends outside the reference (1, 4 and 2 on s = 1, 4, 7). So the check
+  removes exactly the spurious ends there and nothing the reference lists.
+- `test_type_cd 10`: 0 failures; it checks 1,938 maxima against 1,978 before, all the
+  difference in C (C1 308 to 271, C2 39 to 38, C3 104 to 102).
+- The same on test_type_cd's 28-vertex notched polygons (s = 3, 5, 9; about 70 s each): matched
+  294, 291, 276, with 10, 11, 11 hand-overs, no production end outside the reference and no
+  misses. This also extends the C, D, E reference coverage of 3.25 from 20 to 28 vertices.
+- Full suite 36 of 36; corpus comparison 23 cases, 0 failing; check mode with 6 threads equal
+  to the full solver on all 25 rings.
