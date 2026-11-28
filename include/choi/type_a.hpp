@@ -36,7 +36,10 @@
 namespace choi {
 
 struct SquareA {
-    int v = -1, w = -1;                // the convex vertices at opposite corners, v < w
+    // The convex vertices at opposite corners, v < w, as indices of the shooter's polygon
+    // R.polygon() (stored counterclockwise), not of the caller's ring: they differ for
+    // clockwise input (review 3). The corners are exact points.
+    int v = -1, w = -1;
     std::array<prs::Point, 4> corner;  // v, c1, w, c2 counterclockwise
     Rational area;
 };

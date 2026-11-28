@@ -49,6 +49,22 @@ struct Intervals {
         if (!v.empty() && v.back().second == a) v.back().second = b;
         else v.emplace_back(a, b);
     }
+    // The union, as disjoint intervals in order. Several supports of one family can give
+    // overlapping or nested intervals; an end inside another support's interval is not an
+    // end of the family's feasible set (review 2).
+    std::vector<std::pair<Angle, Angle>> unioned() const {
+        auto w = v;
+        std::sort(w.begin(), w.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+        std::vector<std::pair<Angle, Angle>> out;
+        for (const auto& [a, b] : w) {
+            if (!out.empty() && !(out.back().second < a)) {
+                if (out.back().second < b) out.back().second = b;
+            } else {
+                out.emplace_back(a, b);
+            }
+        }
+        return out;
+    }
 };
 
 inline Frac frac_sub(const Frac& a, const Frac& b) { return {a.N * b.D - b.N * a.D, a.D * b.D}; }
@@ -298,7 +314,7 @@ class FamilyEngine {
             while (ds.peek() && *ds.peek() == until) ds.process_next();
         }
         for (const auto& [id, iv] : feasible_)
-            for (const auto& [a, b] : iv.v)
+            for (const auto& [a, b] : iv.unioned())
                 if (a < b) maxima_on(families_.at(id), a, b, out_);
     }
 

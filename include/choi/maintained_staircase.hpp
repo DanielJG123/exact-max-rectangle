@@ -100,10 +100,17 @@ class MaintainedStaircase {
         de_ = S0.down_edge;
         std::vector<Step> init;
         for (const auto& s : S0.steps) init.push_back({s.a, s.b, s.oblique});
-        replace({}, init);
-        started_ = true;
-        schedule_ray(RayEta, nullptr);
-        schedule_ray(RayDelta, nullptr);
+        // The destructor does not run if the constructor throws: free the nodes made so far
+        // (review 2).
+        try {
+            replace({}, init);
+            started_ = true;
+            schedule_ray(RayEta, nullptr);
+            schedule_ray(RayDelta, nullptr);
+        } catch (...) {
+            for (Node* x : T_) delete x;
+            throw;
+        }
     }
     ~MaintainedStaircase() {
         for (Node* x : T_) delete x;
@@ -208,7 +215,8 @@ class MaintainedStaircase {
         eval_ = at;
         auto it = T_.lower_bound(HeightQuery{y});
         std::optional<Step> out;
-        if (it != T_.end()) out = Step{(*it)->a, (*it)->b, (*it)->o};
+        // lower_bound gives b_y <= y; a height above the whole staircase has no step (review 2).
+        if (it != T_.end() && sgn(position((*it)->a).y - y) >= 0) out = Step{(*it)->a, (*it)->b, (*it)->o};
         eval_ = nullptr;
         return out;
     }
@@ -421,10 +429,26 @@ class MaintainedStaircase {
     int foot_ray_edge(const Angle& ref, bool from_down) const {
         const Cand strict{ref, NumSrc, 0};
         Angle ub = end_;
-        const auto& Llist = from_down ? M_.L_down(u_, de_) : M_.L_left(u_, le_);
-        if (auto c = next_in(Llist, from_down ? LDown : LLeft, &strict); c && c->th < ub) ub = c->th;
         const auto& rays = from_down ? M_.met_downward(u_) : M_.met_leftward(u_);
         if (auto c = next_in(rays, from_down ? RayDelta : RayEta, &strict); c && c->th < ub) ub = c->th;
+        // The edge holding the foot just after ref, from a ray shot from u itself: le_ and de_
+        // can still be those before ref while a ray event at ref is pending (coincident
+        // events, spec/03 3.31). Between ref and the next ray event the foot stays on it.
+        const int foot_edge = [&] {
+            const Angle s = angle_between(ref, ub);
+            const Rational ts = s.t.rational_value();
+            const auto W = world_axis(s.quadrant(), from_down ? Dir::MinusY : Dir::MinusX);
+            auto ev = [&](const Poly& p) {
+                Rational v = 0;
+                for (auto it = p.rbegin(); it != p.rend(); ++it) v = v * ts + *it;
+                return v;
+            };
+            // The event map's shooter is built on the stored (counterclockwise) ring: stored indices.
+            const prs::Hit h = M_.ray_shooter().shoot_from_vertex(u_, prs::Point(ev(W.first), ev(W.second)));
+            return h.kind == prs::Hit::Edge && sgn(h.t) > 0 ? h.index : (from_down ? de_ : le_);
+        }();
+        const auto& Llist = from_down ? M_.L_down(u_, foot_edge) : M_.L_left(u_, foot_edge);
+        if (auto c = next_in(Llist, from_down ? LDown : LLeft, &strict); c && c->th < ub) ub = c->th;
         const Angle th = angle_between(ref, ub);
         const Rational t = th.t.rational_value();
         const int q = th.quadrant();
@@ -434,7 +458,7 @@ class MaintainedStaircase {
             return v;
         };
         const LocalLin U = local_lin(P_.vertex(u_), q);
-        const Frac f = from_down ? foot_y(de_, q) : foot_x(le_, q);
+        const Frac f = from_down ? foot_y(foot_edge, q) : foot_x(foot_edge, q);
         const Rational fv = eval(f.N) / eval(f.D);
         const prs::Point src = from_down ? world_of(eval(U.X), fv, q, t) : world_of(fv, eval(U.Y), q, t);
         const auto W = world_axis(q, from_down ? Dir::MinusX : Dir::MinusY);
@@ -555,9 +579,14 @@ class MaintainedStaircase {
             if (o != s.oblique) ++stats_.oblique_corrected;
             Node* x = new Node{s.a, s.b, o, 0, Q_.end(), false, {}};
             try {
-                stats_.relabelled += insert_labelled(T_, prev, after, x);
-            } catch (const std::length_error& e) {
-                unexpected(e.what());
+                try {
+                    stats_.relabelled += insert_labelled(T_, prev, after, x);
+                } catch (const std::length_error& e) {
+                    unexpected(e.what());
+                }
+            } catch (...) {  // x is owned by T_ only once inserted (review 2)
+                if (std::find(T_.begin(), T_.end(), x) == T_.end()) delete x;
+                throw;
             }
             for (int w : {x->a, x->b})
                 if (w >= 0) ++ext_count_[static_cast<size_t>(w)];

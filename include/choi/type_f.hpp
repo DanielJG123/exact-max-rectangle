@@ -396,7 +396,10 @@ class TypeF {
             if (!g.empty()) g_roots = RealRoot::real_roots(g);
             if (!g.empty())
                 for (const auto& x : roots_in_quadrant(g, q)) {
-                    if (x.t == RealRoot(Rational(0))) continue;  // a chart boundary: measure zero
+                    // A root at a chart boundary (t = 0) is a candidate too: sign_before samples
+                    // t < 0, where the chart's parametrisation is that of the same family on the
+                    // previous chart (review 4: a stationary F2 maximum at t = 0 was skipped as
+                    // "measure zero").
                     if (!(sign_before(g, x.t, g_roots) > 0 && sign_after(g, x.t) < 0)) continue;
                     if (too_small(x.t) || !valid(q, x.t)) continue;
                     out.push_back({Z, x, value_at(A, x.t).to_root(), false});
@@ -411,11 +414,14 @@ class TypeF {
     }
     static int sign_before(const Poly& g, const RealRoot& t) { return sign_before(g, t, RealRoot::real_roots(g)); }
     // roots: RealRoot::real_roots(g).
+    // The sample is between t and the nearest root below it, or below t when there is none
+    // (possibly t < 0: the chart's formulas extend past its start).
     static int sign_before(const Poly& g, const RealRoot& t, const std::vector<RealRoot>& roots) {
-        RealRoot lo(Rational(0));
+        std::optional<RealRoot> lo;
         for (const auto& x : roots)
-            if (x < t && x > lo) lo = x;
-        return sgn(fdetail::eval(g, rational_between(lo, t)));
+            if (x < t && (!lo || x > *lo)) lo = x;
+        const RealRoot a = lo ? *lo : RealRoot(rational_strictly_below(t));
+        return sgn(fdetail::eval(g, rational_between(a, t)));
     }
 
     // --- the events ----------------------------------------------------------------
@@ -439,7 +445,9 @@ class TypeF {
         if (h.kind != prs::Hit::Edge)
             throw std::logic_error("choi: type F ray from vertex " + std::to_string(u) + " (chart " + std::to_string(q) + ", t " +
                                    t.get_str() + ", direction " + std::to_string(static_cast<int>(d)) + ") through a vertex");
-        return h.index;
+        // The shooter's indices follow the caller's ring; the stored ring is counterclockwise
+        // (input_edge maps between the two both ways). Review 4: clockwise input.
+        return P_.input_edge(h.index);
     }
     int shoot_point(const prs::Point& s, int q, const Rational& t, Dir d) const {
         ++st().shots;
@@ -449,7 +457,9 @@ class TypeF {
         if (h.kind != prs::Hit::Edge)
             throw std::logic_error("choi: type F ray from a point (chart " + std::to_string(q) + ", t " + t.get_str() +
                                    ", direction " + std::to_string(static_cast<int>(d)) + ") through a vertex");
-        return h.index;
+        // The shooter's indices follow the caller's ring; the stored ring is counterclockwise
+        // (input_edge maps between the two both ways). Review 4: clockwise input.
+        return P_.input_edge(h.index);
     }
 
     // Piecewise-constant functions of the orientation: breakpoints (sorted Angles over the
@@ -508,6 +518,10 @@ class TypeF {
         if (!prepared_) prepared_ = generate();
     }
     std::vector<FCandidate> run(SweepStats* stats = nullptr, const RealRoot* lower = nullptr, int threads = 1) {
+        // A negative lower bound prunes nothing (areas are positive); squaring it below would
+        // reverse the comparison (review 4).
+        const RealRoot zero(Rational(0));
+        if (lower && *lower < zero) lower = &zero;
         std::set<FDS> found = prepared_ ? std::move(*prepared_) : generate();
         prepared_.reset();
         const auto t_evaluate = std::chrono::steady_clock::now();
@@ -532,12 +546,14 @@ class TypeF {
         if (threads > 1) return run_parallel(order, *lower, threads);
         RealRoot best = *lower;
         FieldValue best_sq = FieldValue::generator(best) * FieldValue::generator(best);
+        long evaluated_here = 0;  // this run's (stats_ accumulates over runs; review 4)
         for (const auto& [bound, Z] : order) {
             if (sgn(FieldValue(bound) - best_sq) < 0) {  // sorted: every later bound is smaller too
-                stats_.pruned += static_cast<long>(order.size()) - stats_.evaluated;
+                stats_.pruned += static_cast<long>(order.size()) - evaluated_here;
                 break;
             }
             ++stats_.evaluated;
+            ++evaluated_here;
             for (auto& c : evaluate(Z, stats, &best)) {
                 if (c.area > best) {
                     best = c.area;

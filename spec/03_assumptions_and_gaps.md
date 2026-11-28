@@ -529,7 +529,10 @@ Open question for the B2/B3 step.
 - Feasibility is closed: the rectangle may touch the boundary of P. Endpoints of the
   feasible intervals count, as the paper counts the endpoints of J.
 - An orientation that is feasible alone, with infeasible orientations on both sides,
-  is not reported. It needs a coincidence that general position excludes.
+  is not reported. The original reading said this needs a coincidence that general
+  position excludes. That is wrong (reviews 2 and 5, spec/03 3.31): two corners of the
+  rectangle can each lie inside an edge, leaving P on opposite sides of the turn. The
+  references and the family engine still do not represent such singletons (open: #42).
 - B3: for fixed theta, the area is a quadratic in the corner's position along e. Its
   maximum on e is at the midpoint of pq (Section 4.6) when the quadratic is concave and
   the midpoint lies on e, otherwise at an endpoint of e. The reference treats the
@@ -1265,6 +1268,19 @@ they occur only as interval ends. So a fault confined to the midpoint piece of s
 not be caught by these tests. Disabling the endpoint pieces is caught (3 required maxima
 missed on the default polygons).
 
+**Why no interior midpoint maximum appears (review 3).** Codex's review 3 gave a derivation
+that an interior stationary point of the midpoint piece, with both side contacts strictly
+inside their sides, is a strict minimum. Translate the bottom-left corner to the origin and
+scale the width to 1; let the height be r > 0 and the contacts u = (a, r), v = (1, b) with
+0 < a < 1 and 0 < b < r. With t = tan(theta - theta_0) the midpoint area is
+N(t)^2 / (4 (1 - rt)(r + t)(1 + t^2)), N(t) = (1 + bt)(-r - t) - (r - at)(1 - rt). The
+derivative of log area at t = 0 is (br - a)/r, so stationarity forces a = br, and then the
+second derivative of log area is 2b(r + 1/r) + (r - 1/r)^2 / 2 > 0. The algebra from the
+formula on was checked with SymPy (2026-11-28); the setup is the review's. So the midpoint
+piece contributes only interval ends and switches between pieces, which the tests cover, and
+the "Not covered" gap above is not a gap in the maxima. The ends where a second vertex
+reaches the top or right side are reported since 3.31.
+
 **Midpoint maxima, searched for (evidence, not a proof).** 22 more polygons (stars with 8 to
 16 points and varying spikiness, combs, spirals, notched squares; lattices and histograms
 skipped, they have collinear vertices), both placements, sweep solver: 0 interior midpoint
@@ -1629,8 +1645,8 @@ five heaviest), so ctest can run many at once; only compiling needs about 3 GB p
 - Checks: the split suite (36 entries) passes in the default and the fast builds; corpus
   comparison 23 cases, 0 failing.
 
-**CI on Linux (2026-11-28).** Every Ubuntu CI run from 58d5088 to 8da8bbd failed one check, and
-only that one: test_pattern_reference's "the written-out regression polygon is
+**CI on Linux (2026-11-28).** Every Ubuntu CI run from 58d5088 to 78ee477 failed one check, and
+only that one (8da8bbd, the next run, passed; corrected after review 5): test_pattern_reference's "the written-out regression polygon is
 notched(1, 500)". The written-out polygon is MinGW-w64 GCC's: GCC on Linux evaluates the two
 draws of the original generator's emplace_back(x + jit(g), y + jit(g)) in the other order, so
 its notched(1, 500) differs. The regression itself passed on Linux, since it uses the
@@ -1710,3 +1726,61 @@ unchanged results for general-position input).
 - Full suite 37 of 37 (with `test_regressions`); corpus comparison 23 cases, 0 failing, and the
   corpus output byte-identical to before these fixes; check mode with 6 threads equal on all 25
   rings; `test_type_f 12`: 21,734 checks, 0 failures (the same count as before the F fix).
+
+## 3.31 Reviews 2 to 5: staircases, B3 and C, F, the tests and tools (issues #26 to #44, 2026-11-28)
+
+Independent read-only reviews of the staircases and family engine (review 2, #13), types A
+to E (review 3, #14), type F and assembly (review 4, #15) and the tests and tools (review 5,
+#16) reported 35 findings. Each was reproduced or checked against the code first. Two changed
+the final answer on the reviewers' polygons; triaging them turned up one more crash (#26).
+
+**Wrong final answers (fixed).**
+
+| Issue | Finding | Fix |
+|---|---|---|
+| #33 | B3 missed the end where a second vertex reaches the top side (the journal's B3 breaking configuration), so on review 3's 14-gon both solvers returned about 1.19921e7 instead of 12000000 | Step 4 of `TypeB3`: at the horizontal alignments of u with the vertices it sees, and the vertical ones of v, where the other vertex is strictly inside the side, the end is checked and reported if the area does not decrease towards it from the feasible side |
+| #35 | F skipped a stationary maximum at t = 0 as "measure zero", and its `sign_before` never sampled t < 0: review 4's octagon lost its F2 maximum (16000000) | Roots at t = 0 are candidates; `sign_before` samples below t (a chart's formulas extend to t < 0 as the same family). The test_type_f brute force had the same blind spot and is fixed too |
+
+**Other wrong results and crashes (fixed).**
+
+| Issue | Finding | Fix |
+|---|---|---|
+| #26 | Crash (found here). On review 3's ring a ray event of u at the same angle as a split left `de_` stale, and `foot_ray_edge` shot from a point outside P | The foot's edge just after the angle comes from its own ray shot from u |
+| #31 | B3: an inactive shape's derivative root at the same angle hid the active shape's maximum | Mark a root seen only after the active-shape check |
+| #32 | C: the one-sided end check of 3.29 looked only at the touching contacts; a reflex vertex's edges could cut into the rectangle just inside the interval | Exact: the polynomials whose roots can change containment (vertex on a side line, corner on an edge line, side poles), a rational sample before the nearest root on the interval's side, and `segment_inside` on the four sides there. Ball evaluation shows most polynomials root-free on the window; those vanishing at the end, or when it is inconclusive, are isolated exactly |
+| #27 | Recompute mode merged only adjacent intervals, so overlapping supports of one family gave an inner endpoint | `Intervals::unioned()` in the engine's recompute path and in B1 |
+| #28 | `step_at_height` returned a step for a height above the staircase | Check y <= a_y |
+| #29 | The fixed-angle staircase rejected an aligned vertex hidden behind the foot | Only an aligned vertex no farther than the foot is degenerate |
+| #36 | Direct `TypeF` on a clockwise ring used the shooter's caller-numbered edges as stored ones | `input_edge` (the solvers were not affected) |
+| #37 | F: a negative lower bound reversed the squared comparison; no seed meant a serial F; the pruned count used accumulated evaluations; `Rectangle::angle` rounded corners before subtracting | Clamp to 0; lower bound 0 on the threads; per-run count; exact difference |
+| #39 | Tools: the corpus comparison passed with missing cases or conflicting baselines; `inf` matched a finite area and the tolerance was absolute below 1; `test_largest` rings mode counted solver exceptions as skips; the benchmark join dropped error rows; the legacy comparison had F on one side only; check mode used its own tie rule and exited 0 | All fail now; relative tolerance with finite areas; check mode compares the complete tied lists of `largest_rectangles` and `largest_all` |
+
+**Documentation and coverage (fixed).** #30, #34, #38, #40, #41:
+- 3.8's reading that general position excludes a feasible singleton was wrong (open: #42).
+- `staircase_by_sweep` is O(n^2) at worst (its labelling).
+- `MaintainedStaircase` no longer leaks nodes when its constructor throws.
+- C's end check is linear per endpoint candidate, not O(log n).
+- `SquareA` indices are the stored ring's.
+- F's space is Theta(n^2) to O(n^3), not Lemma 22's O(n) (spec/06).
+- The F brute force covers t = 0 and runs the octagon.
+- `test_cde_vs_reference 3 2` (the D2 witness) is a registered test.
+- The seeded `notched` copies are replaced by the portable one (identical on MinGW for 660 seeds).
+- The README and spec/07 give the current C, D and E counts, with the hand-overs called a heuristic.
+- The CI history in 3.28 is corrected.
+- spec/README describes the threads as implemented.
+- Review 3's derivation that an interior midpoint stationary point of B3 is a strict minimum is in 3.19.
+
+**Open.**
+- #42: rectangles feasible only at an isolated orientation. On both witnesses the answer is right, because another type reports the rectangle, but this is not proved.
+- #43: index E's live pairs by anchor.
+- #44: references independent of production visibility, and verified hand-overs.
+
+**Evidence.**
+- `test_regressions` has each reviewer polygon: the two areas above, both solvers; the B3 root; the C end; the hidden aligned vertex; clockwise F; the triangle; the translated angle (21 checks).
+- Suite 38 of 38.
+- `test_cde_vs_reference`:
+  - 3 polygons: 130 of 134 matched, 4 hand-over ends, 0 misses;
+  - 11 polygons: 344 of 357, 13 hand-over ends, 0 misses. This is the same count with the exact root isolation and with the faster version (98 s against 216 s).
+- Corpus comparison: 23 cases, 0 failing, 0 missing.
+  - The output is identical to main's except one added line: B3 now reports a 172.28 rectangle on G1-11, below that polygon's optimum.
+- Check mode with 6 threads: the same tied lists on all 25 rings.

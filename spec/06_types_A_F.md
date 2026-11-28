@@ -172,6 +172,12 @@ just inside or just outside.
   and on at least one side it ends on an edge at p.
 - **Cost.** O(n^2) candidates and shots per u, so O(n^3 log n) in total, as Lemma 22
   requires. The rightward foot lambda-bar(u) is handled the same way, for the edge er.
+- **Space (a departure from Lemma 22, review 4).** Lemma 22 uses O(n) space. `generate()`
+  keeps the full-turn left and right foot partitions of every vertex at once (2(n - 1)
+  horizontal alignments per vertex in general position, so Theta(n^2) breakpoints), and
+  holds every vertex's case-(2) candidates and the determining sets together, O(n^3) at
+  most. This buys the parallel evaluation (each vertex is independent); processing one
+  vertex at a time would restore O(n^2) or less, at the cost of that structure.
 
 **Feasibility by ray shooting, O(log n) (revised 2026-11-27).** Lemma 22 checks
 feasibility by ray shooting in O(log n). The O(1) orientations per DS are algebraic, so

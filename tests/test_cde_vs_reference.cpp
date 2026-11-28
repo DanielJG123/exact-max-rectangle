@@ -23,6 +23,7 @@
 #include "choi/type_cd.hpp"
 #include "pattern_reference.hpp"
 #include "polygons.hpp"
+#include "notched_ring.hpp"
 
 #include <chrono>
 #include <iostream>
@@ -50,24 +51,9 @@ static prs_test::Ring d2_polygon() {
             {1.6, 2.0},   {0.55, 2.1},  {-0.05, 1.3}, {-0.45, 1.95}, {-1.5, 2.05}};
 }
 
-static prs_test::Ring notched(int m, unsigned seed) {  // as in test_pattern_reference.cpp
-    std::mt19937_64 g(seed);
-    std::uniform_real_distribution<double> jit(-0.03, 0.03), depth(0.15, 0.45);
-    prs_test::Ring r;
-    const double cx[4] = {-1, 1, 1, -1}, cy[4] = {-1, -1, 1, 1};
-    for (int k = 0; k < 4; ++k) {
-        const double ax = cx[k], ay = cy[k], bx = cx[(k + 1) % 4], by = cy[(k + 1) % 4];
-        const double nx = -(by - ay) / 2, ny = (bx - ax) / 2;
-        r.emplace_back(ax + jit(g), ay + jit(g));
-        for (int j = 0; j < m; ++j) {
-            const double s0 = (j + 0.25) / m, s1 = (j + 0.5) / m, s2 = (j + 0.75) / m, d = depth(g);
-            r.emplace_back(ax + s0 * (bx - ax) + jit(g) / 3, ay + s0 * (by - ay) + jit(g) / 3);
-            r.emplace_back(ax + s1 * (bx - ax) + d * nx + jit(g), ay + s1 * (by - ay) + d * ny + jit(g));
-            r.emplace_back(ax + s2 * (bx - ax) + jit(g) / 3, ay + s2 * (by - ay) + jit(g) / 3);
-        }
-    }
-    return r;
-}
+// The portable notched square (tests/notched_ring.hpp): the same polygon on every platform
+// (review 5; std::uniform_real_distribution and argument order are implementation-defined).
+using choi_test::notched;
 
 // Signature items: vertex w strictly inside a side -> w; a corner at vertex w -> 1000 + w;
 // a corner in the relative interior of edge e -> 2000 + e.

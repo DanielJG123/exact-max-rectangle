@@ -7,10 +7,10 @@ Usage:
 ProjectMIR reports the exact optimum rounded to double. A rectangle that satisfies two
 types (a breaking configuration) may be filed under different types by the two programs,
 so per-type differences are listed for inspection; the check that must hold is the largest
-area over types A to E together. Type F is not implemented here yet, so ProjectMIR's F
-is shown but not compared.
+area over types A to F together (both sides include F).
 """
 
+import math
 import sys
 
 import projectmir
@@ -19,7 +19,8 @@ TOL = 1e-12
 
 
 def close(a, b):
-    return abs(a - b) <= TOL * max(1.0, abs(a), abs(b))
+    """Relative agreement of two finite areas."""
+    return math.isfinite(a) and math.isfinite(b) and math.isclose(a, b, rel_tol=TOL, abs_tol=0.0)
 
 
 def main(path):
@@ -54,13 +55,12 @@ def main(path):
         ours_by_letter = {}
         for k, a in ours.items():
             ours_by_letter[k[0]] = max(a, ours_by_letter.get(k[0], 0.0))
-        ours_ae = max(ours_by_letter.values(), default=0.0)
-        pm_ae = max((a for t, a in pm.items() if t != "F" and a is not None), default=0.0)
-        ok = close(ours_ae, pm_ae)
+        ours_all = max(ours_by_letter.values(), default=0.0)
+        pm_all = max((a for a in pm.values() if a is not None), default=0.0)
+        ok = close(ours_all, pm_all)
         bad += not ok
-        print(f"{p['name']}: largest A-E ours {ours_ae:.15g} ProjectMIR {pm_ae:.15g} {'OK' if ok else 'DIFFERS'}"
-              f"   (ProjectMIR F {pm['F']})")
-        for t in "ABCDE":
+        print(f"{p['name']}: largest A-F ours {ours_all:.15g} ProjectMIR {pm_all:.15g} {'OK' if ok else 'DIFFERS'}")
+        for t in "ABCDEF":
             a, b = ours_by_letter.get(t), pm[t]
             if (a is None) != (b is None) or (a is not None and not close(a, b)):
                 print(f"    type {t}: ours {a} ProjectMIR {b}")

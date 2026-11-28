@@ -66,7 +66,7 @@ class TypeB1 {
             while (ds.peek() && *ds.peek() == until) ds.process_next();
         }
         for (const auto& [key, iv] : feasible)
-            for (const auto& [a, b] : iv.v)
+            for (const auto& [a, b] : iv.unioned())
                 if (a < b) maxima_on(std::get<0>(key), std::get<1>(key), std::get<2>(key), a, b);
         if (stats_) stats_->record_rotation(ds);
     }

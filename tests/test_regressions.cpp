@@ -2,6 +2,8 @@
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 
 using choi::Rational;
@@ -88,6 +90,101 @@ int main() {
     {
         const RealRoot h(Rational(2, 4)), g(Rational(1, 2));
         check(h == g && compare(h, g) == 0 && h.rational_value() == Rational(1, 2), "RealRoot(2/4) is not RealRoot(1/2)");
+    }
+    using Q = Rational;
+    // The largest rectangle of a ring (full and pruned solvers agree) has the given area.
+    auto largest_is = [](const std::vector<prs::Point>& ring, const RealRoot& area, const std::string& what) {
+        const prs::SimplePolygon P(ring);
+        choi::require_general_position(P);
+        std::optional<choi::Rectangle> r, fast;
+        if (!no_throw([&] { r = choi::largest_rectangle(P); fast = choi::largest(P, nullptr, 2); }, what)) {
+            check(false, what + " throws");
+            return;
+        }
+        check(r && r->area == area, what + ": largest_rectangle's area is wrong");
+        check(fast && fast->area == area, what + ": largest's area is wrong");
+    };
+    // Review 3: B3 missed the end where a second vertex reaches the top side.
+    largest_is({{0, 0}, {1800, -18}, {4020, -11}, {4031, 800}, {4000, 1800}, {4019, 2407}, {4020, 3017}, {3100, 3021},
+                {2900, 3000}, {2000, 3014}, {650, 3000}, {50, 3022}, {-20, 3010}, {-12, 1600}},
+               RealRoot(Q(12000000)), "review 3, B3 second top contact");
+    // Review 4: F skipped a stationary maximum at a chart boundary.
+    largest_is({{-2003, -1998}, {-1997, -2002}, {1995, -2006}, {2005, -1994}, {2001, 1998}, {1999, 2002}, {-1993, 2006},
+                {-2007, 1994}},
+               RealRoot(Q(16000000)), "review 4, F at a chart boundary");
+    // Review 3: B3 lost a root to an inactive shape; the area-12 B3 rectangle at top 8.
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{{Q(-31, 6), Q(31, 3)}, {0, 0}, {1, -3}, {5, -2}, {6, 1}, {4, 2},
+                                                           {7, 3}, {6, 6}, {Q(3, 2), 3}, {-3, 7}});
+        const choi::EventMap M(P);
+        bool twelve = false;
+        if (no_throw([&] {
+                const choi::TypeB3 b(M, 8);
+                for (const auto& m : b.maxima()) twelve = twelve || m.area == RealRoot(Q(12));
+            }, "review 3, B3 inactive shape"))
+            check(twelve, "review 3: B3 at top 8 does not report the area-12 rectangle");
+        else
+            check(false, "review 3: B3 at top 8 throws");
+        // The same ring crashed with a stale foot edge at coincident ray events (a ray from a
+        // point outside P).
+        check(no_throw([&] { (void)choi::largest_rectangle(P); (void)choi::largest(P, nullptr, 2); }, "review 3 ring"),
+              "review 3: the solvers throw on the inactive-shape ring");
+    }
+    // Review 3: a C endpoint where a reflex vertex's edges cut into the rectangle just inside
+    // the interval was reported (rectangle 32, 13, 0, 8 at chart 0, t = 0).
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{{Q(-1, 16), Q(1, 2)}, {Q(1, 4), -2}, {1, Q(-3, 10)}, {4, 0},
+                                                           {2, Q(-1, 2)}, {3, -3}, {8, -2}, {9, 1}, {4, 3}, {2, Q(17, 5)},
+                                                           {1, 3}, {-2, 5}, {-3, Q(4, 5)}, {0, 1}});
+        const choi::EventMap M(P);
+        bool bad = false;
+        if (no_throw([&] {
+                const choi::TypeC C(M, 10);
+                for (const auto& m : C.maxima())
+                    bad = bad || (m.id == std::vector<int>{32, 13, 0, 8} && m.th.q % 4 == 0 && m.th.t == RealRoot(Q(0)) && m.side > 0);
+            }, "review 3, C notch"))
+            check(!bad, "review 3: C reports an endpoint that is infeasible just inside its interval");
+        else
+            check(false, "review 3: C at top 10 throws");
+    }
+    // Review 2: a vertex on u's horizontal line behind the left foot is not degenerate.
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{{-5, Q(-11, 2)}, {-4, -4}, {Q(-7, 2), 2}, {Q(-3, 2), Q(5, 2)}, {-2, -4},
+                                                           {5, -6}, {6, 3}, {1, 4}, {0, 0}, {-1, 5}, {-6, 4}, {Q(-13, 2), 0}});
+        check(no_throw([&] { (void)choi::staircase(P, 8, 0, Rational(0)); }, "review 2, hidden aligned vertex"),
+              "review 2: the fixed-angle staircase rejects a hidden aligned vertex");
+    }
+    // Review 4: direct TypeF on a clockwise ring mixed caller and stored edge indices; the
+    // reversed ring must give the same candidates' best area.
+    {
+        std::vector<prs::Point> ring{{0, 0}, {5, 0}, {6, 3}, {2, 5}, {-1, 2}};
+        auto best_f = [](const std::vector<prs::Point>& r) {
+            const prs::RayShooter ray(r);
+            std::optional<RealRoot> best;
+            for (const auto& c : choi::TypeF(ray).run())
+                if (!best || c.area > *best) best = c.area;
+            return best;
+        };
+        std::optional<RealRoot> ccw, cw;
+        const bool ok = no_throw([&] { ccw = best_f(ring); std::reverse(ring.begin(), ring.end()); cw = best_f(ring); },
+                                 "review 4, clockwise TypeF");
+        check(ok && ccw && cw && *ccw == *cw, "review 4: TypeF on the clockwise ring differs or throws");
+    }
+    // Review 4: the triangle whose F case (2) shot along the foot edge (fixed by #25).
+    check(no_throw([] {
+              const prs::SimplePolygon P(std::vector<prs::Point>{{0, 0}, {4, -4}, {10, 5}});
+              const auto r = choi::largest_rectangle(P);
+              const auto f = choi::largest(P, nullptr, 4);
+              if (!r || !f || !(r->area == f->area)) throw std::runtime_error("the solvers disagree");
+          }, "review 4 triangle"),
+          "review 4: the triangle throws");
+    // Review 4: the angle of a rectangle far from the origin.
+    {
+        choi::Rectangle r;
+        const Q big("1000000000000000000000");
+        r.corners = {{{RealRoot(big), RealRoot(big)}, {RealRoot(big + 1), RealRoot(big + Q(1, 1000))},
+                      {RealRoot(big + 1), RealRoot(big + 2)}, {RealRoot(big), RealRoot(big + 2)}}};
+        check(std::abs(r.angle() - std::atan(1.0 / 1000)) < 1e-12, "review 4: Rectangle::angle loses a translated direction");
     }
     std::cout << "test_regressions: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;

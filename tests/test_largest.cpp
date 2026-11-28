@@ -130,11 +130,16 @@ int main(int argc, char** argv) {
             prs_test::Ring ring;
             double x, y;
             while (ss >> x >> y) ring.emplace_back(x, y);
+            // Only input outside the library's scope (collinear vertices) is a skip; any other
+            // exception is a failure (review 5).
             try {
                 check_polygon(name, ring);
-            } catch (const std::exception& e) {
+            } catch (const choi::GeneralPositionError& e) {
                 ++skipped;
                 std::cout << name << ": rejected (" << e.what() << ")\n";
+            } catch (const std::exception& e) {
+                ++failures;
+                std::cout << name << ": FAILED with an exception (" << e.what() << ")\n";
             }
         }
         std::cout << "test_largest: " << checks << " checks, " << failures << " failures (" << skipped << " polygons rejected)\n";
