@@ -1836,3 +1836,26 @@ This goes beyond the paper's procedure, which takes the corner ends nearest each
 - Corpus: 23 cases, 0 failing, 0 missing.
   - The output is identical to 3.31's except one added B3 line on G2-radial8 (86.04), below its optimum.
 - Check mode with 4 threads: the same on all 25 rings.
+
+## 3.33 Follow-ups to the reviews, and pedestrian-ray-shooting's review (2026-11-28)
+
+Codex re-reviewed the fixes of 3.31 and 3.32 and reviewed pedestrian-ray-shooting (its issue #3).
+
+**Here.**
+- *`area_upper_bound` with 0/0* (review 1 follow-up): an identically zero denominator is checked first, so 0/0 fails open as documented.
+- *`Rectangle::angle` at extreme scales* (review 4 follow-up): it is computed from the exact ratio of the side's components, folded to magnitude at most 1, so components that overflow or underflow a double no longer lose the direction (regressions at 2^1100 and 2^-1200).
+- *A repeated case in the corpus comparison* (review 5 follow-up): a second `POLYGON` section for one case is now an error, instead of resetting the case's record (which could erase an `ERROR`).
+- *E's live-pair index* (review 3 follow-up to #43): the index holds a set per item, so dropping a pair also removes it from its other item directly, instead of scanning that item's list.
+- *Singletons at structural events* (review 2 follow-up to #42). The engine checks singletons at condition cuts only.
+  - Codex pointed out that a family inserted or removed exactly at a structural event, with its conditions holding only there, is not checked.
+  - Checking there was tried: at insertion, at removal, and at both window ends in recompute mode. It reported 9 rectangles that are not reference maxima (E3 ends), and the two modes disagreed.
+  - The reason: at a structural event a family's conditions refer to the staircase steps, which change there, so their holding at the event marks a hand-over to the next family, not an isolated feasible rectangle. Deciding a true singleton there would need the rectangle's own feasibility on both sides, not the family's.
+  - The change was reverted. The final answer's evidence remains `experiment_singletons` (3.32): 60 constructed polygons, never below the reference.
+- *Tests.* Two `test_regressions` checks looped over `TypeB3(M, u).maxima()`, a member of a destroyed temporary. They passed on MinGW by chance and failed on Ubuntu CI; reproduced and fixed in an Ubuntu container. The #45 star witness is written out exactly, since `prs_test::star` is not portable.
+
+**pedestrian-ray-shooting** (its issues #4 to #8, merges 45e3afd and fd86323; the pin here moves to fd86323: suite 38 of 38 with it).
+- `segment_inside` threw for an outside first endpoint. This matters here: C's end check (3.31) calls it on sample rectangles whose corners can be outside P.
+- The Steiner placement's fixed 80 halvings rejected valid polygons with large denominators; the cap is now 80 + 8B for coordinates of B bits.
+- The weighting pass skipped an admissible tangent when the first supporting pair on a side was not admissible. This affects only the tree shapes, not answers.
+- The walk counter missed a start edge, and the mesh certificate did not compare the polygon's vertices or require connectivity.
+- Documentation corrections.
