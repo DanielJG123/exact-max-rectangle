@@ -57,7 +57,7 @@ static void run(const std::string& name, const prs_test::Ring& ring) {
                 std::string verdict = "same";
                 if (full.has_value() != L.has_value() || (full && full->area != L->area)) verdict = "DIFFERENT area";
                 else if (full && full->type != L->type) verdict = "DIFFERENT type";
-                else if (full && full->corners != L->corners) verdict = "different corners (equal area and type: a tie, issue #6)";
+                else if (full && full->corners != L->corners) verdict = "DIFFERENT corners";
                 std::printf("CHECK %s\n", verdict.c_str());
             }
         }

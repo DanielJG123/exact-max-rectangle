@@ -1409,3 +1409,43 @@ one run each):
 
 **Not parallel.** The full solver (`largest_rectangles_by_type`, used by the tests and for
 per-type results) still runs serially; parallelising it would speed up the suite (#8).
+
+## 3.23 Exact ties: every largest rectangle, in a canonical order (issue #6, 2026-11-28)
+
+When several rectangles have exactly the largest area, the result no longer depends on the
+order in which they are found.
+- `largest_rectangles(P)` (full solver) and `largest_all(P, stats, threads)` (pruned) return
+  every largest rectangle, each once, in canonical order. `largest_rectangle(P)` and
+  `largest(P, ...)` return the first. `largest_rectangles_by_type_all` gives every largest
+  rectangle of each type, and `largest_rectangles_by_type` the first of each.
+- **Canonical form:** the corners counterclockwise from the lowest corner (of two lowest, the
+  left one, when the sides are axis-parallel). **Canonical order:** lexicographic in the
+  canonical corners (x0, y0, ..., x3, y3). Both use exact comparisons only, no arithmetic.
+  Sorting by orientation first, as the issue proposed, would need exact products of corner
+  coordinates; the corners alone already give a total order.
+- **One rectangle, several reports.** The same rectangle is often reported more than once: by
+  several types at a breaking configuration, by the labellings of an F2 rectangle, by the
+  mirror pass, or several times by one type (B1 reported one rectangle four times on
+  `mirror_star(6, 805)`). Reports with equal canonical corners are merged, keeping the
+  earliest type in the order A, B1, ..., F. This replaces the earlier rule (the first type,
+  in that order, among those that reach the largest area): the type is now that of the first
+  rectangle in canonical order.
+- **Why pruning keeps every tie.** The pruned solver removes only areas strictly below an area
+  already found (spec/08 8.7), so every rectangle of the final area survives, whatever the
+  order or the number of threads.
+- **Caveat.** "Every" means every reported optimal configuration. A rectangle that could slide
+  without changing its area (excluded by general position) would be reported at the ends of
+  the slide only.
+
+**Evidence.**
+- `test_ties` (in the suite): 6 polygons symmetric about the x-axis (`mirror_star`, dyadic
+  coordinates so that the mirror image is exact). Two have two tied largest rectangles (types
+  F and F, and C and C), each the other's mirror image. On all 6: the list is of one area,
+  strictly increasing in canonical order, in canonical form, closed under the mirror image,
+  and equal (types, areas, corners) for the full solver and the pruned one with 1 and 4
+  threads; `largest_rectangle` and `largest` are its first entry. 57 checks, 0 failures.
+- Mutation: without the merging of equal corners, 20 failures (duplicates, for example B1's
+  four reports of one rectangle).
+- Full suite: 22 of 22 tests pass; corpus comparison 23 cases, 0 failing;
+  `CHOI_LARGEST_MODE=check` with 6 threads: the same area, type and corners as
+  `largest_rectangle` on all 25 rings.
