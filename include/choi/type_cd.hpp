@@ -37,6 +37,131 @@ namespace choi {
 
 namespace cd_detail {
 enum Id { C1 = 31, C2 = 32, C3 = 33, D1 = 41, D2 = 42 };
+
+// One-sided feasibility at an interval end (issues #9 and review 3, spec/03 3.29, 3.31). The
+// families' intervals are where they are possibly feasible, and containment is checked at
+// the candidate itself. At an end (a ray event, say) the rectangle can be contained while
+// the family is infeasible just inside its interval: it is then the limit of a neighbouring
+// family, not a maximum of its own. So containment is also decided just inside the
+// interval, exactly:
+// - Containment of the family's rectangle can change only at a root of one of these
+//   rational functions of t: a vertex of P on the line of a side (x_w - L, x_w - R,
+//   y_w - B, y_w - T), a corner on the line of an edge of P (the cross product), or a pole
+//   of a side. Between two consecutive roots it is constant.
+// - So the nearest root r on the interval's side of t0 is found, and the four sides of the
+//   rectangle at a rational strictly between t0 and r are tested with exact segment
+//   containment (segment_inside; P is simple, so a rectangle whose boundary lies in P lies
+//   in P). The chart's parametrisation extends past t = 0, so an end at a chart's start is
+//   sampled at a negative t, with the same formulas.
+// This replaces a test of the touching contacts alone, which missed a reflex vertex's edges
+// cutting into the rectangle while the vertex moved out (review 3).
+// Whether p certainly has no root in [lo, hi] (a ball evaluation; false when unsure).
+inline bool root_free(const Poly& p, const Rational& lo, const Rational& hi) {
+    arb_poly_t a;
+    arb_poly_init(a);
+    area_bound_detail::to_arb_poly(a, p);
+    arf_t l, h;
+    arf_init(l);
+    arf_init(h);
+    fmpq_t q;
+    fmpq_init(q);
+    detail::to_fmpq(q, lo);
+    arf_set_fmpq(l, q, 64, ARF_RND_DOWN);
+    detail::to_fmpq(q, hi);
+    arf_set_fmpq(h, q, 64, ARF_RND_UP);
+    arb_t x, y;
+    arb_init(x);
+    arb_init(y);
+    arb_set_interval_arf(x, l, h, 64);
+    arb_poly_evaluate(y, a, x, 64);
+    const bool free = !arb_contains_zero(y);
+    arb_clear(x);
+    arb_clear(y);
+    fmpq_clear(q);
+    arf_clear(l);
+    arf_clear(h);
+    arb_poly_clear(a);
+    return free;
+}
+inline bool feasible_inside(const prs::SimplePolygon& P_, const LocalMaxF& m, const prs::RayShooter& rays) {
+    if (!m.endpoint || m.side == 0) return true;
+    const RealRoot& t0 = m.th.t;
+    const int c = m.th.quadrant();
+    const auto& [Lf, Bf, Rf, Tf] = m.sides;
+    const int n = P_.size();
+    std::vector<Poly> events;
+    for (const Frac* f : {&Lf, &Bf, &Rf, &Tf}) events.push_back(f->D);
+    for (int w = 0; w < n; ++w) {
+        const LocalLin V = local_lin(P_.vertex(w), c);
+        for (const Frac* f : {&Lf, &Rf}) events.push_back(V.X * f->D - f->N);
+        for (const Frac* f : {&Bf, &Tf}) events.push_back(V.Y * f->D - f->N);
+    }
+    const std::array<std::pair<const Frac*, const Frac*>, 4> corner{{{&Lf, &Tf}, {&Rf, &Tf}, {&Rf, &Bf}, {&Lf, &Bf}}};
+    for (int e = 0; e < n; ++e) {
+        const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
+        const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+        for (const auto& [fx, fy] : corner)  // cross(E2 - E1, C - E1), times fx.D fy.D
+            events.push_back(dX * (fy->N - E1.Y * fy->D) * fx->D - dY * (fx->N - E1.X * fx->D) * fy->D);
+    }
+    // A rational sample ts on the interval's side with no root of any event polynomial
+    // between t0 and ts. The polynomials vanishing at t0 (the contacts there) are isolated
+    // exactly; the others are shown root-free on the window by ball evaluation, which is
+    // fast, with the window halved when it is inconclusive and an exact isolation as the
+    // last resort.
+    auto nearest = [&](const Poly& p, std::optional<RealRoot>& near) {
+        for (const auto& r : RealRoot::real_roots(p)) {
+            if (m.side > 0 ? !(r > t0) : !(r < t0)) continue;
+            if (!near || (m.side > 0 ? r < *near : r > *near)) near = r;
+        }
+    };
+    std::optional<RealRoot> near;
+    std::vector<Poly> others;
+    for (const Poly& p0 : events) {
+        Poly p = trim(p0);
+        if (p.size() < 2) continue;
+        if (sign_at(p, t0) == 0) nearest(p, near);
+        else others.push_back(std::move(p));
+    }
+    const Rational t0_below = rational_strictly_below(t0), t0_above = rational_strictly_above(t0);
+    auto sample = [&] {
+        return m.side > 0 ? (near ? rational_between(t0, *near) : t0_above) : (near ? rational_between(*near, t0) : t0_below);
+    };
+    Rational ts = sample();
+    for (const Poly& p : others) {
+        for (int halvings = 0;; ++halvings) {
+            // The closed window from t0 to ts, widened to rationals around t0.
+            const Rational lo = m.side > 0 ? t0_below : ts, hi = m.side > 0 ? ts : t0_above;
+            if (root_free(p, lo, hi)) break;
+            if (halvings == 24) {  // inconclusive: isolate exactly and move the window's end
+                nearest(p, near);
+                // Only ever towards t0: the polynomials before p were cleared up to ts.
+                const Rational t1 = sample();
+                if (m.side > 0 ? t1 < ts : t1 > ts) ts = t1;
+                break;
+            }
+            ts = m.side > 0 ? rational_between(t0, RealRoot(ts)) : rational_between(RealRoot(ts), t0);
+        }
+    }
+    // An explicit Rational: an auto return would be a gmpxx expression over temporaries.
+    auto at = [&](const Frac& f) -> Rational { return b_detail::eval_poly(f.N, ts) / b_detail::eval_poly(f.D, ts); };
+    const Rational L = at(Lf), B = at(Bf), R = at(Rf), T = at(Tf);
+    if (!(L < R && B < T)) return false;
+    // World coordinates: x = (X - tY) / (1 + t^2), y = (Y + tX) / (1 + t^2), then c quarter turns.
+    const Rational den = 1 + ts * ts;
+    auto world = [&](const Rational& X, const Rational& Y) {
+        Rational x = (X - ts * Y) / den, y = (Y + ts * X) / den;
+        for (int i = 0; i < c; ++i) {
+            const Rational nx = -y;
+            y = x;
+            x = nx;
+        }
+        return prs::Point(x, y);
+    };
+    const std::array<prs::Point, 4> q{world(L, B), world(R, B), world(R, T), world(L, T)};
+    for (int k = 0; k < 4; ++k)
+        if (!rays.segment_inside(q[static_cast<size_t>(k)], q[static_cast<size_t>((k + 1) % 4)])) return false;
+    return true;
+}
 }
 
 class TypeC {
@@ -84,133 +209,9 @@ class TypeC {
         const RectangleContainment::Source right{false, m.id[3], {R, T}};
         const bool on_vertex = m.id[2] < 0;
         const RectangleContainment::Source corner{on_vertex, on_vertex ? m.id[1] : m.id[2], {L, B}};
-        return C.contains(m.th, L, B, R, T, top, right, corner, corner, stats) && feasible_inside(m, rays);
+        return C.contains(m.th, L, B, R, T, top, right, corner, corner, stats) && cd_detail::feasible_inside(P_, m, rays);
     }
 
-    // One-sided feasibility at an interval end (issues #9 and review 3, spec/03 3.29, 3.31). The
-    // families' intervals are where they are possibly feasible, and containment is checked at
-    // the candidate itself. At an end (a ray event, say) the rectangle can be contained while
-    // the family is infeasible just inside its interval: it is then the limit of a neighbouring
-    // family, not a maximum of its own. So containment is also decided just inside the
-    // interval, exactly:
-    // - Containment of the family's rectangle can change only at a root of one of these
-    //   rational functions of t: a vertex of P on the line of a side (x_w - L, x_w - R,
-    //   y_w - B, y_w - T), a corner on the line of an edge of P (the cross product), or a pole
-    //   of a side. Between two consecutive roots it is constant.
-    // - So the nearest root r on the interval's side of t0 is found, and the four sides of the
-    //   rectangle at a rational strictly between t0 and r are tested with exact segment
-    //   containment (segment_inside; P is simple, so a rectangle whose boundary lies in P lies
-    //   in P). The chart's parametrisation extends past t = 0, so an end at a chart's start is
-    //   sampled at a negative t, with the same formulas.
-    // This replaces a test of the touching contacts alone, which missed a reflex vertex's edges
-    // cutting into the rectangle while the vertex moved out (review 3).
-    // Whether p certainly has no root in [lo, hi] (a ball evaluation; false when unsure).
-    static bool root_free(const Poly& p, const Rational& lo, const Rational& hi) {
-        arb_poly_t a;
-        arb_poly_init(a);
-        area_bound_detail::to_arb_poly(a, p);
-        arf_t l, h;
-        arf_init(l);
-        arf_init(h);
-        fmpq_t q;
-        fmpq_init(q);
-        detail::to_fmpq(q, lo);
-        arf_set_fmpq(l, q, 64, ARF_RND_DOWN);
-        detail::to_fmpq(q, hi);
-        arf_set_fmpq(h, q, 64, ARF_RND_UP);
-        arb_t x, y;
-        arb_init(x);
-        arb_init(y);
-        arb_set_interval_arf(x, l, h, 64);
-        arb_poly_evaluate(y, a, x, 64);
-        const bool free = !arb_contains_zero(y);
-        arb_clear(x);
-        arb_clear(y);
-        fmpq_clear(q);
-        arf_clear(l);
-        arf_clear(h);
-        arb_poly_clear(a);
-        return free;
-    }
-    bool feasible_inside(const LocalMaxF& m, const prs::RayShooter& rays) const {
-        if (!m.endpoint || m.side == 0) return true;
-        const RealRoot& t0 = m.th.t;
-        const int c = m.th.quadrant();
-        const auto& [Lf, Bf, Rf, Tf] = m.sides;
-        const int n = P_.size();
-        std::vector<Poly> events;
-        for (const Frac* f : {&Lf, &Bf, &Rf, &Tf}) events.push_back(f->D);
-        for (int w = 0; w < n; ++w) {
-            const LocalLin V = local_lin(P_.vertex(w), c);
-            for (const Frac* f : {&Lf, &Rf}) events.push_back(V.X * f->D - f->N);
-            for (const Frac* f : {&Bf, &Tf}) events.push_back(V.Y * f->D - f->N);
-        }
-        const std::array<std::pair<const Frac*, const Frac*>, 4> corner{{{&Lf, &Tf}, {&Rf, &Tf}, {&Rf, &Bf}, {&Lf, &Bf}}};
-        for (int e = 0; e < n; ++e) {
-            const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
-            const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
-            for (const auto& [fx, fy] : corner)  // cross(E2 - E1, C - E1), times fx.D fy.D
-                events.push_back(dX * (fy->N - E1.Y * fy->D) * fx->D - dY * (fx->N - E1.X * fx->D) * fy->D);
-        }
-        // A rational sample ts on the interval's side with no root of any event polynomial
-        // between t0 and ts. The polynomials vanishing at t0 (the contacts there) are isolated
-        // exactly; the others are shown root-free on the window by ball evaluation, which is
-        // fast, with the window halved when it is inconclusive and an exact isolation as the
-        // last resort.
-        auto nearest = [&](const Poly& p, std::optional<RealRoot>& near) {
-            for (const auto& r : RealRoot::real_roots(p)) {
-                if (m.side > 0 ? !(r > t0) : !(r < t0)) continue;
-                if (!near || (m.side > 0 ? r < *near : r > *near)) near = r;
-            }
-        };
-        std::optional<RealRoot> near;
-        std::vector<Poly> others;
-        for (const Poly& p0 : events) {
-            Poly p = trim(p0);
-            if (p.size() < 2) continue;
-            if (sign_at(p, t0) == 0) nearest(p, near);
-            else others.push_back(std::move(p));
-        }
-        const Rational t0_below = rational_strictly_below(t0), t0_above = rational_strictly_above(t0);
-        auto sample = [&] {
-            return m.side > 0 ? (near ? rational_between(t0, *near) : t0_above) : (near ? rational_between(*near, t0) : t0_below);
-        };
-        Rational ts = sample();
-        for (const Poly& p : others) {
-            for (int halvings = 0;; ++halvings) {
-                // The closed window from t0 to ts, widened to rationals around t0.
-                const Rational lo = m.side > 0 ? t0_below : ts, hi = m.side > 0 ? ts : t0_above;
-                if (root_free(p, lo, hi)) break;
-                if (halvings == 24) {  // inconclusive: isolate exactly and move the window's end
-                    nearest(p, near);
-                    // Only ever towards t0: the polynomials before p were cleared up to ts.
-                    const Rational t1 = sample();
-                    if (m.side > 0 ? t1 < ts : t1 > ts) ts = t1;
-                    break;
-                }
-                ts = m.side > 0 ? rational_between(t0, RealRoot(ts)) : rational_between(RealRoot(ts), t0);
-            }
-        }
-        // An explicit Rational: an auto return would be a gmpxx expression over temporaries.
-        auto at = [&](const Frac& f) -> Rational { return b_detail::eval_poly(f.N, ts) / b_detail::eval_poly(f.D, ts); };
-        const Rational L = at(Lf), B = at(Bf), R = at(Rf), T = at(Tf);
-        if (!(L < R && B < T)) return false;
-        // World coordinates: x = (X - tY) / (1 + t^2), y = (Y + tX) / (1 + t^2), then c quarter turns.
-        const Rational den = 1 + ts * ts;
-        auto world = [&](const Rational& X, const Rational& Y) {
-            Rational x = (X - ts * Y) / den, y = (Y + ts * X) / den;
-            for (int i = 0; i < c; ++i) {
-                const Rational nx = -y;
-                y = x;
-                x = nx;
-            }
-            return prs::Point(x, y);
-        };
-        const std::array<prs::Point, 4> q{world(L, B), world(R, B), world(R, T), world(L, T)};
-        for (int k = 0; k < 4; ++k)
-            if (!rays.segment_inside(q[static_cast<size_t>(k)], q[static_cast<size_t>((k + 1) % 4)])) return false;
-        return true;
-    }
 
     void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out, FamilyChanges* changes = nullptr) const {
         const auto steps = ds.low().steps();
@@ -476,41 +477,82 @@ class TypeD {
 
 // Type E (Section 6): u the top side contact, the bottom-left corner on an oblique edge e_l of
 // S_theta(u) and the bottom-right corner on an oblique edge e_r of S_{theta+pi/2}(u), joined
-// by the bottom side at height B (spec/03 3.13). Each corner must lie on its staircase's
-// oblique segment, which makes the rectangle feasible:
+// by the bottom side at height B (spec/03 3.13):
 // - E1: B maximises (T - B)(x_r(B) - x_l(B)), a quadratic in B (Fig. 9(a)); it is a maximum
-//   when the width grows upwards (k = dx_r/dy - dx_l/dy > 0: the second derivative is -2k). When the optimum is off the
-//   segments, a corner is at a vertex: a corner on an extremal vertex of either staircase.
+//   when the width grows upwards (k = dx_r/dy - dx_l/dy > 0: the second derivative is -2k).
+//   When the optimum is off the segments, a corner is at a vertex: a corner on an extremal
+//   vertex of either staircase.
 // - E2: another side contact: p on the left (B at delta-bar(p) on e_l), or v on the right (B
 //   at the point of e_r below v).
 // - E3: another corner contact at a top corner: the left side through eta-bar(u) with e_l the
 //   oblique edge of the first step of S_theta(u), or the mirror case at lambda-bar(u).
 // E is its own mirror image.
+//
+// Families by edge (issue #2, spec/03 3.33). As in the paper (Lemmas 17 and 18) and as for C
+// (3.20), a family's interval is one where it is possibly feasible, and every candidate is
+// checked for containment exactly (`contained`, O(log n)). A family's conditions do not refer
+// to staircase steps: each corner lies on its edge (between the edge's endpoints), and E1's
+// k > 0. So a family depends only on its edges, contacts and feet, and its anchors are those
+// (FamilyAnchor::Kind::Edge, StepFrom, StepTo, Vertex, FootEdge): a step change that keeps
+// the oblique edge (a shift, or a change of the step's other end) keeps every family on it,
+// where step anchors re-paired all k of them. An interval end where a corner leaves its
+// staircase segment (at a vertex) is no longer reported: the rectangle there has an extra
+// contact, a breaking configuration of another family (E2, or E1 with a corner on a vertex)
+// or type, a hand-over as for C.
 class TypeE {
    public:
     TypeE(const prs::SimplePolygon& P, int u, DeferredFamilies) : P_(P), u_(u), filtered_(true) {}
-    TypeE(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
+    TypeE(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr,
+          RectangleContainment::Stats* containment_stats = nullptr)
         : P_(M.polygon()), u_(u), filtered_(!recompute),
           E_(std::in_place, M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
               generate(ds, s, out);
           }, [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) {
               update(ds, s, changes);
-          }, recompute, stats) {}
-    const std::vector<LocalMaxF>& maxima() const {
-        static const std::vector<LocalMaxF> none;
-        return E_ ? E_->maxima() : none;
+          }, recompute, stats) {
+        const RectangleContainment C(M.ray_shooter());
+        for (const auto& m : E_->maxima())
+            if (contained(C, M.ray_shooter(), m, containment_stats)) out_.push_back(m);
     }
-    // For a shared rotation (FamilyEngine::run_shared): no engine of its own.
+    const std::vector<LocalMaxF>& maxima() const { return out_; }
+    // For a shared rotation (FamilyEngine::run_shared): no engine of its own; generator() and
+    // updater() for the shared run, and accept() for its maxima.
     FamilyEngine::Generator generator() {
         return [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) { generate(ds, s, out); };
     }
     FamilyEngine::Updater updater() {
         return [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) { update(ds, s, changes); };
     }
+    // The shared run's maxima for E, after the containment check.
+    std::vector<LocalMaxF> accept(const EventMap& M, const std::vector<LocalMaxF>& ms) const {
+        const RectangleContainment C(M.ray_shooter());
+        std::vector<LocalMaxF> out;
+        for (const auto& m : ms)
+            if (contained(C, M.ray_shooter(), m, nullptr)) out.push_back(m);
+        return out;
+    }
 
    private:
     static Frac fmul(const Frac& a, const Frac& b) { return {a.N * b.N, a.D * b.D}; }
     static Frac fdiv(const Frac& a, const Frac& b) { return {a.N * b.D, a.D * b.N}; }
+
+    // The top side through u; each bottom corner on its edge or at its vertex (id 51 1: the
+    // left one at vertex id[2]; id 51 2: the right one at vertex id[3]). A corner is the known
+    // boundary point of the bottom side and of its vertical side.
+    bool contained(const RectangleContainment& C, const prs::RayShooter& rays, const LocalMaxF& m,
+                   RectangleContainment::Stats* stats) const {
+        const auto& [L, B, R, T] = m.box;
+        const int c = m.th.quadrant();
+        const LocalLin U = local_lin(P_.vertex(u_), c);
+        const RectangleContainment::Source top{true, u_, {value_at(U.X, m.th.t), value_at(U.Y, m.th.t)}};
+        // u on the closed top side: the shots from u test the side, not that u lies on it.
+        if (top.local.first < L || R < top.local.first) return false;
+        const bool e1 = m.id[0] == 51;
+        const bool left_vertex = e1 && m.id[1] == 1, right_vertex = e1 && m.id[1] == 2;
+        const int ls = e1 ? m.id[2] : m.id[3], rs = e1 ? m.id[3] : m.id[4];
+        const RectangleContainment::Source left{left_vertex, ls, {L, B}}, right{right_vertex, rs, {R, B}};
+        return C.contains(m.th, L, B, R, T, top, right, left, left, stats) && cd_detail::feasible_inside(P_, m, rays);
+    }
 
     struct Items {
         std::vector<Step> segments;
@@ -533,14 +575,13 @@ class TypeE {
     // Pairing (spec/03 3.26). An E rectangle's bottom side lies at one height on both of its
     // staircase items (two oblique segments, or a segment and an extremal vertex), so only
     // pairs whose height ranges overlap can hold one. Incrementally (filtered_), a changed
-    // item is paired with the overlapping items of the other staircase only, and a pair that
+    // item is paired with the overlapping items of the other staircase, and a pair that
     // starts to overlap later does so at a horizontal alignment of two extremal vertices on
     // opposite staircases (a cross alignment, popped by the double staircase), where it is
-    // added. live_ holds the registered pairs, so that none is registered twice; a pair stays
-    // registered until one of its items changes. live_by_anchor_ indexes them by item, so an
-    // invalidation visits only the pairs at the changed items (issue #43). The recompute mode pairs every item, as the
-    // reference for the incremental one (test_type_cd).
-    using AnchorPair = std::pair<FamilyAnchor, FamilyAnchor>;
+    // paired. A family is generated only if its id is not live (live_); it stays live until
+    // one of its anchors is invalidated, which a step change keeping its edges does not do
+    // (3.33). live_by_anchor_ indexes live_ by anchor. The recompute mode generates every
+    // family in each window, as the reference for the incremental one (test_type_cd).
     struct Range {  // heights in C_theta at the sample orientation
         FieldValue lo, hi;
     };
@@ -563,13 +604,31 @@ class TypeE {
         return {x, x};
     }
 
+    // The anchors a step provides: its oblique edge, and a step with that edge from its
+    // starting endpoint and to its ending endpoint.
+    static void keys(StaircaseSide side, const Step& st, std::vector<FamilyAnchor>& out) {
+        if (st.oblique < 0) return;
+        out.push_back({side, FamilyAnchor::Kind::Edge, st.oblique});
+        out.push_back({side, FamilyAnchor::Kind::StepFrom, st.a, st.oblique});
+        out.push_back({side, FamilyAnchor::Kind::StepTo, st.b, st.oblique});
+    }
+    static FamilyAnchor edge_anchor(StaircaseSide side, int e) { return {side, FamilyAnchor::Kind::Edge, e}; }
+    static FamilyAnchor foot_anchor(StaircaseSide side, int e) { return {side, FamilyAnchor::Kind::FootEdge, e}; }
+
     void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
-        if (filtered_) live_.clear(), live_by_anchor_.clear();
+        if (filtered_) {
+            live_.clear(), live_by_anchor_.clear(), present_.clear();
+            std::vector<FamilyAnchor> ks;
+            for (const Step& st : ds.low().steps()) keys(StaircaseSide::Low, st, ks);
+            for (const Step& st : ds.right().steps()) keys(StaircaseSide::Right, st, ks);
+            for (const FamilyAnchor& k : ks) ++present_[k];
+            le_ = ds.low().left_edge(), re_ = ds.right().down_edge();
+        }
         generate_selected(ds, items(ds.low()), items(ds.right()), out, nullptr, filtered_ ? &s : nullptr);
     }
 
-    // With `s` (the incremental mode): only pairs that overlap in height at s and are not
-    // registered yet; they are recorded in live_.
+    // With `s` (the incremental mode): only pairs that overlap in height at s, and only
+    // families whose id is not live; they are recorded in live_.
     void generate_selected(const DoubleStaircase& ds, const Items& low, const Items& right,
                            std::vector<Family>& out, FamilyChanges* changes = nullptr, const Angle* s = nullptr) {
         if (changes && changes->stats)
@@ -582,42 +641,40 @@ class TypeE {
             for (const Step& R : right.segments) rseg.push_back(right_range(ds, R, *s));
             for (int w : right.vertices) rver.push_back(right_point(ds, w, *s));
         }
-        // Whether to register the pair (a, b) of items with height ranges x and y.
-        auto take = [&](const FamilyAnchor& a, const FamilyAnchor& b, const Range* x, const Range* y) {
-            if (!s) return true;
-            if (!overlap(*x, *y)) return false;
-            if (!live_.insert({a, b}).second) return false;
-            live_by_anchor_[a].push_back({a, b});
-            live_by_anchor_[b].push_back({a, b});
-            return true;
-        };
         const Charts H{P_};
         const int u = u_;
-        const int le = ds.low().left_edge(), de = ds.low().down_edge(), re = ds.right().down_edge(), rle = ds.right().left_edge();
-        // A low oblique segment: its edge and the limits of the corner on it (x right of the
-        // step's upper end, y above its lower end). A right one: y above its lower end a', x
-        // left of its upper end b'.
-        auto low_ok = [H, u, le, de](Step g, int c, const Frac& cx, const Frac& y) {
-            const Frac up_x = g.a >= 0 ? H.X(g.a, c) : H.x_on(le, c, H.Y(u, c));
-            const Frac lo_y = g.b >= 0 ? H.Y(g.b, c) : H.y_on(de, c, H.X(u, c));
-            return std::vector<Poly>{Charts::ge(cx, up_x), Charts::ge(y, lo_y)};
+        const int le = ds.low().left_edge(), re = ds.right().down_edge();
+        constexpr StaircaseSide Lo = StaircaseSide::Low, Ri = StaircaseSide::Right;
+        // The point at height y on the line of edge e lies on e: y between its endpoints' heights.
+        auto on_edge = [H](int e, int c, const Frac& y) {
+            return Charts::ge(y, H.Y(e, c)) * Charts::ge(H.Y(H.P.next(e), c), y);
         };
-        auto right_ok = [H, u, re, rle](Step g, int c, const Frac& cx, const Frac& y) {
-            const Frac lo_y = g.a >= 0 ? H.Y(g.a, c) : H.y_on(rle, c, H.X(u, c));
-            const Frac up_x = g.b >= 0 ? H.X(g.b, c) : H.x_on(re, c, H.Y(u, c));
-            return std::vector<Poly>{Charts::ge(y, lo_y), Charts::ge(up_x, cx)};
-        };
-        auto add = [&](std::vector<int> id, std::function<Frac(int)> B, int el, int er, const Step& L, const Step& R,
-                       std::function<std::vector<Poly>(int)> extra) {
+        auto add = [&](std::vector<int> id, std::vector<FamilyAnchor> anchors, std::function<std::array<Frac, 4>(int)> rect,
+                       std::function<std::vector<Poly>(int)> conditions) {
+            if (s) {
+                if (!live_.emplace(id, anchors).second) return;
+                for (const FamilyAnchor& a : anchors) live_by_anchor_[a].insert(id);
+            }
             Family f;
             f.id = std::move(id);
-            f.anchors = {step_anchor(StaircaseSide::Low, L), step_anchor(StaircaseSide::Right, R)};
-            f.rect = [H, u, B, el, er](int c) {
+            f.anchors = std::move(anchors);
+            f.rect = std::move(rect);
+            f.conditions = std::move(conditions);
+            out.push_back(std::move(f));
+        };
+        // Both corners at height B(c), on el and er.
+        auto edges_family = [&](std::vector<int> id, std::vector<FamilyAnchor> anchors, std::function<Frac(int)> B, int el,
+                                int er, std::function<std::vector<Poly>(int)> extra = {}) {
+            add(std::move(id), std::move(anchors), [H, u, B, el, er](int c) {
                 const Frac y = B(c);
                 return std::array<Frac, 4>{H.x_on(el, c, y), y, H.x_on(er, c, y), H.Y(u, c)};
-            };
-            f.conditions = std::move(extra);
-            out.push_back(f);
+            }, [B, el, er, on_edge, extra](int c) {
+                const Frac y = B(c);
+                std::vector<Poly> g{on_edge(el, c, y), on_edge(er, c, y)};
+                if (extra)
+                    for (Poly& x : extra(c)) g.push_back(std::move(x));
+                return g;
+            });
         };
         auto reflex = [&](int w) { return w >= 0 && P_.is_reflex(w); };
         auto incident = [&](int e, int w) { return w >= 0 && (e == w || e == P_.prev(w)); };
@@ -625,15 +682,8 @@ class TypeE {
             for (size_t ri = 0; ri < right.segments.size(); ++ri) {
                 const Step& L = low.segments[li];
                 const Step& R = right.segments[ri];
-                if (!take(step_anchor(StaircaseSide::Low, L), step_anchor(StaircaseSide::Right, R), s ? &lseg[li] : nullptr,
-                          s ? &rseg[ri] : nullptr))
-                    continue;
+                if (s && !overlap(lseg[li], rseg[ri])) continue;
                 const int el = L.oblique, er = R.oblique;
-                auto both = [H, low_ok, right_ok, L, R, el, er](int c, const Frac& y) {
-                    auto g = low_ok(L, c, H.x_on(el, c, y), y);
-                    for (const Poly& x : right_ok(R, c, H.x_on(er, c, y), y)) g.push_back(x);
-                    return g;
-                };
                 {  // E1: B at the optimum, (k T - c0) / (2k).
                     auto slope = [H](int e, int c) {
                         const LocalLin E1 = local_lin(H.P.vertex(e), c), E2 = local_lin(H.P.vertex(H.P.next(e)), c);
@@ -646,30 +696,30 @@ class TypeE {
                         const Frac kk = k(c);
                         return fdiv(b_detail::frac_sub(fmul(kk, H.Y(u, c)), c0), fmul(Frac{Poly{Rational(2)}, Poly{Rational(1)}}, kk));
                     };
-                    add({51, 0, el, er}, B, el, er, L, R, [B, k, both](int c) {
-                        auto g = both(c, B(c));
+                    edges_family({51, 0, el, er}, {edge_anchor(Lo, el), edge_anchor(Ri, er)}, B, el, er, [k](int c) {
                         const Frac kk = k(c);
-                        g.push_back(kk.N * kk.D);  // k > 0 (a maximum in B)
-                        return g;
+                        return std::vector<Poly>{kk.N * kk.D};  // k > 0 (a maximum in B)
                     });
                 }
                 if (reflex(L.a) && !incident(el, L.a)) {  // E2: the left contact p = L.a
                     const int p = L.a;
-                    auto B = [H, p, el](int c) { return H.y_on(el, c, H.X(p, c)); };
-                    add({52, 0, p, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
+                    edges_family({52, 0, p, el, er}, {{Lo, FamilyAnchor::Kind::StepFrom, p, el}, edge_anchor(Ri, er)},
+                                 [H, p, el](int c) { return H.y_on(el, c, H.X(p, c)); }, el, er);
                 }
                 if (reflex(R.b) && !incident(er, R.b)) {  // E2: the right contact v = R.b
                     const int v = R.b;
-                    auto B = [H, v, er](int c) { return H.y_on(er, c, H.X(v, c)); };
-                    add({52, 1, v, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
+                    edges_family({52, 1, v, el, er}, {edge_anchor(Lo, el), {Ri, FamilyAnchor::Kind::StepTo, v, er}},
+                                 [H, v, er](int c) { return H.y_on(er, c, H.X(v, c)); }, el, er);
                 }
                 if (L.a < 0 && el != le) {  // E3: the left side through eta-bar(u)
-                    auto B = [H, u, el, le](int c) { return H.y_on(el, c, H.x_on(le, c, H.Y(u, c))); };
-                    add({53, 0, le, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
+                    edges_family({53, 0, le, el, er},
+                                 {{Lo, FamilyAnchor::Kind::StepFrom, L.a, el}, foot_anchor(Lo, le), edge_anchor(Ri, er)},
+                                 [H, u, el, le](int c) { return H.y_on(el, c, H.x_on(le, c, H.Y(u, c))); }, el, er);
                 }
                 if (R.b < 0 && er != re) {  // E3: the right side through lambda-bar(u)
-                    auto B = [H, u, er, re](int c) { return H.y_on(er, c, H.x_on(re, c, H.Y(u, c))); };
-                    add({53, 1, re, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
+                    edges_family({53, 1, re, el, er},
+                                 {edge_anchor(Lo, el), {Ri, FamilyAnchor::Kind::StepTo, R.b, er}, foot_anchor(Ri, re)},
+                                 [H, u, er, re](int c) { return H.y_on(er, c, H.x_on(re, c, H.Y(u, c))); }, el, er);
                 }
             }
         // E1 with a corner on a vertex: the bottom side at that vertex's height.
@@ -677,47 +727,47 @@ class TypeE {
             for (size_t ri = 0; ri < right.segments.size(); ++ri) {
                 const int w = low.vertices[wi];
                 const Step& R = right.segments[ri];
-                if (!take(vertex_anchor(StaircaseSide::Low, w), step_anchor(StaircaseSide::Right, R), s ? &lver[wi] : nullptr,
-                          s ? &rseg[ri] : nullptr))
-                    continue;
+                if (s && !overlap(lver[wi], rseg[ri])) continue;
                 const int er = R.oblique;
-                Family f;
-                f.id = {51, 1, w, er};
-                f.anchors = {vertex_anchor(StaircaseSide::Low, w), step_anchor(StaircaseSide::Right, R)};
-                f.rect = [H, u, w, er](int c) {
+                add({51, 1, w, er}, {vertex_anchor(Lo, w), edge_anchor(Ri, er)}, [H, u, w, er](int c) {
                     const Frac y = H.Y(w, c);
                     return std::array<Frac, 4>{H.X(w, c), y, H.x_on(er, c, y), H.Y(u, c)};
-                };
-                f.conditions = [H, w, er, R, right_ok](int c) { return right_ok(R, c, H.x_on(er, c, H.Y(w, c)), H.Y(w, c)); };
-                out.push_back(f);
+                }, [H, w, er, on_edge](int c) { return std::vector<Poly>{on_edge(er, c, H.Y(w, c))}; });
             }
         for (size_t wi = 0; wi < right.vertices.size(); ++wi)
             for (size_t li = 0; li < low.segments.size(); ++li) {
                 const int w = right.vertices[wi];
                 const Step& L = low.segments[li];
-                if (!take(step_anchor(StaircaseSide::Low, L), vertex_anchor(StaircaseSide::Right, w), s ? &lseg[li] : nullptr,
-                          s ? &rver[wi] : nullptr))
-                    continue;
+                if (s && !overlap(lseg[li], rver[wi])) continue;
                 const int el = L.oblique;
-                Family f;
-                f.id = {51, 2, el, w};
-                f.anchors = {step_anchor(StaircaseSide::Low, L), vertex_anchor(StaircaseSide::Right, w)};
-                f.rect = [H, u, w, el](int c) {
+                add({51, 2, el, w}, {edge_anchor(Lo, el), vertex_anchor(Ri, w)}, [H, u, w, el](int c) {
                     const Frac y = H.Y(w, c);
                     return std::array<Frac, 4>{H.x_on(el, c, y), y, H.X(w, c), H.Y(u, c)};
-                };
-                f.conditions = [H, w, el, L, low_ok](int c) { return low_ok(L, c, H.x_on(el, c, H.Y(w, c)), H.Y(w, c)); };
-                out.push_back(f);
+                }, [H, w, el, on_edge](int c) { return std::vector<Poly>{on_edge(el, c, H.Y(w, c))}; });
             }
     }
 
+    // The current items of the changed steps, and the vertices that joined, after updating
+    // present_; anchors that no step provides any more are invalidated.
     Items changed_items(const MaintainedStaircase& S, StaircaseSide side, const StaircaseChanges& log,
                         FamilyChanges& changes) {
         Items found;
-        for (int a : log.step_starts) {
-            changes.invalidated.push_back({side, FamilyAnchor::Kind::Step, a});
-            if (auto st = S.step_starting_at(a); st && st->oblique >= 0) found.segments.push_back(*st);
+        std::vector<FamilyAnchor> gone, came;
+        for (const Step& st : S.removed_steps()) keys(side, st, gone);
+        for (const Step& st : S.added_steps()) keys(side, st, came);
+        for (const FamilyAnchor& k : gone) --present_[k];
+        for (const FamilyAnchor& k : came) ++present_[k];
+        for (const FamilyAnchor& k : gone) {
+            const auto it = present_.find(k);
+            if (it == present_.end()) continue;  // already invalidated
+            if (it->second < 0) throw std::logic_error("TypeE: a removed step was not on the staircase");
+            if (it->second == 0) {
+                changes.invalidated.push_back(k);
+                present_.erase(it);
+            }
         }
+        for (int a : log.step_starts)
+            if (auto st = S.step_starting_at(a); st && st->oblique >= 0) found.segments.push_back(*st);
         for (const auto& [w, change] : log.vertex_changes) {
             if (change == 0) continue;
             changes.invalidated.push_back(vertex_anchor(side, w));
@@ -726,51 +776,51 @@ class TypeE {
         return found;
     }
 
+    // Live ids with an invalidated anchor (from index `from` of changes.invalidated) are no
+    // longer live; the engine drops their families.
+    void drop_live(FamilyChanges& changes, size_t from) {
+        for (size_t i = from; i < changes.invalidated.size(); ++i) {
+            const auto it = live_by_anchor_.find(changes.invalidated[i]);
+            if (it == live_by_anchor_.end()) continue;
+            const std::set<std::vector<int>> ids = std::move(it->second);
+            live_by_anchor_.erase(it);
+            for (const auto& id : ids) {
+                const auto jt = live_.find(id);
+                if (jt == live_.end()) continue;
+                for (const FamilyAnchor& b : jt->second)
+                    if (const auto kt = live_by_anchor_.find(b); kt != live_by_anchor_.end()) {
+                        kt->second.erase(id);
+                        if (kt->second.empty()) live_by_anchor_.erase(kt);
+                    }
+                live_.erase(jt);
+                ++changes.live_dropped;
+            }
+        }
+    }
+
     void update(const DoubleStaircase& ds, const Angle& sample, FamilyChanges& changes) {
         const Angle* s = filtered_ ? &sample : nullptr;
         const StaircaseChanges low(ds.low()), right(ds.right());
         const size_t invalidated_before = changes.invalidated.size();
-        const Items fresh_low = changed_items(ds.low(), StaircaseSide::Low, low, changes);
-        const Items fresh_right = changed_items(ds.right(), StaircaseSide::Right, right, changes);
-        if (s && changes.invalidated.size() > invalidated_before) {  // the engine drops their families
-            const std::set<FamilyAnchor> gone(changes.invalidated.begin() + static_cast<long>(invalidated_before),
-                                              changes.invalidated.end());
-            for (const FamilyAnchor& a : gone) {
-                const auto it = live_by_anchor_.find(a);
-                if (it == live_by_anchor_.end()) continue;
-                for (const AnchorPair& pr : it->second) {
-                    if (!live_.erase(pr)) continue;  // already dropped through its other item
-                    ++changes.live_dropped;
-                    // FamilyAnchor has operator< only.
-                    auto same = [](const FamilyAnchor& x, const FamilyAnchor& y) { return !(x < y) && !(y < x); };
-                    const FamilyAnchor& other = same(pr.first, a) ? pr.second : pr.first;
-                    if (const auto jt = live_by_anchor_.find(other); jt != live_by_anchor_.end() && !gone.count(other)) {
-                        auto& v = jt->second;
-                        v.erase(std::remove_if(v.begin(), v.end(), [&](const AnchorPair& x) {
-                                    return same(x.first, pr.first) && same(x.second, pr.second);
-                                }), v.end());
-                        if (v.empty()) live_by_anchor_.erase(jt);
-                    }
-                }
-                live_by_anchor_.erase(it);
-            }
+        Items fresh_low = changed_items(ds.low(), StaircaseSide::Low, low, changes);
+        Items fresh_right = changed_items(ds.right(), StaircaseSide::Right, right, changes);
+        // A foot moved to another edge (a ray event): E3 at that foot changes, with its step.
+        if (const int le = ds.low().left_edge(); le != le_) {
+            changes.invalidated.push_back(foot_anchor(StaircaseSide::Low, le_));
+            le_ = le;
+            if (auto st = ds.low().step_starting_at(Step::left_foot); st && st->oblique >= 0) fresh_low.segments.push_back(*st);
         }
+        if (const int re = ds.right().down_edge(); re != re_) {
+            changes.invalidated.push_back(foot_anchor(StaircaseSide::Right, re_));
+            re_ = re;
+            if (auto st = ds.right().step_ending_at(Step::down_foot); st && st->oblique >= 0) fresh_right.segments.push_back(*st);
+        }
+        if (s) drop_live(changes, invalidated_before);
         const size_t start = changes.families.size();
         if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right(), &changes), changes.families, &changes, s);
         changes.count_generated(LowStep, start);
         const size_t after_low = changes.families.size();
-        if (!fresh_right.empty()) {
-            auto unchanged_low = items(ds.low(), &changes);
-            auto& segments = unchanged_low.segments;
-            auto& vertices = unchanged_low.vertices;
-            segments.erase(std::remove_if(segments.begin(), segments.end(), [&](const Step& step) {
-                return low.step_starts.count(step.a) != 0;
-            }), segments.end());
-            vertices.erase(std::remove_if(vertices.begin(), vertices.end(), [&](int w) {
-                return low.vertex_changed(w);
-            }), vertices.end());
-            generate_selected(ds, unchanged_low, fresh_right, changes.families, &changes, s);
-        }
+        if (!fresh_right.empty()) generate_selected(ds, items(ds.low(), &changes), fresh_right, changes.families, &changes, s);
         changes.count_generated(RightStep, after_low);
         if (!s) return;
         // Cross alignments: pairs of items at the two aligned vertices may start to overlap.
@@ -793,9 +843,12 @@ class TypeE {
     const prs::SimplePolygon& P_;
     int u_;
     bool filtered_;
-    std::set<AnchorPair> live_;
-    std::map<FamilyAnchor, std::vector<AnchorPair>> live_by_anchor_;  // live_, by item
+    int le_ = -1, re_ = -1;  // the feet's edges at the last update (incremental mode)
+    std::map<FamilyAnchor, int> present_;  // Edge, StepFrom and StepTo: how many steps provide it
+    std::map<std::vector<int>, std::vector<FamilyAnchor>> live_;  // live ids, with their anchors
+    std::map<FamilyAnchor, std::set<std::vector<int>>> live_by_anchor_;
     std::optional<FamilyEngine> E_;  // empty for a type constructed with DeferredFamilies
+    std::vector<LocalMaxF> out_;
 };
 
 }  // namespace choi

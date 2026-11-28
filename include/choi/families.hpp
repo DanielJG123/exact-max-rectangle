@@ -127,14 +127,21 @@ inline Frac reduced(const Frac& f) {
 
 enum class StaircaseSide { Low, Right };
 
+// What a family depends on. Step, Vertex and LastStep: a step (by its starting endpoint), an
+// extremal vertex, the last step. Edge, StepFrom and StepTo (type E, issue #2): an oblique
+// edge of the staircase (index), or a step with that oblique edge (edge) starting at, or
+// ending at, a given endpoint (index); invalidated only when no step of the staircase has
+// that property any more, so a step change that keeps the edge (and the endpoint) keeps them.
+// FootEdge: the edge (index) holding a foot of the staircase.
 struct FamilyAnchor {
-    enum class Kind { Step, Vertex, LastStep };
+    enum class Kind { Step, Vertex, LastStep, Edge, StepFrom, StepTo, FootEdge };
     StaircaseSide side;
     Kind kind;
-    int index;  // step's starting endpoint, or polygon vertex
+    int index;  // step's starting endpoint, polygon vertex, or edge (Kind::Edge)
+    int edge = -1;  // the oblique edge, for StepFrom and StepTo
 
     bool operator<(const FamilyAnchor& other) const {
-        return std::tie(side, kind, index) < std::tie(other.side, other.kind, other.index);
+        return std::tie(side, kind, index, edge) < std::tie(other.side, other.kind, other.index, other.edge);
     }
 };
 

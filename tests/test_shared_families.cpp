@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
                 const choi::TypeD D(M, u);
                 check(same_lists(D.maxima(), outs[2], same_f), where + ": D differs");
                 const choi::TypeE E(M, u);
-                check(same_lists(E.maxima(), outs[3], same_f), where + ": E differs");
+                check(same_lists(E.maxima(), e.accept(M, outs[3]), same_f), where + ": E differs");
                 maxima += static_cast<long>(outs[0].size() + outs[1].size() + outs[2].size() + outs[3].size());
             }
         }

@@ -439,7 +439,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
                 offer_all("C", c.accept(M, outs[1]));
                 if (!mirror) {
                     offer_all("D", outs[2]);
-                    offer_all("E", outs[3]);
+                    offer_all("E", e.accept(M, outs[3]));
                 }
                 break;
             }
