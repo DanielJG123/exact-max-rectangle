@@ -70,6 +70,7 @@ class MaintainedStaircase {
         long oblique_corrected = 0;  // a rule's oblique edge that is not there just after the event
         long hinge_ray_outside = 0;  // a hinge query whose ray leaves P at once (coincident events only)
         long coincident = 0;         // candidates popped at the orientation of a change already made
+        long rebuilt = 0;            // staircases rebuilt at degenerate ray events (issue #3; 0 in general position)
     };
 
     // The orientations (start, end) over which S_theta(u) is defined.
@@ -167,7 +168,8 @@ class MaintainedStaircase {
                 changed = handle_step_event(e.owner, e.c);
                 if (!changed) schedule(e.owner, &e.c);
             } else {
-                changed = handle_ray_event(e.c);
+                // After a rebuild at this angle (issue #3), its other ray candidates are in it.
+                changed = has_rebuilt_ && rebuilt_at_ == now_ ? false : handle_ray_event(e.c);
                 schedule_ray(e.c.src, &e.c);
             }
         } catch (const std::domain_error& err) {
@@ -750,7 +752,7 @@ class MaintainedStaircase {
                 }
                 return true;
             }
-            if (q != P_.next(le_)) unexpected("eta(u) meets a vertex that is neither the first tip nor the foot's edge end");
+            if (q != P_.next(le_)) return rebuild_after_now();  // collinear vertices on the ray (issue #3)
             if (down) {  // the foot passes onto the next edge
                 le_ = q;
                 refresh(x);
@@ -770,7 +772,7 @@ class MaintainedStaircase {
                 ++stats_.delta_edge;
             } else {  // the ray passes q: q becomes a tip, the foot jumps farther
                 const int ne = M_.edge_behind(u_, q);
-                if (ne < 0) unexpected("no edge behind q in V(u)");
+                if (ne < 0) return rebuild_after_now();  // a vertex behind q on the ray (issue #3)
                 de_ = ne;
                 replace({x}, {Step{x->a, q, x->o}, Step{q, D, down_right_after(ne) ? ne : -1}});
                 ++stats_.delta_farther;
@@ -782,7 +784,7 @@ class MaintainedStaircase {
         // the new foot is below q and q is added as a tip with the step (q, delta-bar(u))
         // along the edge; if it rises, q stays off the staircase and one step remains.
         const LocalValue Q = position(q);
-        if (!(sgn(Q.y - position(D).y) > 0)) unexpected("delta(u) meets a vertex beyond its foot");
+        if (!(sgn(Q.y - position(D).y) > 0)) return rebuild_after_now();  // collinear vertices on the ray (issue #3)
         auto it = T_.lower_bound(HeightQuery{Q.y});
         if (it == T_.end()) unexpected("no step at the height of q");
         Node* y = *it;
@@ -797,6 +799,26 @@ class MaintainedStaircase {
             replace(old, {Step{y->a, D, o}});
         }
         ++stats_.delta_nearer;
+        return true;
+    }
+
+    // Issue #3: a ray event whose local update meets several vertices on the ray at once
+    // (collinear input; unreachable in general position) rebuilds the staircase just after now
+    // from scratch, as the constructor does at the start: the infinitesimal after the
+    // event's (rational) angle resolves the coincidence. O(n), at such events only. The other
+    // ray candidates at this angle are then skipped (the rebuilt staircase includes them).
+    bool rebuild_after_now() {
+        if (!now_.t.is_rational()) unexpected("a degenerate ray event at an irrational angle");
+        const auto S = staircase(P_, M_.V(u_), u_, now_.quadrant(), Infinitesimal::after(now_.t.rational_value()));
+        le_ = S.left_edge;
+        de_ = S.down_edge;
+        std::vector<Step> fresh;
+        for (const auto& st : S.steps) fresh.push_back({st.a, st.b, st.oblique});
+        const std::vector<Node*> old(T_.begin(), T_.end());
+        replace(old, fresh);
+        ++stats_.rebuilt;
+        rebuilt_at_ = now_;
+        has_rebuilt_ = true;
         return true;
     }
 
@@ -871,6 +893,8 @@ class MaintainedStaircase {
     std::vector<Step> removed_, added_;  // change log for clients (cleared by them)
     int last_src_ = 0;  // source of the last change
     bool started_ = false;  // the initial staircase is built
+    Angle rebuilt_at_;      // the last rebuild (issue #3), if has_rebuilt_
+    bool has_rebuilt_ = false;
     long same_angle_ = 0;   // candidates popped at the current orientation so far
     std::vector<int> ext_count_;  // steps having each vertex as an end
     std::vector<Node*> starts_, ends_;
