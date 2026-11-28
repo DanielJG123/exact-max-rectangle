@@ -160,21 +160,33 @@ ThreadSanitizer is not available with MinGW, so race checks need a Linux build (
 results are stored under their serial index, and the reduction takes the largest area, then
 the smallest index. The output is identical to the serial run.
 
-**`largest`** (pruned): the area is exact and identical in every run. Choosing which rectangle
-to return among equal-area ones needs a rule, and the current pruning does not keep ties:
-- **The problem:** F's `too_small` and the maxima filters of the families and B1 drop a
+**`largest`** (pruned): the area is exact and identical in every run. Equal-area rectangles
+(exact ties) are handled by returning them all, in a canonical order:
+- **The current problem:** F's `too_small` and the maxima filters of the families and B1 drop a
   candidate whose area does not *exceed* the incumbent. So an equal-area candidate found later
   is dropped. Serially that means "first found wins"; in parallel, "first" depends on timing.
-- **For a deterministic rectangle:** prune only strictly smaller areas and keep equal ones.
-  Offer every surviving equal-area candidate with its serial index, and reduce by area, then
-  index. The extra work stays small, because only exact ties survive.
-- **If any largest rectangle will do:** keep the current strict filter, and document that the
-  rectangle (not the area) may differ between runs with threads.
+- **The rule (decided 2026-11-28):**
+  - Prune only strictly smaller areas, so every candidate equal to the best survives. Only
+    exact ties survive, so the extra work is small.
+  - Collect the distinct optimal rectangles, deduplicated by exact geometry (the same four
+    corners), not by type or contact set. The same rectangle is often reported several times:
+    by several types at a breaking configuration, by the four labellings of an F2, and by the
+    mirror pass.
+  - Sort them in a canonical order: by exact orientation, then by exact corners.
+  - API: `largest(P)` returns the first in that order (the default). An option, or a separate
+    `largest_all(P)`, returns all of them.
+- **Why this rule:** the result is the same with any thread count, and no arbitrary or
+  geometric preference is imposed on the user. A preference such as "squarer first" could
+  later become the sort key without changing the contract.
+- **Caveat to document:** "all" means all reported optimal configurations. If an optimal
+  rectangle could slide without changing its area (excluded by the paper's assumption A5, but
+  possible in degenerate inputs), the solver returns the configurations at the ends of the
+  slide, not every position in between.
 
 Tests:
 - 1 thread and 4 or more threads give identical `experiment_largest` output for
-  `largest_rectangles_by_type`. For `largest` they give identical areas, and identical
-  rectangles if the deterministic rule is chosen;
+  `largest_rectangles_by_type`. For `largest` they give the identical rectangle, and the
+  identical canonically ordered list of all optima;
 - `CHOI_LARGEST_MODE=check` (pruned against full) under threads;
 - a stress run repeating one polygon many times with many threads;
 - a Linux ThreadSanitizer build.
@@ -196,8 +208,10 @@ Each step ends with the tests of section 7.
    - B3 per pair;
    - F's evaluation, from one sorted list;
    - F's phases 1 to 3, if they still matter.
-5. **Ties:** decide between the deterministic rule and "any largest rectangle" (section 7),
-   and test the choice.
+5. **Ties (section 7):** keep equal-area candidates, deduplicate optima by exact corners, and
+   sort them canonically. `largest(P)` returns the first, and the all-optima option returns
+   all of them. This needs no threads, so it can be done serially before step 4. Test it on
+   symmetric polygons, which have exact ties, with 1 and with 4 or more threads.
 6. **Benchmark:** `--threads` in `choi_benchmark`, with 1, 2, 4 and 8 threads on the star
    families and the corpus, using repeats and medians. Report `largest` and
    `largest_rectangles_by_type` separately.
