@@ -60,7 +60,12 @@ Status and limits:
   above the paper's (spec/03 3.16, 3.18).
 - No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
   contact conditions exclude them, but that is not proved (spec/03 3.19).
-- Input must be in general position: polygons with three collinear vertices are rejected.
+- Input must be in general position: no three vertices collinear. Every entry point checks
+  this first and throws `choi::GeneralPositionError`, naming a collinear triple
+  (`include/choi/general_position.hpp`). Vertices that only lie on the segment between their
+  neighbours can be removed with `choi::without_straight_angles(ring)`, which leaves the
+  polygon, and so its largest rectangle, unchanged. Other collinear vertices (for example
+  several corners of a floor plan on one wall line) are not supported (spec/03 3.27).
 
 ## Using it
 
