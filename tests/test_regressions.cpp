@@ -250,6 +250,19 @@ int main() {
         else
             check(false, "issue #45: B3 at top 2 throws");
     }
+    // Issue #3: with collinear vertices (three on y = 1, an edge on x = 0), type D reported a
+    // rectangle outside P (area 18.6); candidates are now checked exactly, and the answer is the
+    // perturbation limit's 16.68 (type C).
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
+        const choi::AllowCollinearScope allow;
+        std::optional<choi::Rectangle> r, f;
+        if (no_throw([&] { r = choi::largest_rectangle(P); f = choi::largest(P, nullptr, 2); }, "issue #3 lattice 26"))
+            check(r && f && std::abs(r->area.approx() - 16.68) < 1e-9 && r->area == f->area,
+                  "issue #3: lattice 26's largest rectangle is not 16.68 in both solvers");
+        else
+            check(false, "issue #3: lattice 26 throws");
+    }
     // Review 4: the angle of a rectangle far from the origin.
     {
         choi::Rectangle r;
