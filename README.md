@@ -122,8 +122,10 @@ shell:
 Notes:
 - Keep `/c/msys64/mingw64/bin` on `PATH` when running the binaries too. Without it they
   load the wrong runtime DLLs and die at start with status 0xc0000139.
-- Build with `-j1` when memory is short. Each test is one large, template-heavy
-  translation unit, and other jobs may be running tests at the same time.
+- Each test is one large, template-heavy translation unit: compiling one takes about 3 GB of
+  memory, so choose `-j` by memory (`-j1` when it is short). `-DCHOI_FAST_TESTS=ON` compiles
+  the suite at `-O1`, about a third faster to build and at most a few percent slower to run;
+  the experiments and the benchmark keep the build type's flags.
 - `-DCHOI_BUILD_TESTS=OFF` builds only the header library target `choi::choi`.
 
 **Linux or macOS.** Not tested here. With GMP and FLINT 3 from the system package
@@ -131,11 +133,15 @@ manager, the same `cmake` and `ninja` commands should work without the prefix pa
 
 ## Running the tests
 
-    ctest --test-dir build --output-on-failure -j1
+    ctest --test-dir build --output-on-failure -j 12
 
-The suite has 18 targets and runs them with modest default sizes. Run it serially: some
-targets take minutes, and the last full serial run took about 10 minutes. Timings vary a
-lot between machines and sessions (spec/03 3.17).
+The suite has 23 test programs, registered as 36 ctest entries: the heaviest run one entry
+per polygon, the same checks as one run, so that `-j` spreads them over the cores. Running a
+test takes little memory (under 200 MB), so use about as many jobs as the machine has
+threads. On the development laptop (i7-1280P) the whole suite takes about 3.3 minutes with
+`-j 12`, against about 12 minutes serially. `ctest --test-dir build -L quick` runs the quick
+tier (a few seconds per test) while editing. Timings vary a lot between machines and
+sessions (spec/03 3.17, 3.28).
 
 Each test can also be run directly with larger sizes. The first argument is usually the
 number of polygons:
@@ -147,9 +153,10 @@ number of polygons:
 A test prints its counts and ends with a line `<name>: N checks, M failures`; the exit
 status is nonzero on any failure.
 
-Separate experiment targets, not in the suite: `experiment_largest`,
-`experiment_largest_f`, `experiment_assembly` (per-type profiles),
-`experiment_staircase_traversal` and `experiment_staircase_witness`.
+Experiments, the benchmark and the references beyond the suite (`experiment_largest`,
+`experiment_largest_f`, `experiment_assembly`, `choi_benchmark`, `test_cde_vs_reference`
+and others) are not in the default build: build them with
+`cmake --build build --target experiments`, or one by name.
 
 ## Comparing with an independent solver
 
@@ -157,7 +164,8 @@ The results were also checked against ProjectMIR, an earlier exact solver for th
 problem by the same author, built on different methods (not public). Its runs recorded
 the largest rectangle (area as a double, and its type) for each polygon of a test corpus.
 `tools/compare_projectmir_results.py` compares those records with `experiment_largest`,
-given the corpus file (`corpus.json`) and the recorded runs (`combined.jsonl`):
+given the corpus file (`corpus.json`) and the recorded runs (`combined.jsonl`), after
+`cmake --build build --target experiment_largest`:
 
     python tools/compare_projectmir_results.py rings corpus.json > rings.txt
     build/experiment_largest rings.txt > ours.txt
@@ -174,7 +182,8 @@ other 23 all agree, including all five type F optima.
 ## Benchmarking
 
 `choi_benchmark` times the library's own entry point per type on a rings file, and
-`tools/benchmark.py` generates polygons, runs it, and summarises (see its docstring):
+`tools/benchmark.py` generates polygons, runs it, and summarises (see its docstring). Build it
+first with `cmake --build build --target choi_benchmark`:
 
     python tools/benchmark.py rings --family star --sizes 8 16 32 --seeds 3 > rings.txt
     python tools/benchmark.py run build/choi_benchmark rings.txt --repeats 3 > results.csv

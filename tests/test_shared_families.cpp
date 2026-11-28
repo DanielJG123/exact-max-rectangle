@@ -30,8 +30,10 @@ static bool same_f(const choi::LocalMaxF& x, const choi::LocalMaxF& y) {
 
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 6;
+    const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // the suite runs one per entry
     long tops = 0, maxima = 0, b1_maxima = 0;
     for (int s = 0; s < polygons; ++s) {
+        if (only_polygon >= 0 && s != only_polygon) continue;
         const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : choi_test::notched(1 + (s / 3) % 2, 200 + s);
         const prs::SimplePolygon P(ring);
         const choi::Mirror Mi(P);
