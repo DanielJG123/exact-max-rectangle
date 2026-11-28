@@ -20,11 +20,16 @@
 //   test_cde_vs_reference [polygons, default 3] [only polygon, -1 for all] [type_cd]
 // With "type_cd", the polygons are test_type_cd's (spiky stars and notched polygons).
 #include "choi/mirror.hpp"
+#include "choi/type_b.hpp"
+#include "choi/type_b3.hpp"
 #include "choi/type_cd.hpp"
+#include "choi/type_f.hpp"
 #include "pattern_reference.hpp"
+#include "rect_signature.hpp"
 #include "polygons.hpp"
 #include "notched_ring.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <map>
@@ -57,55 +62,20 @@ using choi_test::notched;
 
 // Signature items: vertex w strictly inside a side -> w; a corner at vertex w -> 1000 + w;
 // a corner in the relative interior of edge e -> 2000 + e.
-using Sig = std::vector<int>;
-static std::string show_sig(const Sig& s) {
-    std::string out;
-    for (int x : s) {
-        if (!out.empty()) out += " ";
-        out += x >= 2000 ? "e" + std::to_string(x - 2000) : x >= 1000 ? "c" + std::to_string(x - 1000) : "v" + std::to_string(x);
-    }
-    return out;
-}
-
-// box: left, bottom, right, top at chart q, t.
-static Sig signature(const prs::SimplePolygon& P, int q, const RealRoot& t, const std::array<FieldValue, 4>& box) {
-    const FieldValue &L = box[0], &B = box[1], &R = box[2], &T = box[3];
-    const int n = P.size();
-    std::vector<std::pair<FieldValue, FieldValue>> V;
-    for (int w = 0; w < n; ++w) {
-        const auto l = choi::local_lin(P.vertex(w), q);
-        V.emplace_back(choi::value_at(l.X, t), choi::value_at(l.Y, t));
-    }
-    Sig s;
-    for (int w = 0; w < n; ++w) {
-        const auto& [X, Y] = V[static_cast<size_t>(w)];
-        const bool onL = sgn(X - L) == 0, onR = sgn(X - R) == 0, onB = sgn(Y - B) == 0, onT = sgn(Y - T) == 0;
-        const bool inx = sgn(X - L) > 0 && sgn(X - R) < 0, iny = sgn(Y - B) > 0 && sgn(Y - T) < 0;
-        if (((onT || onB) && inx) || ((onL || onR) && iny)) s.push_back(w);
-        if ((onL || onR) && (onT || onB)) s.push_back(1000 + w);
-    }
-    const std::pair<const FieldValue*, const FieldValue*> corners[4] = {{&L, &T}, {&R, &T}, {&R, &B}, {&L, &B}};
-    for (int e = 0; e < n; ++e) {
-        const auto& a = V[static_cast<size_t>(e)];
-        const auto& b = V[static_cast<size_t>(P.next(e))];
-        for (const auto& [cx, cy] : corners) {
-            const FieldValue dx = b.first - a.first, dy = b.second - a.second;
-            if (sgn(dx * (*cy - a.second) - dy * (*cx - a.first)) != 0) continue;
-            if (sgn((*cx - a.first) * dx + (*cy - a.second) * dy) > 0 && sgn((*cx - b.first) * dx + (*cy - b.second) * dy) < 0)
-                s.push_back(2000 + e);
-        }
-    }
-    std::sort(s.begin(), s.end());
-    s.erase(std::unique(s.begin(), s.end()), s.end());
-    return s;
-}
+using choi_test::Sig;
+using choi_test::own_of;
+using choi_test::show_sig;
+using choi_test::signature;
 
 struct Rect {
     Sig sig, own;  // own: the determining set's contacts (reference only)
     RealRoot t, area;
     bool endpoint;
     std::string how;
+    int q = 0;                         // chart (reference only)
+    std::array<FieldValue, 4> box{};   // left, bottom, right, top (reference only)
 };
+
 static bool key_less(const Rect& a, const Rect& b) {
     if (a.sig != b.sig) return a.sig < b.sig;
     return a.t < b.t;
@@ -135,7 +105,7 @@ int main(int argc, char** argv) {
     const bool type_cd_polygons = argc > 3 && std::string(argv[3]) == "type_cd";
     const std::set<std::string> cde{"C1", "C2", "C3", "D1", "D2", "E1", "E2", "E3"};
     const auto t0 = std::chrono::steady_clock::now();
-    long matched = 0, prod_ends_only = 0, handovers = 0, misses = 0, ref_total = 0, prod_total = 0;
+    long matched = 0, prod_ends_only = 0, handovers = 0, verified = 0, misses = 0, ref_total = 0, prod_total = 0;
     std::map<std::string, long> matched_by;  // "production type / reference subtype"
     for (int s = 0; s < polygons; ++s) {
         if (only_polygon >= 0 && s != only_polygon) continue;
@@ -175,18 +145,8 @@ int main(int argc, char** argv) {
                             const auto rc = ref.rectangle(Z, q);
                             const std::array<FieldValue, 4> box{choi::value_at(rc.S[pref::L], m.th.t), choi::value_at(rc.S[pref::B], m.th.t),
                                                                 choi::value_at(rc.S[pref::R], m.th.t), choi::value_at(rc.S[pref::T], m.th.t)};
-                            Rect r{signature(P, q, m.th.t, box), {}, m.th.t, m.area, m.endpoint,
-                                   pl.str() + " top " + std::to_string(u)};
-                            for (int w : Z.sc)
-                                if (w >= 0) r.own.push_back(w);
-                            for (int c = 0; c < 4; ++c) {
-                                if (Z.cc[c] < 0) continue;
-                                if (Z.shape >= 0 && Z.shape / 2 == c)
-                                    r.own.push_back(1000 + (Z.shape % 2 == 0 ? Z.cc[c] : P.next(Z.cc[c])));
-                                else
-                                    r.own.push_back(2000 + Z.cc[c]);
-                            }
-                            std::sort(r.own.begin(), r.own.end());
+                            Rect r{signature(P, q, m.th.t, box), own_of(P, Z), m.th.t, m.area, m.endpoint,
+                                   pl.str() + " top " + std::to_string(u), q, box};
                             if (!has_range) ref_tops_without_range.insert(u);
                             R.push_back(std::move(r));
                         }
@@ -231,6 +191,57 @@ int main(int argc, char** argv) {
         collect(P, nullptr, false);
         const choi::Mirror Mi(P);
         collect(Mi.polygon(), &Mi, true);
+        // Production B1, B2, B3 (on P and on its mirror image) and F, for the hand-over checks
+        // (issue #44), as (signature, t) in P's numbering.
+        choi_test::Reported QB;
+        for (int pass = 0; pass < 2; ++pass) {
+            const prs::SimplePolygon& Pq = pass == 0 ? P : Mi.polygon();
+            const choi::Mirror* Mp = pass == 0 ? nullptr : &Mi;
+            auto add = [&](int q, const RealRoot& t0, const std::array<FieldValue, 4>& box) {
+                Sig sg = signature(Pq, q, t0, box);
+                RealRoot t = t0;
+                if (Mp) {
+                    for (int& x : sg)
+                        x = x >= 2000 ? 2000 + Mp->edge_to_original(x - 2000)
+                            : x >= 1000 ? 1000 + Mp->vertex_to_original(x - 1000)
+                                        : Mp->vertex_to_original(x);
+                    std::sort(sg.begin(), sg.end());
+                    t = choi::Mirror::t_to_original(t);
+                }
+                QB.insert({sg, t});
+            };
+            const choi::EventMap M(Pq);
+            for (int u = 0; u < Pq.size(); ++u) {
+                if (!Pq.is_reflex(u) || !choi::DoubleStaircase::tangent_range(Pq, u)) continue;
+                auto take = [&](const auto& ms) {
+                    for (const auto& m : ms) add(((m.th.quadrant() % 4) + 4) % 4, m.th.t, m.box);
+                };
+                try {
+                    take(choi::TypeB1(M, u).maxima());
+                    take(choi::TypeB2(M, u).maxima());
+                    take(choi::TypeB3(M, u).maxima());
+                } catch (const std::exception& e) {
+                    check(false, name + " u " + std::to_string(u) + " (B): " + e.what());
+                }
+            }
+            if (pass == 0) {
+                const prs::RayShooter shooter(P.vertices());
+                choi::TypeF F(shooter);
+                for (const auto& c : F.run()) {
+                    const int q = ((c.th.quadrant() % 4) + 4) % 4;
+                    const auto& r = F.rect(c.Z, q);
+                    bool defined = true;
+                    for (const auto* f : {&r.L, &r.B, &r.R, &r.T}) defined = defined && choi::sign_at(f->D, c.th.t) != 0;
+                    if (defined)
+                        add(q, c.th.t, {choi::value_at(r.L, c.th.t), choi::value_at(r.B, c.th.t), choi::value_at(r.R, c.th.t),
+                                        choi::value_at(r.T, c.th.t)});
+                }
+            }
+        }
+        // A hand-over is checked (issue #44): another production type reports the rectangle,
+        // or a determining set (any reference subtype) holding it is feasible next to it with
+        // the area growing away from it, so it is not a local maximum over P's rectangles.
+        auto explain = [&](const Rect& x) { return choi_test::explain_end(P, ref, QB, x.sig, x.q, x.t, x.box, cde); };
         // Compare.
         auto dedup = [](std::vector<Rect>& v) {
             std::stable_sort(v.begin(), v.end(), key_less);
@@ -264,7 +275,12 @@ int main(int argc, char** argv) {
                 std::set_difference(x.sig.begin(), x.sig.end(), x.own.begin(), x.own.end(), std::back_inserter(extra));
                 if (x.endpoint && !extra.empty()) {
                     ++handovers;
-                    std::cout << name << ": hand-over " << show(x) << ", extra contacts " << show_sig(extra) << "\n";
+                    const std::string why = explain(x);
+                    const bool ok = !why.empty() && why.find("NOT") == std::string::npos;
+                    verified += ok;
+                    std::cout << name << ": hand-over " << show(x) << ", extra contacts " << show_sig(extra) << ": "
+                              << (why.empty() ? "UNEXPLAINED" : why) << "\n";
+                    check(ok, name + ": hand-over not verified " + show(x));
                 } else {
                     ++misses;
                     check(false, name + ": reference maximum not found " + show(x) + (extra.empty() ? "" : ", extra contacts " + show_sig(extra)));
@@ -279,7 +295,8 @@ int main(int argc, char** argv) {
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "reference maxima " << ref_total << ", production maxima " << prod_total << " (distinct rectangles): matched " << matched
-              << ", reference hand-over ends " << handovers << ", production ends not in the reference " << prod_ends_only
+              << ", reference hand-over ends " << handovers << " (" << verified << " verified)"
+              << ", production ends not in the reference " << prod_ends_only
               << ", real misses " << misses << "; " << secs << " s\n";
     std::cout << "matched by production family:";
     for (const auto& [k, v] : matched_by) std::cout << " " << k << " " << v << ";";

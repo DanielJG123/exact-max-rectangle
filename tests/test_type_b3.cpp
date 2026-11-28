@@ -17,10 +17,17 @@
 //   corner end), and interior maxima of an endpoint shape where the clamped function uses
 //   another piece (the corner can slide along e and enlarge the rectangle);
 // - everything reported must be in the reference, except corner ends, which are checked to
-//   be feasible rectangles (by the solver's ray shots) with the reference's exact area.
+//   be feasible rectangles (by the solver's ray shots) with the reference's exact area;
+// - every reference end and endpoint-shape maximum not reported is explained (issue #44):
+//   reported by another production type (B1, B2, C, D, E), or shown by the pattern reference
+//   not to be a local maximum over P's rectangles (rect_signature.hpp, explain_end).
 #include "b_reference.hpp"
 #include "choi/mirror.hpp"
+#include "choi/type_b.hpp"
 #include "choi/type_b3.hpp"
+#include "choi/type_cd.hpp"
+#include "choi/type_f.hpp"
+#include "rect_signature.hpp"
 #include "polygons.hpp"
 #include "notched_ring.hpp"
 
@@ -28,6 +35,7 @@
 #include <chrono>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <random>
 
 using choi::Angle;
@@ -52,6 +60,11 @@ struct Rect {
     RealRoot t, area;
     bool endpoint, required;
     std::string how;
+    // Reference rectangles, in their pass's polygon (for explain_end): pass, chart, t, box, signature.
+    int pass = 0, q = 0;
+    RealRoot tn;
+    std::array<FieldValue, 4> box{};
+    choi_test::Sig sig;
 };
 static auto key(const Rect& x) { return std::tie(x.sc, x.edge, x.corner); }
 static bool less_rect(const Rect& x, const Rect& y) {
@@ -62,7 +75,7 @@ static bool same_rect(const Rect& x, const Rect& y) { return !less_rect(x, y) &&
 static Rect make(std::array<int, 2> sc, int edge, int corner, const RealRoot& t, const RealRoot& area, bool endpoint,
                  bool required, std::string how) {
     std::sort(sc.begin(), sc.end());
-    return {sc, edge, corner, t, area, endpoint, required, std::move(how)};
+    return {sc, edge, corner, t, area, endpoint, required, std::move(how), 0, 0, RealRoot(), {}, {}};
 }
 static std::string show(const Rect& x) {
     return "{sc " + std::to_string(x.sc[0]) + " " + std::to_string(x.sc[1]) + ", e " + std::to_string(x.edge) + ", corner " +
@@ -91,7 +104,7 @@ int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
     const auto t0 = std::chrono::steady_clock::now();
     long rotations = 0, matched = 0, ref_total = 0, ref_required = 0, required = 0, missed = 0, ends_not_found = 0, slid = 0,
-         corner_ends = 0, ends_matched = 0;
+         corner_ends = 0, ends_matched = 0, explained = 0;
     choi::TypeB3::Stats stats;
     for (int s = 0; s < polygons; ++s) {
         const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : notched(1 + (s / 3) % 2, 200 + s);
@@ -114,8 +127,19 @@ int main(int argc, char** argv) {
                         const int corner = Z.shape == bref::Shape::Mid ? -1 : Z.shape == bref::Shape::EndA ? Z.edge : P.next(Z.edge);
                         // Required: an interior maximum of the clamped function.
                         const bool req = !m.endpoint && active_shape(R, P, Z, m.th) == static_cast<int>(Z.shape);
-                        ref.push_back(make({o(Z.top), o(Z.right)}, corner >= 0 ? -1 : oe(Z.edge), o(corner), ot(m.th.t), m.area,
-                                           m.endpoint, req, pass ? "mirror" : "original"));
+                        Rect x = make({o(Z.top), o(Z.right)}, corner >= 0 ? -1 : oe(Z.edge), o(corner), ot(m.th.t), m.area,
+                                      m.endpoint, req, pass ? "mirror" : "original");
+                        const int q = ((m.th.quadrant() % 4) + 4) % 4;
+                        const auto rr = R.rectangle(Z, q);
+                        bool defined = true;
+                        for (const auto* f : {&rr.L, &rr.B, &rr.R, &rr.T}) defined = defined && choi::sign_at(f->D, m.th.t) != 0;
+                        if (defined) {
+                            x.pass = pass, x.q = q, x.tn = m.th.t;
+                            x.box = {choi::value_at(rr.L, m.th.t), choi::value_at(rr.B, m.th.t), choi::value_at(rr.R, m.th.t),
+                                     choi::value_at(rr.T, m.th.t)};
+                            x.sig = choi_test::signature(P, q, m.th.t, x.box);
+                        }
+                        ref.push_back(std::move(x));
                     }
                 if (!choi::DoubleStaircase::tangent_range(P, u)) continue;
                 try {
@@ -148,6 +172,62 @@ int main(int argc, char** argv) {
             }
         }
         ref = std::move(merged);
+        // Lazily: the other production types' maxima (B1, B2, B3, C, D, E on P and on its mirror
+        // image, F on P) as (signature, t) in P's numbering, and per pass the pattern reference.
+        std::optional<choi_test::Reported> prod;
+        std::array<std::optional<pref::Reference>, 2> pref_of;
+        auto to_original = [&](choi_test::Sig sg, RealRoot t, int pass) {
+            if (pass == 1) {
+                for (int& v : sg)
+                    v = v >= 2000 ? 2000 + Mi.edge_to_original(v - 2000) : v >= 1000 ? 1000 + Mi.vertex_to_original(v - 1000)
+                                                                                    : Mi.vertex_to_original(v);
+                std::sort(sg.begin(), sg.end());
+                t = choi::Mirror::t_to_original(t);
+            }
+            return std::make_pair(sg, t);
+        };
+        auto explain = [&](const Rect& x) -> std::string {
+            const prs::SimplePolygon& P = x.pass == 0 ? P0 : Mi.polygon();
+            if (x.sig.empty()) return "";
+            if (!prod) {
+                prod.emplace();
+                for (int pass = 0; pass < 2; ++pass) {
+                    const prs::SimplePolygon& Pq = pass == 0 ? P0 : Mi.polygon();
+                    auto add = [&](int q, const RealRoot& t, const std::array<FieldValue, 4>& box) {
+                        prod->insert(to_original(choi_test::signature(Pq, q, t, box), t, pass));
+                    };
+                    const choi::EventMap M(Pq);
+                    for (int u = 0; u < Pq.size(); ++u) {
+                        if (!Pq.is_reflex(u) || !choi::DoubleStaircase::tangent_range(Pq, u)) continue;
+                        auto take = [&](const auto& ms) {
+                            for (const auto& m : ms) add(((m.th.quadrant() % 4) + 4) % 4, m.th.t, m.box);
+                        };
+                        take(choi::TypeB1(M, u).maxima());
+                        take(choi::TypeB2(M, u).maxima());
+                        take(choi::TypeB3(M, u).maxima());
+                        take(choi::TypeC(M, u).maxima());
+                        take(choi::TypeD(M, u).maxima());
+                        take(choi::TypeE(M, u).maxima());
+                    }
+                    if (pass == 0) {
+                        const prs::RayShooter shooter(Pq.vertices());
+                        choi::TypeF F(shooter);
+                        for (const auto& c : F.run()) {
+                            const int q = ((c.th.quadrant() % 4) + 4) % 4;
+                            const auto& r = F.rect(c.Z, q);
+                            bool defined = true;
+                            for (const auto* f : {&r.L, &r.B, &r.R, &r.T}) defined = defined && choi::sign_at(f->D, c.th.t) != 0;
+                            if (defined)
+                                add(q, c.th.t, {choi::value_at(r.L, c.th.t), choi::value_at(r.B, c.th.t), choi::value_at(r.R, c.th.t),
+                                                choi::value_at(r.T, c.th.t)});
+                        }
+                    }
+                }
+            }
+            if (prod->count(to_original(x.sig, x.tn, x.pass))) return "reported by production";
+            if (!pref_of[x.pass]) pref_of[x.pass].emplace(P);
+            return choi_test::explain_end(P, *pref_of[x.pass], {}, x.sig, x.q, x.tn, x.box, {});
+        };
         std::sort(ours.begin(), ours.end(), less_rect);
         ours.erase(std::unique(ours.begin(), ours.end(), same_rect), ours.end());
         ref_total += static_cast<long>(ref.size());
@@ -164,10 +244,13 @@ int main(int argc, char** argv) {
                 if (x.required) {
                     ++missed;
                     check(false, where + ": a required maximum not found " + show(x));
-                } else if (x.endpoint) {
-                    ++ends_not_found;
                 } else {
-                    ++slid;
+                    ++(x.endpoint ? ends_not_found : slid);
+                    const std::string why = explain(x);
+                    const bool ok = !why.empty() && why.find("NOT") == std::string::npos;
+                    explained += ok;
+                    if (std::getenv("B3_LIST") || !ok) std::cout << where << ": not reported " << show(x) << ": " << (why.empty() ? "UNEXPLAINED" : why) << '\n';
+                    check(ok, where + ": an unreported reference rectangle is not explained " + show(x));
                 }
             } else {
                 const Rect &a = ours[i++], &b = ref[j++];
@@ -185,7 +268,8 @@ int main(int argc, char** argv) {
               << " (most triangles in one " << stats.max_faces << ")\n"
               << "reference B3 local maxima " << ref_total << ": matched " << matched << " (required " << required
               << ", ends " << ends_matched << "), required not found " << missed << "; not required and not reported: ends "
-              << ends_not_found << ", endpoint-shape maxima off the clamped function " << slid
+              << ends_not_found << ", endpoint-shape maxima off the clamped function " << slid << " (" << explained
+              << " of these explained)"
               << "; corner ends reported beyond the reference " << corner_ends << "; " << secs << " s\n";
     std::cout << "test_type_b3: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;

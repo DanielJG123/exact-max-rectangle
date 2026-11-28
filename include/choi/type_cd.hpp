@@ -537,7 +537,8 @@ class TypeE {
     // starts to overlap later does so at a horizontal alignment of two extremal vertices on
     // opposite staircases (a cross alignment, popped by the double staircase), where it is
     // added. live_ holds the registered pairs, so that none is registered twice; a pair stays
-    // registered until one of its items changes. The recompute mode pairs every item, as the
+    // registered until one of its items changes. live_by_anchor_ indexes them by item, so an
+    // invalidation visits only the pairs at the changed items (issue #43). The recompute mode pairs every item, as the
     // reference for the incremental one (test_type_cd).
     using AnchorPair = std::pair<FamilyAnchor, FamilyAnchor>;
     struct Range {  // heights in C_theta at the sample orientation
@@ -563,7 +564,7 @@ class TypeE {
     }
 
     void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
-        if (filtered_) live_.clear();
+        if (filtered_) live_.clear(), live_by_anchor_.clear();
         generate_selected(ds, items(ds.low()), items(ds.right()), out, nullptr, filtered_ ? &s : nullptr);
     }
 
@@ -585,7 +586,10 @@ class TypeE {
         auto take = [&](const FamilyAnchor& a, const FamilyAnchor& b, const Range* x, const Range* y) {
             if (!s) return true;
             if (!overlap(*x, *y)) return false;
-            return live_.insert({a, b}).second;
+            if (!live_.insert({a, b}).second) return false;
+            live_by_anchor_[a].push_back({a, b});
+            live_by_anchor_[b].push_back({a, b});
+            return true;
         };
         const Charts H{P_};
         const int u = u_;
@@ -731,8 +735,25 @@ class TypeE {
         if (s && changes.invalidated.size() > invalidated_before) {  // the engine drops their families
             const std::set<FamilyAnchor> gone(changes.invalidated.begin() + static_cast<long>(invalidated_before),
                                               changes.invalidated.end());
-            for (auto it = live_.begin(); it != live_.end();)
-                it = gone.count(it->first) || gone.count(it->second) ? live_.erase(it) : std::next(it);
+            for (const FamilyAnchor& a : gone) {
+                const auto it = live_by_anchor_.find(a);
+                if (it == live_by_anchor_.end()) continue;
+                for (const AnchorPair& pr : it->second) {
+                    if (!live_.erase(pr)) continue;  // already dropped through its other item
+                    ++changes.live_dropped;
+                    // FamilyAnchor has operator< only.
+                    auto same = [](const FamilyAnchor& x, const FamilyAnchor& y) { return !(x < y) && !(y < x); };
+                    const FamilyAnchor& other = same(pr.first, a) ? pr.second : pr.first;
+                    if (const auto jt = live_by_anchor_.find(other); jt != live_by_anchor_.end() && !gone.count(other)) {
+                        auto& v = jt->second;
+                        v.erase(std::remove_if(v.begin(), v.end(), [&](const AnchorPair& x) {
+                                    return same(x.first, pr.first) && same(x.second, pr.second);
+                                }), v.end());
+                        if (v.empty()) live_by_anchor_.erase(jt);
+                    }
+                }
+                live_by_anchor_.erase(it);
+            }
         }
         const size_t start = changes.families.size();
         if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right(), &changes), changes.families, &changes, s);
@@ -773,6 +794,7 @@ class TypeE {
     int u_;
     bool filtered_;
     std::set<AnchorPair> live_;
+    std::map<FamilyAnchor, std::vector<AnchorPair>> live_by_anchor_;  // live_, by item
     std::optional<FamilyEngine> E_;  // empty for a type constructed with DeferredFamilies
 };
 

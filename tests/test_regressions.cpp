@@ -1,6 +1,8 @@
 // Regressions from the independent reviews (issue #12 onwards); each case names its finding.
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
+#include "notched_ring.hpp"
+#include "polygons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -178,6 +180,62 @@ int main() {
               if (!r || !f || !(r->area == f->area)) throw std::runtime_error("the solvers disagree");
           }, "review 4 triangle"),
           "review 4: the triangle throws");
+    // Issue #42: a family feasible at one orientation only (its condition -(t - 3/4)^2 has a
+    // double root) is reported there, as a singleton, by both modes of the engine.
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{{0, 0}, {4, 0}, {4, 4}, {2, 1}, {0, 4}});
+        const choi::EventMap M(P);
+        auto gen = [](const choi::DoubleStaircase&, const choi::Angle&, std::vector<choi::Family>& out) {
+            choi::Family f;
+            f.id = {0};
+            f.anchors = {choi::vertex_anchor(choi::StaircaseSide::Low, 0)};
+            f.rect = [](int) {
+                return std::array<choi::Frac, 4>{choi::frac({}), choi::frac({}), choi::frac({Q(0), Q(1), Q(0), Q(1)}), choi::frac({Q(1)})};
+            };
+            f.conditions = [](int q) {
+                return q == 3 ? std::vector<choi::Poly>{{Q(-9, 16), Q(3, 2), Q(-1)}} : std::vector<choi::Poly>{{Q(-1)}};
+            };
+            out = {f};
+        };
+        auto update = [](const choi::DoubleStaircase&, const choi::Angle&, choi::FamilyChanges&) {};
+        for (bool recompute : {false, true}) {
+            const choi::FamilyEngine e(M, 3, gen, update, recompute);
+            bool found = false;
+            for (const auto& m : e.maxima()) found = found || (m.th.t == RealRoot(Q(3, 4)) && m.endpoint && m.side == 0);
+            check(found && e.maxima().size() == 1,
+                  std::string("issue #42: the engine (") + (recompute ? "recompute" : "incremental") + ") does not report the singleton alone");
+        }
+    }
+    // Issue #45: B3 missed a corner end where the area grows up to the end of I (no theta_Z):
+    // notched(1, 500), top 10, the top-right corner on edge 8, the bottom-left at vertex 2,
+    // area 1.604981 at chart 0, t 0.282151.
+    {
+        const prs::SimplePolygon P(choi_test::notched(1, 500));
+        const choi::EventMap M(P);
+        bool found = false;
+        if (no_throw([&] {
+                for (const auto& m : choi::TypeB3(M, 10).maxima())
+                    found = found || (std::abs(m.area.approx() - 1.604981) < 1e-6 && std::abs(m.th.t.approx() - 0.282151) < 1e-6);
+            }, "issue #45"))
+            check(found, "issue #45: B3 at top 10 does not report the corner end at the end of I");
+        else
+            check(false, "issue #45: B3 at top 10 throws");
+    }
+    // Issue #45: a corner end with a local minimum of the area between it and the nearest
+    // theta_Z: star(12, 207, 0.05), top 2, right 0, the midpoint on edge 4, area 0.0310719 at
+    // chart 3, t 2.171244.
+    {
+        const prs::SimplePolygon P(prs_test::star(12, 207, 0.05));
+        const choi::EventMap M(P);
+        bool found = false;
+        if (no_throw([&] {
+                for (const auto& m : choi::TypeB3(M, 2).maxima())
+                    found = found || (m.edge == 4 && m.right == 0 && std::abs(m.th.t.approx() - 2.171244) < 1e-6);
+            }, "issue #45 (2)"))
+            check(found, "issue #45: B3 at top 2 does not report the corner end past a local minimum");
+        else
+            check(false, "issue #45: B3 at top 2 throws");
+    }
     // Review 4: the angle of a rectangle far from the origin.
     {
         choi::Rectangle r;

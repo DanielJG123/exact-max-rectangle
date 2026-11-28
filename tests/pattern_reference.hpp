@@ -157,6 +157,7 @@ struct LocalMax {
     Angle th;
     RealRoot area;
     bool endpoint;
+    bool singleton = false;  // feasible at th alone (issue #42)
 };
 
 inline Rational eval(const Poly& p, const Rational& t) {
@@ -167,6 +168,17 @@ inline Rational eval(const Poly& p, const Rational& t) {
 inline std::optional<Rational> eval(const Frac& f, const Rational& t) {
     const Rational d = eval(f.D, t);
     if (d == 0) return std::nullopt;
+    return eval(f.N, t) / d;
+}
+// The same at an algebraic t (a FieldValue of Q(t)).
+inline choi::FieldValue eval(const Poly& p, const choi::FieldValue& t) {
+    choi::FieldValue r(0);
+    for (auto it = p.rbegin(); it != p.rend(); ++it) r = r * t + choi::FieldValue(*it);
+    return r;
+}
+inline std::optional<choi::FieldValue> eval(const Frac& f, const choi::FieldValue& t) {
+    const choi::FieldValue d = eval(f.D, t);
+    if (sgn(d) == 0) return std::nullopt;
     return eval(f.N, t) / d;
 }
 inline Frac fsub(const Frac& a, const Frac& b) {
@@ -261,12 +273,22 @@ struct Stats {
     double pairs_s = 0, enumerate_s = 0, rectangle_s = 0, contact_s = 0, roots_s = 0, sample_s = 0, maxima_s = 0;
 };
 
+// The corner (X, Y) on the line through E1, E2, as a polynomial whose sign is that of the
+// cross product (E2 - E1) x (C - E1), times X.D Y.D. The reference's own copy, so that it does
+// not share production's predicate (issue #44).
+inline Poly corner_line(const Frac& X, const Frac& Y, const choi::LocalLin& E1, const choi::LocalLin& E2) {
+    const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+    return dX * (Y.N - E1.Y * Y.D) * X.D - dY * (X.N - E1.X * X.D) * Y.D;
+}
+
 class Reference {
    public:
-    explicit Reference(const prs::SimplePolygon& P) : P_(P), n_(P.size()) {
-        vis_.assign(static_cast<size_t>(n_), std::vector<char>(static_cast<size_t>(n_), 0));
+    // prune = false: no visibility pruning (every vertex and edge is a candidate contact), so
+    // the enumeration does not depend on prs::visibility_from_vertex (issue #44; slower).
+    explicit Reference(const prs::SimplePolygon& P, bool prune = true) : P_(P), n_(P.size()) {
+        vis_.assign(static_cast<size_t>(n_), std::vector<char>(static_cast<size_t>(n_), prune ? 0 : 1));
         sees_edge_ = vis_;
-        for (int z = 0; z < n_; ++z) {
+        for (int z = 0; z < n_ && prune; ++z) {
             try {
                 for (const auto& s : prs::visibility_from_vertex(P, z).chain) {
                     if (s.vertex >= 0) {
@@ -461,13 +483,16 @@ class Reference {
         return reduce({a.N, a.D * Poly{Rational(1), Rational(0), Rational(1)}});
     }
 
-    // Feasibility at a rational t (no breakpoint there). contacts_only: not containment.
-    bool feasible_at(const DS& Z, const Rect& r, int q, const Rational& t, bool contacts_only = false) const {
+    // Feasibility at t: a rational (between breakpoints), or a choi::FieldValue (exactly at
+    // an algebraic breakpoint, for the singletons of issue #42). contacts_only: not
+    // containment.
+    template <class FT = Rational>
+    bool feasible_at(const DS& Z, const Rect& r, int q, const FT& t, bool contacts_only = false) const {
         if (!r.ok) return false;
-        std::optional<Rational> s[4];
+        std::optional<FT> s[4];
         for (int j = 0; j < 4; ++j)
             if (!(s[j] = eval(r.S[j], t))) return false;
-        const Rational &Tv = *s[T], &Rv = *s[R], &Bv = *s[B], &Lv = *s[L];
+        const FT &Tv = *s[T], &Rv = *s[R], &Bv = *s[B], &Lv = *s[L];
         if (!(Lv < Rv) || !(Bv < Tv)) return false;
         auto loc = [&](int w) { return choi::local_coordinates(P_.vertex(w), q, t); };
         for (int side = 0; side < 4; ++side) {
@@ -482,44 +507,45 @@ class Reference {
         for (int c = 0; c < 4; ++c) {
             if (Z.cc[c] < 0 || (Z.shape >= 0 && Z.shape / 2 == c)) continue;
             const auto [vs, hs] = corner_sides(c);
-            const Rational cx = *s[vs], cy = *s[hs];
+            const FT cx = *s[vs], cy = *s[hs];
             const auto a = loc(Z.cc[c]), b = loc(P_.next(Z.cc[c]));
-            if ((cx - a.x) * (b.x - a.x) + (cy - a.y) * (b.y - a.y) < 0) return false;
-            if ((cx - b.x) * (a.x - b.x) + (cy - b.y) * (a.y - b.y) < 0) return false;
+            if (FT((cx - a.x) * (b.x - a.x) + (cy - a.y) * (b.y - a.y)) < FT(0)) return false;
+            if (FT((cx - b.x) * (a.x - b.x) + (cy - b.y) * (a.y - b.y)) < FT(0)) return false;
         }
         if (contacts_only) return true;
         return box_in_polygon(Lv, Bv, Rv, Tv, q, t);
     }
-    bool box_in_polygon(const Rational& L0, const Rational& B0, const Rational& R0, const Rational& T0, int q,
-                        const Rational& t) const {
-        std::vector<choi::LocalPoint<Rational>> W;
+    template <class FT>
+    bool box_in_polygon(const FT& L0, const FT& B0, const FT& R0, const FT& T0, int q, const FT& t) const {
+        std::vector<choi::LocalPoint<FT>> W;
         for (int i = 0; i < n_; ++i) W.push_back(choi::local_coordinates(P_.vertex(i), q, t));
         for (int i = 0; i < n_; ++i)
             if (segment_meets_open_box(W[i], W[P_.next(i)], L0, B0, R0, T0)) return false;
-        const Rational cx = (L0 + R0) / 2, cy = (B0 + T0) / 2;
+        const FT cx = (L0 + R0) / FT(2), cy = (B0 + T0) / FT(2);
         bool inside = false;
         for (int i = 0; i < n_; ++i) {
             const auto& a = W[i];
             const auto& b = W[P_.next(i)];
-            if ((a.y > cy) != (b.y > cy) && a.x + (cy - a.y) * (b.x - a.x) / (b.y - a.y) > cx) inside = !inside;
+            if ((a.y > cy) != (b.y > cy) && FT(a.x + (cy - a.y) * (b.x - a.x) / (b.y - a.y)) > cx) inside = !inside;
         }
         return inside;
     }
-    static bool segment_meets_open_box(const choi::LocalPoint<Rational>& a, const choi::LocalPoint<Rational>& b,
-                                       const Rational& L0, const Rational& B0, const Rational& R0, const Rational& T0) {
-        Rational lo = 0, hi = 1;
+    template <class FT>
+    static bool segment_meets_open_box(const choi::LocalPoint<FT>& a, const choi::LocalPoint<FT>& b, const FT& L0,
+                                       const FT& B0, const FT& R0, const FT& T0) {
+        FT lo(0), hi(1);
         bool lo_open = false, hi_open = false;
-        auto clip = [&](const Rational& p0, const Rational& d, const Rational& lim, bool upper) {
-            if (d == 0) return upper ? p0 < lim : p0 > lim;
-            const Rational s = (lim - p0) / d;
-            if (upper == (d > 0)) {
+        auto clip = [&](const FT& p0, const FT& d, const FT& lim, bool upper) {
+            if (d == FT(0)) return upper ? p0 < lim : p0 > lim;
+            const FT s = (lim - p0) / d;
+            if (upper == (d > FT(0))) {
                 if (s < hi || (s == hi && !hi_open)) hi = s, hi_open = true;
             } else if (s > lo || (s == lo && !lo_open)) {
                 lo = s, lo_open = true;
             }
             return true;
         };
-        const Rational dx = b.x - a.x, dy = b.y - a.y;
+        const FT dx = b.x - a.x, dy = b.y - a.y;
         if (!clip(a.x, dx, L0, false) || !clip(a.x, dx, R0, true) || !clip(a.y, dy, B0, false) ||
             !clip(a.y, dy, T0, true))
             return false;
@@ -795,7 +821,7 @@ class Reference {
             const auto [vs, hs] = corner_sides(c);
             if (!contacts_only)
                 for (int e = 0; e < n_; ++e)
-                    if (sees_edge_[Z.sc[T]][e] && planted() != 1) out.push_back(choi::corner_on_line(r.S[vs], r.S[hs], V(e, q), V(P_.next(e), q)));
+                    if (sees_edge_[Z.sc[T]][e] && planted() != 1) out.push_back(corner_line(r.S[vs], r.S[hs], V(e, q), V(P_.next(e), q)));
             if (Z.cc[c] >= 0)
                 for (int w : {Z.cc[c], P_.next(Z.cc[c])}) {
                     const auto l = V(w, q);
@@ -804,6 +830,107 @@ class Reference {
                 }
         }
         return out;
+    }
+
+    // How the rectangle `box` (left, bottom, right, top in chart q at t0) stands with respect
+    // to Z (issue #44, hand-over checks): NotMember if Gamma_{t0}(Z) is not that box;
+    // LocalMax if it is one of local_maxima(Z); NotLMR if Z's rectangle lies in P on an open
+    // interval next to t0 on which the area grows away from t0 (its contacts may be lost
+    // there; so the rectangle is not a local maximum of the area over P's rectangles); Other
+    // otherwise.
+    enum class Standing { NotMember, LocalMax, NotLMR, Other };
+    Standing classify_at(const DS& Z, int q, const RealRoot& t0, const std::array<choi::FieldValue, 4>& box) const {
+        const Rect r = rectangle(Z, q);
+        if (!r.ok) return Standing::NotMember;
+        const int order[4] = {L, B, R, T};
+        for (int k = 0; k < 4; ++k) {
+            const Frac& f = r.S[order[k]];
+            if (choi::sign_at(f.D, t0) == 0 || sgn(choi::value_at(f, t0) - box[static_cast<size_t>(k)]) != 0)
+                return Standing::NotMember;
+        }
+        // The nearest breakpoints on each side; the chart's formulas extend to t < 0.
+        std::optional<RealRoot> below, above;
+        for (Poly p0 : breakpoints(Z, r, q, false)) {
+            const Poly p = choi::trim(p0);
+            if (p.size() < 2) continue;
+            for (const auto& x : RealRoot::real_roots(p)) {
+                if (x < t0 && (!below || x > *below)) below = x;
+                if (x > t0 && (!above || x < *above)) above = x;
+            }
+        }
+        const Rational lo = below ? choi::rational_between(*below, t0) : choi::rational_strictly_below(t0);
+        const Rational hi = above ? choi::rational_between(t0, *above) : choi::rational_strictly_above(t0);
+        const Frac A = area(r);
+        const Poly g = choi::trim(choi::derivative(A.N) * A.D - A.N * choi::derivative(A.D));
+        // Z's rectangle next to t0 need only lie in P (its contacts may be lost): a larger
+        // rectangle in P arbitrarily close is enough.
+        auto in_p = [&](const Rational& t) {
+            std::optional<Rational> v[4];
+            for (int k = 0; k < 4; ++k)
+                if (!(v[k] = eval(r.S[k], t))) return false;
+            return *v[L] < *v[R] && *v[B] < *v[T] && box_in_polygon(*v[L], *v[B], *v[R], *v[T], q, t);
+        };
+        if (in_p(hi) && choi::sign_after(g, t0) > 0) return Standing::NotLMR;
+        // The sign of g just before t0, from a rational between t0 and g's nearest root below.
+        int g_before = 0;
+        if (!g.empty()) {
+            std::optional<RealRoot> gb;
+            if (g.size() >= 2)
+                for (const auto& x : RealRoot::real_roots(g))
+                    if (x < t0 && (!gb || x > *gb)) gb = x;
+            g_before = sgn(eval(g, gb ? choi::rational_between(*gb, t0) : choi::rational_strictly_below(t0)));
+        }
+        if (in_p(lo) && g_before < 0) return Standing::NotLMR;
+        for (const auto& m : local_maxima(Z))
+            if (((m.th.quadrant() % 4) + 4) % 4 == q && m.th.t == t0) return Standing::LocalMax;
+        return Standing::Other;
+    }
+
+    // For a DS whose corner is pinned at a vertex w (a B3 endpoint shape, Z.shape >= 0), at
+    // chart q, t0: whether moving that corner from w along one of w's two edges, with the
+    // other sides fixed, gives a larger rectangle still in P with its side contacts strictly
+    // inside their sides. Tested exactly in Q(t0) at the moves s = 2^-16, 2^-24, 2^-32, 2^-40
+    // of the edge (all four must pass): evidence, not a proof, that the pinned rectangle is not
+    // a local maximum over P's rectangles (issue #44).
+    bool slides_to_larger(const DS& Z, int q, const RealRoot& t0) const {
+        if (Z.shape < 0) return false;
+        const Rect r = rectangle(Z, q);
+        if (!r.ok) return false;
+        using FV = choi::FieldValue;
+        const FV t = t0.is_rational() ? FV(t0.rational_value()) : FV::generator(t0);
+        const int c = Z.shape / 2;
+        const int w = Z.shape % 2 == 0 ? Z.cc[c] : P_.next(Z.cc[c]);
+        const auto [vs, hs] = corner_sides(c);
+        FV S0[4];
+        for (int k = 0; k < 4; ++k) {
+            const auto v = eval(r.S[k], t);
+            if (!v) return false;
+            S0[k] = *v;
+        }
+        const FV area0 = (S0[R] - S0[L]) * (S0[T] - S0[B]);
+        const auto W = choi::local_coordinates(P_.vertex(w), q, t);
+        for (int o : {P_.prev(w), P_.next(w)}) {
+            const auto O = choi::local_coordinates(P_.vertex(o), q, t);
+            bool all = true;
+            for (int k : {16, 24, 32, 40}) {
+                const Rational s = Rational(1) / Rational(mpz_class(1) << k);
+                FV S[4] = {S0[0], S0[1], S0[2], S0[3]};
+                S[vs] = W.x + FV(s) * (O.x - W.x);
+                S[hs] = W.y + FV(s) * (O.y - W.y);
+                bool ok = S[L] < S[R] && S[B] < S[T] && (S[R] - S[L]) * (S[T] - S[B]) > area0;
+                for (int side = 0; side < 4 && ok; ++side) {
+                    if (Z.sc[side] < 0) continue;
+                    const auto a = choi::local_coordinates(P_.vertex(Z.sc[side]), q, t);
+                    ok = (side == T || side == B) ? (S[L] < a.x && a.x < S[R]) : (S[B] < a.y && a.y < S[T]);
+                }
+                if (!ok || !box_in_polygon(S[L], S[B], S[R], S[T], q, t)) {
+                    all = false;
+                    break;
+                }
+            }
+            if (all) return true;
+        }
+        return false;
     }
 
     std::vector<LocalMax> local_maxima(const DS& Z) const {
@@ -849,6 +976,9 @@ class Reference {
                                       : choi::rational_between(rs[i], rs[i + 1]);
         };
         const auto t_all = clk::now();
+        // Per chart reaching the full stage: breakpoints and gap feasibility (singletons).
+        std::array<std::vector<RealRoot>, 4> RS;
+        std::array<std::vector<char>, 4> FE;
         for (int q = 0; q < 4; ++q) {
             auto t1 = clk::now();
             const bool possible = pairs_possible(Z, q);
@@ -900,10 +1030,13 @@ class Reference {
             const auto rs = roots_of(breakpoints(Z, rc[q], q, false));
             stats_.roots_s += secs(t1);
             t1 = clk::now();
+            RS[q] = rs;
+            FE[q].assign(rs.size(), 0);
             for (size_t i = 0; i < rs.size(); ++i) {
                 const bool last = i + 1 == rs.size();
                 ++stats_.samples;
                 if (!feasible_at(Z, rc[q], q, sample(rs, i))) continue;
+                FE[q][i] = 1;
                 ++stats_.runs;
                 if (!runs.empty() && runs.back().q == q && !runs.back().b_inf && runs.back().b == rs[i])
                     runs.back().b_inf = last, runs.back().b = last ? rs[i] : rs[i + 1];
@@ -968,6 +1101,27 @@ class Reference {
                           << (v ? std::to_string(v->approx()) : std::string("no value")) << "\n";
             if (v) out.push_back({Z, Angle(q, t), *v, endpoint});
         };
+        // Singletons (issue #42): a breakpoint with infeasible gaps on both sides, feasible
+        // itself, tested exactly in Q(t). Filter: the contact conditions hold on a gap next to
+        // it (the strict ones hold near it; a closed corner condition fails on one side only,
+        // unless two corners reach edge endpoints at the same angle, which is not handled).
+        for (int q = 0; q < 4; ++q)
+            for (size_t i = 0; i < RS[q].size(); ++i) {
+                const int pq = (q + 3) % 4;
+                const bool before = i > 0 ? FE[q][i - 1] != 0 : (!FE[pq].empty() && FE[pq].back() != 0);
+                if (before || FE[q][i]) continue;
+                auto contacts = [&](int cq, size_t k) { return feasible_at(Z, rc[cq], cq, sample(RS[cq], k), true); };
+                const bool c_before = i > 0 ? contacts(q, i - 1) : (!RS[pq].empty() && contacts(pq, RS[pq].size() - 1));
+                if (!c_before && !contacts(q, i)) continue;
+                const RealRoot& t0 = RS[q][i];
+                const bool feasible = t0.is_rational() ? feasible_at(Z, rc[q], q, t0.rational_value())
+                                                       : feasible_at(Z, rc[q], q, choi::FieldValue::generator(t0));
+                if (feasible) {
+                    const size_t k = out.size();
+                    push(q, t0, true);
+                    if (out.size() > k) out.back().singleton = true;
+                }
+            }
         for (const auto& run : joined)
             for (size_t k = 0; k < run.size(); ++k) {
                 const Run& p = run[k];
