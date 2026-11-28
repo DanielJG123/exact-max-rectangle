@@ -132,16 +132,19 @@ enum class StaircaseSide { Low, Right };
 // edge of the staircase (index), or a step with that oblique edge (edge) starting at, or
 // ending at, a given endpoint (index); invalidated only when no step of the staircase has
 // that property any more, so a step change that keeps the edge (and the endpoint) keeps them.
-// FootEdge: the edge (index) holding a foot of the staircase.
+// FootEdge: the edge (index) holding a foot of the staircase (flags 0: the left foot, 1: the
+// down foot). For Edge, StepFrom and StepTo, flags says whether the step starts at the left
+// foot (1) and ends at the down foot (2), which the family's conditions depend on.
 struct FamilyAnchor {
     enum class Kind { Step, Vertex, LastStep, Edge, StepFrom, StepTo, FootEdge };
     StaircaseSide side;
     Kind kind;
     int index;  // step's starting endpoint, polygon vertex, or edge (Kind::Edge)
     int edge = -1;  // the oblique edge, for StepFrom and StepTo
+    int flags = 0;
 
     bool operator<(const FamilyAnchor& other) const {
-        return std::tie(side, kind, index, edge) < std::tie(other.side, other.kind, other.index, other.edge);
+        return std::tie(side, kind, index, edge, flags) < std::tie(other.side, other.kind, other.index, other.edge, other.flags);
     }
 };
 

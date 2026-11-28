@@ -581,7 +581,7 @@ class TypeE {
     // item is paired with the overlapping items of the other staircase, and a pair that
     // starts to overlap later does so at a horizontal alignment of two extremal vertices on
     // opposite staircases (a cross alignment, popped by the double staircase), where it is
-    // paired. A family is generated only if its id is not live (live_); it stays live until
+    // paired. A family is generated only if it is not live (live_); it stays live until
     // one of its anchors is invalidated, which a step change keeping its edges does not do
     // (3.34). live_by_anchor_ indexes live_ by anchor. The recompute mode generates every
     // overlapping pair's families in each window, as the reference for the incremental one
@@ -611,16 +611,24 @@ class TypeE {
         return ordered(ds.right().position_at(R.a, s2).x, ds.right().position_at(R.b, s2).x);
     }
 
+    // A step's foot flags: it starts at the left foot (1), it ends at the down foot (2).
+    static int foot_flags(const Step& st) { return (st.a < 0 ? 1 : 0) | (st.b < 0 ? 2 : 0); }
     // The anchors a step provides: its oblique edge, and a step with that edge from its
-    // starting endpoint and to its ending endpoint.
+    // starting endpoint and to its ending endpoint; each with the step's foot flags.
     static void keys(StaircaseSide side, const Step& st, std::vector<FamilyAnchor>& out) {
         if (st.oblique < 0) return;
-        out.push_back({side, FamilyAnchor::Kind::Edge, st.oblique});
-        out.push_back({side, FamilyAnchor::Kind::StepFrom, st.a, st.oblique});
-        out.push_back({side, FamilyAnchor::Kind::StepTo, st.b, st.oblique});
+        const int f = foot_flags(st);
+        out.push_back({side, FamilyAnchor::Kind::Edge, st.oblique, -1, f});
+        out.push_back({side, FamilyAnchor::Kind::StepFrom, st.a, st.oblique, f});
+        out.push_back({side, FamilyAnchor::Kind::StepTo, st.b, st.oblique, f});
     }
-    static FamilyAnchor edge_anchor(StaircaseSide side, int e) { return {side, FamilyAnchor::Kind::Edge, e}; }
-    static FamilyAnchor foot_anchor(StaircaseSide side, int e) { return {side, FamilyAnchor::Kind::FootEdge, e}; }
+    static FamilyAnchor foot_anchor(StaircaseSide side, int e, int which) {
+        return {side, FamilyAnchor::Kind::FootEdge, e, -1, which};
+    }
+    // The edges holding the feet: low left, low down, right left, right down.
+    static std::array<int, 4> feet(const DoubleStaircase& ds) {
+        return {ds.low().left_edge(), ds.low().down_edge(), ds.right().left_edge(), ds.right().down_edge()};
+    }
 
     void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
         if (filtered_) {
@@ -629,14 +637,22 @@ class TypeE {
             for (const Step& st : ds.low().steps()) keys(StaircaseSide::Low, st, ks);
             for (const Step& st : ds.right().steps()) keys(StaircaseSide::Right, st, ks);
             for (const FamilyAnchor& k : ks) ++present_[k];
-            le_ = ds.low().left_edge(), re_ = ds.right().down_edge();
+            feet_ = feet(ds);
         }
         generate_selected(ds, items(ds.low()), items(ds.right()), out, nullptr, &s);
     }
 
     // Only pairs of segments that overlap in height at the sample s (both modes: overlap
     // changes only at events, so it is the same throughout a window). In the incremental
-    // mode, only families whose id is not live; they are recorded in live_.
+    // mode, only families (id and anchors) not live; they are recorded in live_.
+    //
+    // Each corner's conditions: it lies on its edge, and, on a first or last step, beyond the
+    // foot (the old step conditions at a foot, which refer to the foot's edge only). Without
+    // the foot conditions, an end where a corner reaches a foot (an E3 configuration) is lost
+    // when it is also an end of the E3 family there: both families would run on past it and
+    // neither report it (3 local maxima on test_type_cd's 10 polygons, spec/03 3.34). A
+    // corner reaching a step's vertex end instead puts a vertex on a side or the corner at a
+    // vertex, which another family or type reports (verified hand-overs).
     void generate_selected(const DoubleStaircase& ds, const Items& low, const Items& right,
                            std::vector<Family>& out, FamilyChanges* changes = nullptr, const Angle* s = nullptr) {
         if (changes && changes->stats)
@@ -649,17 +665,54 @@ class TypeE {
         }
         const Charts H{P_};
         const int u = u_;
-        const int le = ds.low().left_edge(), re = ds.right().down_edge();
+        const auto [le, de, rle, re] = feet(ds);
         constexpr StaircaseSide Lo = StaircaseSide::Low, Ri = StaircaseSide::Right;
+        using Kind = FamilyAnchor::Kind;
         // The point at height y on the line of edge e lies on e: y between its endpoints' heights.
         auto on_edge = [H](int e, int c, const Frac& y) {
             return Charts::ge(y, H.Y(e, c)) * Charts::ge(H.Y(H.P.next(e), c), y);
         };
+        // A corner's anchors: the step's key of the given kind, and the edges of its feet.
+        auto part = [&](StaircaseSide side, const Step& g, Kind kind) {
+            const int f = foot_flags(g);
+            const int index = kind == Kind::Edge ? g.oblique : kind == Kind::StepFrom ? g.a : g.b;
+            std::vector<FamilyAnchor> a{{side, kind, index, kind == Kind::Edge ? -1 : g.oblique, f}};
+            const bool low_side = side == Lo;
+            if (f & 1) a.push_back(foot_anchor(side, low_side ? le : rle, 0));
+            if (f & 2) a.push_back(foot_anchor(side, low_side ? de : re, 1));
+            return a;
+        };
+        auto join = [](std::vector<FamilyAnchor> a, const std::vector<FamilyAnchor>& b) {
+            a.insert(a.end(), b.begin(), b.end());
+            return a;
+        };
+        // The bottom-left corner (cx, y) on the low step g: on its edge, right of eta-bar(u)
+        // on a first step, above delta-bar(u) on a last one.
+        auto low_conds = [H, u, le, de, on_edge](const Step& g) {
+            const int f = foot_flags(g), e = g.oblique;
+            return [H, u, le, de, on_edge, f, e](int c, const Frac& y, std::vector<Poly>& out) {
+                out.push_back(on_edge(e, c, y));
+                if (f & 1) out.push_back(Charts::ge(H.x_on(e, c, y), H.x_on(le, c, H.Y(u, c))));
+                if (f & 2) out.push_back(Charts::ge(y, H.y_on(de, c, H.X(u, c))));
+            };
+        };
+        // The bottom-right corner on the right step g (in C_theta): on its edge, above the
+        // right staircase's left foot on its first step, left of lambda-bar(u) on its last.
+        auto right_conds = [H, u, rle, re, on_edge](const Step& g) {
+            const int f = foot_flags(g), e = g.oblique;
+            return [H, u, rle, re, on_edge, f, e](int c, const Frac& y, std::vector<Poly>& out) {
+                out.push_back(on_edge(e, c, y));
+                if (f & 1) out.push_back(Charts::ge(y, H.y_on(rle, c, H.X(u, c))));
+                if (f & 2) out.push_back(Charts::ge(H.x_on(re, c, H.Y(u, c)), H.x_on(e, c, y)));
+            };
+        };
+        using Conds = std::function<void(int, const Frac&, std::vector<Poly>&)>;
         auto add = [&](std::vector<int> id, std::vector<FamilyAnchor> anchors, std::function<std::array<Frac, 4>(int)> rect,
                        std::function<std::vector<Poly>(int)> conditions) {
             if (filtered_) {
-                if (!live_.emplace(id, anchors).second) return;
-                for (const FamilyAnchor& a : anchors) live_by_anchor_[a].insert(id);
+                std::sort(anchors.begin(), anchors.end());
+                if (!live_.insert({id, anchors}).second) return;
+                for (const FamilyAnchor& a : anchors) live_by_anchor_[a].insert({id, anchors});
             }
             Family f;
             f.id = std::move(id);
@@ -668,15 +721,18 @@ class TypeE {
             f.conditions = std::move(conditions);
             out.push_back(std::move(f));
         };
-        // Both corners at height B(c), on el and er.
-        auto edges_family = [&](std::vector<int> id, std::vector<FamilyAnchor> anchors, std::function<Frac(int)> B, int el,
-                                int er, std::function<std::vector<Poly>(int)> extra = {}) {
+        // Both corners at height B(c), on the low step L and the right step R.
+        auto edges_family = [&](std::vector<int> id, std::vector<FamilyAnchor> anchors, std::function<Frac(int)> B,
+                                const Step& L, const Step& R, std::function<std::vector<Poly>(int)> extra = {}) {
+            const int el = L.oblique, er = R.oblique;
             add(std::move(id), std::move(anchors), [H, u, B, el, er](int c) {
                 const Frac y = B(c);
                 return std::array<Frac, 4>{H.x_on(el, c, y), y, H.x_on(er, c, y), H.Y(u, c)};
-            }, [B, el, er, on_edge, extra](int c) {
+            }, [B, lc = Conds(low_conds(L)), rc = Conds(right_conds(R)), extra](int c) {
                 const Frac y = B(c);
-                std::vector<Poly> g{on_edge(el, c, y), on_edge(er, c, y)};
+                std::vector<Poly> g;
+                lc(c, y, g);
+                rc(c, y, g);
                 if (extra)
                     for (Poly& x : extra(c)) g.push_back(std::move(x));
                 return g;
@@ -702,30 +758,28 @@ class TypeE {
                         const Frac kk = k(c);
                         return fdiv(b_detail::frac_sub(fmul(kk, H.Y(u, c)), c0), fmul(Frac{Poly{Rational(2)}, Poly{Rational(1)}}, kk));
                     };
-                    edges_family({51, 0, el, er}, {edge_anchor(Lo, el), edge_anchor(Ri, er)}, B, el, er, [k](int c) {
+                    edges_family({51, 0, el, er}, join(part(Lo, L, Kind::Edge), part(Ri, R, Kind::Edge)), B, L, R, [k](int c) {
                         const Frac kk = k(c);
                         return std::vector<Poly>{kk.N * kk.D};  // k > 0 (a maximum in B)
                     });
                 }
                 if (reflex(L.a) && !incident(el, L.a)) {  // E2: the left contact p = L.a
                     const int p = L.a;
-                    edges_family({52, 0, p, el, er}, {{Lo, FamilyAnchor::Kind::StepFrom, p, el}, edge_anchor(Ri, er)},
-                                 [H, p, el](int c) { return H.y_on(el, c, H.X(p, c)); }, el, er);
+                    edges_family({52, 0, p, el, er}, join(part(Lo, L, Kind::StepFrom), part(Ri, R, Kind::Edge)),
+                                 [H, p, el](int c) { return H.y_on(el, c, H.X(p, c)); }, L, R);
                 }
                 if (reflex(R.b) && !incident(er, R.b)) {  // E2: the right contact v = R.b
                     const int v = R.b;
-                    edges_family({52, 1, v, el, er}, {edge_anchor(Lo, el), {Ri, FamilyAnchor::Kind::StepTo, v, er}},
-                                 [H, v, er](int c) { return H.y_on(er, c, H.X(v, c)); }, el, er);
+                    edges_family({52, 1, v, el, er}, join(part(Lo, L, Kind::Edge), part(Ri, R, Kind::StepTo)),
+                                 [H, v, er](int c) { return H.y_on(er, c, H.X(v, c)); }, L, R);
                 }
                 if (L.a < 0 && el != le) {  // E3: the left side through eta-bar(u)
-                    edges_family({53, 0, le, el, er},
-                                 {{Lo, FamilyAnchor::Kind::StepFrom, L.a, el}, foot_anchor(Lo, le), edge_anchor(Ri, er)},
-                                 [H, u, el, le](int c) { return H.y_on(el, c, H.x_on(le, c, H.Y(u, c))); }, el, er);
+                    edges_family({53, 0, le, el, er}, join(part(Lo, L, Kind::StepFrom), part(Ri, R, Kind::Edge)),
+                                 [H, u, el, le](int c) { return H.y_on(el, c, H.x_on(le, c, H.Y(u, c))); }, L, R);
                 }
                 if (R.b < 0 && er != re) {  // E3: the right side through lambda-bar(u)
-                    edges_family({53, 1, re, el, er},
-                                 {edge_anchor(Lo, el), {Ri, FamilyAnchor::Kind::StepTo, R.b, er}, foot_anchor(Ri, re)},
-                                 [H, u, er, re](int c) { return H.y_on(er, c, H.x_on(re, c, H.Y(u, c))); }, el, er);
+                    edges_family({53, 1, re, el, er}, join(part(Lo, L, Kind::Edge), part(Ri, R, Kind::StepTo)),
+                                 [H, u, er, re](int c) { return H.y_on(er, c, H.x_on(re, c, H.Y(u, c))); }, L, R);
                 }
             }
         // E1 with a corner on a vertex: the bottom side at that vertex's height.
@@ -734,20 +788,28 @@ class TypeE {
                 const int w = low.vertices[wi];
                 const Step& R = right.segments[ri];
                 const int er = R.oblique;
-                add({51, 1, w, er}, {vertex_anchor(Lo, w), edge_anchor(Ri, er)}, [H, u, w, er](int c) {
+                add({51, 1, w, er}, join({vertex_anchor(Lo, w)}, part(Ri, R, Kind::Edge)), [H, u, w, er](int c) {
                     const Frac y = H.Y(w, c);
                     return std::array<Frac, 4>{H.X(w, c), y, H.x_on(er, c, y), H.Y(u, c)};
-                }, [H, w, er, on_edge](int c) { return std::vector<Poly>{on_edge(er, c, H.Y(w, c))}; });
+                }, [H, w, rc = Conds(right_conds(R))](int c) {
+                    std::vector<Poly> g;
+                    rc(c, H.Y(w, c), g);
+                    return g;
+                });
             }
         for (size_t wi = 0; wi < right.vertices.size(); ++wi)
             for (size_t li = 0; li < low.segments.size(); ++li) {
                 const int w = right.vertices[wi];
                 const Step& L = low.segments[li];
                 const int el = L.oblique;
-                add({51, 2, el, w}, {edge_anchor(Lo, el), vertex_anchor(Ri, w)}, [H, u, w, el](int c) {
+                add({51, 2, el, w}, join(part(Lo, L, Kind::Edge), {vertex_anchor(Ri, w)}), [H, u, w, el](int c) {
                     const Frac y = H.Y(w, c);
                     return std::array<Frac, 4>{H.x_on(el, c, y), y, H.X(w, c), H.Y(u, c)};
-                }, [H, w, el, on_edge](int c) { return std::vector<Poly>{on_edge(el, c, H.Y(w, c))}; });
+                }, [H, w, lc = Conds(low_conds(L))](int c) {
+                    std::vector<Poly> g;
+                    lc(c, H.Y(w, c), g);
+                    return g;
+                });
             }
     }
 
@@ -786,17 +848,15 @@ class TypeE {
         for (size_t i = from; i < changes.invalidated.size(); ++i) {
             const auto it = live_by_anchor_.find(changes.invalidated[i]);
             if (it == live_by_anchor_.end()) continue;
-            const std::set<std::vector<int>> ids = std::move(it->second);
+            const std::set<Live> keys = std::move(it->second);
             live_by_anchor_.erase(it);
-            for (const auto& id : ids) {
-                const auto jt = live_.find(id);
-                if (jt == live_.end()) continue;
-                for (const FamilyAnchor& b : jt->second)
+            for (const Live& key : keys) {
+                if (!live_.erase(key)) continue;
+                for (const FamilyAnchor& b : key.second)
                     if (const auto kt = live_by_anchor_.find(b); kt != live_by_anchor_.end()) {
-                        kt->second.erase(id);
+                        kt->second.erase(key);
                         if (kt->second.empty()) live_by_anchor_.erase(kt);
                     }
-                live_.erase(jt);
                 ++changes.live_dropped;
             }
         }
@@ -808,17 +868,19 @@ class TypeE {
         const size_t invalidated_before = changes.invalidated.size();
         Items fresh_low = changed_items(ds.low(), StaircaseSide::Low, low, changes);
         Items fresh_right = changed_items(ds.right(), StaircaseSide::Right, right, changes);
-        // A foot moved to another edge (a ray event): E3 at that foot changes, with its step.
-        if (const int le = ds.low().left_edge(); le != le_) {
-            changes.invalidated.push_back(foot_anchor(StaircaseSide::Low, le_));
-            le_ = le;
-            if (auto st = ds.low().step_starting_at(Step::left_foot); st && st->oblique >= 0) fresh_low.segments.push_back(*st);
+        // A foot moved to another edge (a ray event): the families at that foot change, with
+        // its step.
+        const std::array<int, 4> now = feet(ds);
+        for (int i = 0; i < 4; ++i) {
+            if (now[static_cast<size_t>(i)] == feet_[static_cast<size_t>(i)]) continue;
+            const bool low_side = i < 2, left = i % 2 == 0;
+            const StaircaseSide side = low_side ? StaircaseSide::Low : StaircaseSide::Right;
+            changes.invalidated.push_back(foot_anchor(side, feet_[static_cast<size_t>(i)], left ? 0 : 1));
+            const MaintainedStaircase& S = low_side ? ds.low() : ds.right();
+            const auto st = left ? S.step_starting_at(Step::left_foot) : S.step_ending_at(Step::down_foot);
+            if (st && st->oblique >= 0) (low_side ? fresh_low : fresh_right).segments.push_back(*st);
         }
-        if (const int re = ds.right().down_edge(); re != re_) {
-            changes.invalidated.push_back(foot_anchor(StaircaseSide::Right, re_));
-            re_ = re;
-            if (auto st = ds.right().step_ending_at(Step::down_foot); st && st->oblique >= 0) fresh_right.segments.push_back(*st);
-        }
+        feet_ = now;
         if (s) drop_live(changes, invalidated_before);
         const size_t start = changes.families.size();
         if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right(), &changes), changes.families, &changes, s);
@@ -847,10 +909,11 @@ class TypeE {
     const prs::SimplePolygon& P_;
     int u_;
     bool filtered_;
-    int le_ = -1, re_ = -1;  // the feet's edges at the last update (incremental mode)
+    std::array<int, 4> feet_{-1, -1, -1, -1};  // the feet's edges at the last update (incremental mode)
     std::map<FamilyAnchor, int> present_;  // Edge, StepFrom and StepTo: how many steps provide it
-    std::map<std::vector<int>, std::vector<FamilyAnchor>> live_;  // live ids, with their anchors
-    std::map<FamilyAnchor, std::set<std::vector<int>>> live_by_anchor_;
+    using Live = std::pair<std::vector<int>, std::vector<FamilyAnchor>>;  // id, sorted anchors
+    std::set<Live> live_;
+    std::map<FamilyAnchor, std::set<Live>> live_by_anchor_;
     std::optional<FamilyEngine> E_;  // empty for a type constructed with DeferredFamilies
     std::vector<LocalMaxF> out_;
 };
