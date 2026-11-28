@@ -1628,3 +1628,11 @@ five heaviest), so ctest can run many at once; only compiling needs about 3 GB p
   (CMP0167 set to NEW: Boost's own CMake config).
 - Checks: the split suite (36 entries) passes in the default and the fast builds; corpus
   comparison 23 cases, 0 failing.
+
+**CI on Linux (2026-11-28).** Every Ubuntu CI run from 58d5088 to 8da8bbd failed one check, and
+only that one: test_pattern_reference's "the written-out regression polygon is
+notched(1, 500)". The written-out polygon is MinGW-w64 GCC's: GCC on Linux evaluates the two
+draws of the original generator's emplace_back(x + jit(g), y + jit(g)) in the other order, so
+its notched(1, 500) differs. The regression itself passed on Linux, since it uses the
+written-out polygon. The check now runs on MinGW only, and the comments of notched_ring.hpp
+(whose portable generator reproduces MinGW's polygons) say so.

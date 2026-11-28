@@ -11,7 +11,7 @@ namespace choi_test {
 // A uniform double in [a, b) from a 64-bit Mersenne Twister, the same on every platform.
 // std::uniform_real_distribution is implementation-defined (libc++ and libstdc++ give
 // different values); this reproduces libstdc++'s, so the polygons below are those the
-// tests were written against with GCC.
+// tests were written against with MinGW-w64 GCC on Windows.
 struct PortableUniform {
     double a, b;
     double operator()(std::mt19937_64& g) const {
@@ -25,9 +25,9 @@ inline prs_test::Ring notched(int m, unsigned seed) {
     std::mt19937_64 g(seed);
     const PortableUniform jit{-0.03, 0.03}, depth{0.15, 0.45};
     prs_test::Ring r;
-    // A point with jitter jit / s on each coordinate. The y offset is drawn first: GCC
-    // evaluated the original emplace_back(x + jit(g), y + jit(g)) right to left, and
-    // naming the draws fixes that order for every compiler.
+    // A point with jitter jit / s on each coordinate. The y offset is drawn first: MinGW-w64
+    // GCC evaluated the original emplace_back(x + jit(g), y + jit(g)) right to left (GCC on
+    // Linux does not), and naming the draws fixes that order for every compiler.
     auto point = [&](double x, double y, double s) {
         const double jy = jit(g), jx = jit(g);
         r.emplace_back(x + jx / s, y + jy / s);

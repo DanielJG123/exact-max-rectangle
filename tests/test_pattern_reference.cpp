@@ -177,10 +177,11 @@ static Rational sample_t(int k) {
     return t;
 }
 
-// notched(1, 500) as GCC's libstdc++ generates it, written out exactly (hex floats). The
-// regression below names its vertices, and std::uniform_real_distribution is
-// implementation-defined, so other standard libraries (libc++ on macOS) generate a
-// different polygon from the same seed.
+// notched(1, 500) as MinGW-w64 GCC generates it, written out exactly (hex floats). The
+// regression below names its vertices, and the generator is not portable: its
+// std::uniform_real_distribution is implementation-defined (libc++ on macOS differs), and the
+// order of the two draws in one emplace_back call is unspecified (GCC on Linux and on Windows
+// differ). So other platforms generate a different polygon from the same seed.
 static prs_test::Ring e2_regression_ring() {
     return {{-0x1.0637c6e817fd3p+0, -0x1.079a86a683be3p+0}, {-0x1.f67a1c6d4ceb2p-2, -0x1.fc7dd9ce5d0d7p-1},
             {-0x1.447d1f1e3fbb8p-6, -0x1.a28481a53689p-1},  {0x1.fcc2cd1bdc2c3p-2, -0x1.fb25dd3b56355p-1},
@@ -385,7 +386,7 @@ int main(int argc, char** argv) {
     const std::set<std::string> cde = subtypes_from_env({"C1", "C2", "C3", "D1", "D2", "E1", "E2", "E3"}), b{"B1", "B2", "B3"};
     const auto t0 = std::chrono::steady_clock::now();
     {
-#ifdef __GLIBCXX__
+#if defined(__GLIBCXX__) && defined(__MINGW32__)
         check(notched(1, 500) == e2_regression_ring(), "the written-out regression polygon is notched(1, 500)");
 #endif
         const prs::SimplePolygon P0(e2_regression_ring());
