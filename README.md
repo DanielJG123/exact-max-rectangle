@@ -103,7 +103,7 @@ the returned corners independently (a rectangle, its area, inside P).
 
 ## Building
 
-Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3, CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja.
+Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread.
 pedestrian-ray-shooting is taken from `../pedestrian-ray-shooting` if that directory
 exists, otherwise fetched from GitHub.
 

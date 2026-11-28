@@ -56,7 +56,7 @@ int main() {
             if (d == 0) continue;
             Rational v = eval(N, t) / d;
             if (v < 0) v = -v;
-            check(v.get_d() <= *ub, "trial " + std::to_string(trial) + ": |N/D| at " + t.get_str() + " is " +
+            check(v <= Rational(*ub), "trial " + std::to_string(trial) + ": |N/D| at " + t.get_str() + " is " +
                                         std::to_string(v.get_d()) + ", above the bound " + std::to_string(*ub));
         }
     }

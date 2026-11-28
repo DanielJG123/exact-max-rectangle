@@ -131,6 +131,8 @@ inline bool range_bound(const Poly& Np, const Poly& Dp, const arf_t lo, const ar
 
 // A rigorous upper bound on |N(t) / D(t)| for t in [lo, hi] (hi: nullopt for infinity), as a
 // double rounded up; nullopt if it cannot be bounded (fails open: the caller must not prune).
+// An identically zero numerator gives 0: the quotient is 0 wherever it is defined (callers
+// never evaluate it where a denominator vanishes). An identically zero denominator fails open.
 inline std::optional<double> area_upper_bound(const Poly& N0, const Poly& D0, const Rational& lo,
                                               const std::optional<Rational>& hi) {
     using namespace area_bound_detail;
@@ -152,7 +154,9 @@ inline std::optional<double> area_upper_bound(const Poly& N0, const Poly& D0, co
     arf_set_fmpq(a, q, prec, ARF_RND_DOWN);
     detail::to_fmpq(q, T);
     arf_set_fmpq(b, q, prec, ARF_RND_UP);
-    if (arf_cmp(a, b) < 0) ok = range_bound(N, D, a, b, acc);
+    // A range of one point (lo = hi) is evaluated at that point, not skipped: skipping left the
+    // bound at 0 and pruned a maximum tied with the floor (review #12).
+    if (arf_cmp(a, b) <= 0) ok = range_bound(N, D, a, b, acc);
     if (ok && !hi) {
         // Tail t in [T, infinity): t = T / s, s in (0, 1]. N(T / s) = s^-dN Nr(s) with
         // Nr(s) = sum n_i T^i s^(dN - i); the ratio is s^(dD - dN) Nr / Dr, bounded on [0, 1]

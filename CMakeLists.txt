@@ -14,6 +14,7 @@ set(PROJECTMIR_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../ProjectMIR/cpp/src" CACHE PAT
 find_path(GMP_INCLUDE_DIR NAMES gmpxx.h REQUIRED)
 find_library(GMP_LIBRARY NAMES gmp REQUIRED)
 find_library(GMPXX_LIBRARY NAMES gmpxx REQUIRED)
+find_library(MPFR_LIBRARY NAMES mpfr REQUIRED)  # FLINT's dependency; parallel.hpp asks it whether it is thread-safe
 find_path(FLINT_INCLUDE_DIR NAMES flint/qqbar.h REQUIRED)
 find_library(FLINT_LIBRARY NAMES flint REQUIRED)
 
@@ -23,7 +24,7 @@ if(EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
     add_subdirectory("${PRS_SOURCE_DIR}" prs EXCLUDE_FROM_ALL)
 else()
     include(FetchContent)
-    FetchContent_Declare(prs GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git GIT_TAG c89407d71affd08bfeba2b2096d952a3436de470)
+    FetchContent_Declare(prs GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git GIT_TAG 6c23f1d708fb49e6d0a1324d040bdbc851e7d468)
     FetchContent_MakeAvailable(prs)
     set(PRS_SOURCE_DIR "${prs_SOURCE_DIR}")  # its tests/ holds helpers the tests include
 endif()
@@ -32,7 +33,7 @@ add_library(choi INTERFACE)
 add_library(choi::choi ALIAS choi)
 target_include_directories(choi INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(choi SYSTEM INTERFACE ${FLINT_INCLUDE_DIR} ${GMP_INCLUDE_DIR})
-target_link_libraries(choi INTERFACE prs::prs ${FLINT_LIBRARY} ${GMPXX_LIBRARY} ${GMP_LIBRARY})
+target_link_libraries(choi INTERFACE prs::prs ${FLINT_LIBRARY} ${MPFR_LIBRARY} ${GMPXX_LIBRARY} ${GMP_LIBRARY})
 target_compile_features(choi INTERFACE cxx_std_17)
 find_package(Threads REQUIRED)
 target_link_libraries(choi INTERFACE Threads::Threads)
@@ -40,7 +41,7 @@ target_link_libraries(choi INTERFACE Threads::Threads)
 if(CHOI_BUILD_TESTS)
     enable_testing()
     set(split_tests test_b_reference test_pattern_reference test_parallel test_shared_families test_largest test_ties)
-    set(tests test_algebraic test_algebraic_rays test_staircase test_event_catalogue test_maintained_staircase test_double_staircase test_staircase_construction test_coincident_events test_order_labels test_b_reference test_type_a test_type_b1 test_type_b2 test_type_b3 test_type_cd test_type_f test_pattern_reference test_largest test_area_bounds test_shared_families test_parallel test_ties test_general_position)
+    set(tests test_algebraic test_algebraic_rays test_staircase test_event_catalogue test_maintained_staircase test_double_staircase test_staircase_construction test_coincident_events test_order_labels test_b_reference test_type_a test_type_b1 test_type_b2 test_type_b3 test_type_cd test_type_f test_pattern_reference test_largest test_area_bounds test_shared_families test_parallel test_ties test_general_position test_regressions)
     foreach(t ${tests})
         add_executable(${t} tests/${t}.cpp)
         target_link_libraries(${t} PRIVATE choi::choi)
@@ -78,7 +79,7 @@ if(CHOI_BUILD_TESTS)
     set_tests_properties(test_b_reference_0 test_b_reference_1 test_b_reference_2 PROPERTIES COST 40)
     # A quick tier for edits in progress: ctest -L quick (a few seconds each).
     set_tests_properties(test_algebraic test_algebraic_rays test_staircase test_order_labels test_type_a test_area_bounds
-                         test_type_b3 test_type_cd test_coincident_events test_general_position test_type_b2 test_type_b1
+                         test_type_b3 test_type_cd test_coincident_events test_general_position test_type_b2 test_type_b1 test_regressions
                          PROPERTIES LABELS quick)
     add_executable(check_b1_pinwheel_ends EXCLUDE_FROM_ALL tests/check_b1_pinwheel_ends.cpp)
     target_link_libraries(check_b1_pinwheel_ends PRIVATE choi::choi)

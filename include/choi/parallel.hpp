@@ -10,6 +10,9 @@
 
 #include "choi/algebraic.hpp"
 
+#include <flint/flint.h>
+#include <mpfr.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -21,8 +24,20 @@
 
 namespace choi {
 
-// The number of threads to use for `threads` (0: all hardware threads).
+// Whether FLINT and MPFR were built to be called from several threads (FLINT's threading
+// guide: thread-local storage in both). If not, everything runs on one thread (review #12).
+inline bool thread_safe_libraries() {
+#if defined(FLINT_USES_TLS) && FLINT_USES_TLS
+    return mpfr_buildopt_tls_p() != 0;
+#else
+    return false;
+#endif
+}
+
+// The number of threads to use for `threads` (0: all hardware threads); 1 if the libraries
+// are not thread-safe.
 inline int resolve_threads(int threads) {
+    if (!thread_safe_libraries()) return 1;
     if (threads > 0) return threads;
     const unsigned h = std::thread::hardware_concurrency();
     return h == 0 ? 1 : static_cast<int>(h);
@@ -31,9 +46,12 @@ inline int resolve_threads(int threads) {
 // fn(i, worker) for i = 0, ..., n - 1, on up to `threads` threads (the caller is worker 0).
 // Items are taken in increasing order by whichever worker is free. With one thread (or one
 // item) it is a plain loop in order, on the calling thread. The first exception thrown by
-// fn is rethrown after all workers stop; the remaining items are then skipped.
+// fn is rethrown after all workers stop; the remaining items are then skipped. If a thread
+// cannot be started, the items run on the threads that were (at least the caller). Each
+// worker frees FLINT's per-thread caches before it exits (flint_cleanup).
 template <class Fn>
 void parallel_for(size_t n, int threads, Fn&& fn) {
+    if (!thread_safe_libraries()) threads = 1;
     const int t = static_cast<int>(std::min<size_t>(static_cast<size_t>(std::max(1, threads)), n));
     if (t <= 1) {
         for (size_t i = 0; i < n; ++i) fn(i, 0);
@@ -59,7 +77,16 @@ void parallel_for(size_t n, int threads, Fn&& fn) {
     };
     std::vector<std::thread> pool;
     pool.reserve(static_cast<size_t>(t - 1));
-    for (int w = 1; w < t; ++w) pool.emplace_back(work, w);
+    for (int w = 1; w < t; ++w) {
+        try {
+            pool.emplace_back([&work, w] {
+                work(w);
+                flint_cleanup();
+            });
+        } catch (...) {  // out of threads: the ones started, and the caller, do the work
+            break;
+        }
+    }
     work(0);
     for (auto& th : pool) th.join();
     if (error) std::rethrow_exception(error);

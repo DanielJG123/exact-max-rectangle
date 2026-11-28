@@ -52,8 +52,7 @@ inline Angle angle_between(const Angle& a, const Angle& b) {
     if (!(a < b)) throw std::invalid_argument("choi: angle_between needs a < b");
     if (a.q == b.q) return Angle(a.q, rational_between(a.t, b.t));
     // b is in a later quadrant: pick a t above a.t in a's quadrant.
-    const Rational hi = Rational(static_cast<long>(a.t.approx()) + 2);
-    return Angle(a.q, rational_between(a.t, RealRoot(hi)));
+    return Angle(a.q, rational_between(a.t, RealRoot(rational_strictly_above(a.t))));
 }
 
 // Polynomials in t with rational coefficients, lowest degree first.

@@ -33,10 +33,17 @@
 
 namespace choi {
 
+// Rationals are GMP's mpq_class. GMP requires canonical values (a reduced fraction, positive
+// denominator); mpq_class(a, b) does not reduce, so values built that way must be
+// canonicalize()d. The conversion to FLINT below canonicalises, so a non-canonical value
+// passed to this library's wrappers is still read correctly (review #12).
 using Rational = mpq_class;
 
 namespace detail {
-inline void to_fmpq(fmpq_t out, const Rational& q) { fmpq_set_mpq(out, q.get_mpq_t()); }
+inline void to_fmpq(fmpq_t out, const Rational& q) {
+    fmpq_set_mpq(out, q.get_mpq_t());
+    fmpq_canonicalise(out);
+}
 inline Rational from_fmpq(const fmpq_t q) {
     Rational r;
     fmpq_get_mpq(r.get_mpq_t(), q);
@@ -194,6 +201,42 @@ class RealRoot {
     }
     qqbar_t x_;
 };
+
+// An exact rational strictly above (or below) the root: the upper (lower) end of a ball
+// enclosure, plus (minus) one. Exact for any magnitude, with no conversion through a machine
+// integer or a double (review #12: large tangents near a chart join).
+inline Rational rational_strictly_above(const RealRoot& x) {
+    arb_t a;
+    arb_init(a);
+    x.enclosure(a, 64);
+    arf_t u;
+    arf_init(u);
+    arb_get_ubound_arf(u, a, 64);
+    fmpq_t q;
+    fmpq_init(q);
+    arf_get_fmpq(q, u);
+    const Rational r = detail::from_fmpq(q) + 1;
+    fmpq_clear(q);
+    arf_clear(u);
+    arb_clear(a);
+    return r;
+}
+inline Rational rational_strictly_below(const RealRoot& x) {
+    arb_t a;
+    arb_init(a);
+    x.enclosure(a, 64);
+    arf_t l;
+    arf_init(l);
+    arb_get_lbound_arf(l, a, 64);
+    fmpq_t q;
+    fmpq_init(q);
+    arf_get_fmpq(q, l);
+    const Rational r = detail::from_fmpq(q) - 1;
+    fmpq_clear(q);
+    arf_clear(l);
+    arb_clear(a);
+    return r;
+}
 
 // A rational strictly between two real roots a < b (from ball enclosures, then checked exactly).
 inline Rational rational_between(const RealRoot& a, const RealRoot& b) {

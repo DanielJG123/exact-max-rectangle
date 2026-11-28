@@ -34,12 +34,12 @@ inline int sign_before(const Poly& p, const RealRoot& x) {
     if (p.size() >= 2)
         for (const auto& r : RealRoot::real_roots(p))
             if (r < x && (!lo || r > *lo)) lo = r;
-    const RealRoot a = lo ? *lo : RealRoot(Rational(static_cast<long>(std::floor(x.approx())) - 1));
+    const RealRoot a = lo ? *lo : RealRoot(rational_strictly_below(x));
     return sgn(eval_poly(p, rational_between(a, x)));
 }
 // A rational strictly above x.
 inline Rational rational_above(const RealRoot& x) {
-    return rational_between(x, RealRoot(Rational(static_cast<long>(std::floor(x.approx())) + 2)));
+    return rational_between(x, RealRoot(rational_strictly_above(x)));
 }
 
 // Closed intervals of orientations, merged when one ends where the next starts.
