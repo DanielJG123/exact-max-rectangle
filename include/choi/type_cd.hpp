@@ -362,12 +362,13 @@ class TypeD {
 // E is its own mirror image.
 class TypeE {
    public:
-    TypeE(const prs::SimplePolygon& P, int u, DeferredFamilies) : P_(P), u_(u) {}
+    TypeE(const prs::SimplePolygon& P, int u, DeferredFamilies) : P_(P), u_(u), filtered_(true) {}
     TypeE(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
-        : P_(M.polygon()), u_(u), E_(std::in_place, M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
-              generate(ds, out);
-          }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
-              update(ds, changes);
+        : P_(M.polygon()), u_(u), filtered_(!recompute),
+          E_(std::in_place, M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
+              generate(ds, s, out);
+          }, [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) {
+              update(ds, s, changes);
           }, recompute, stats) {}
     const std::vector<LocalMaxF>& maxima() const {
         static const std::vector<LocalMaxF> none;
@@ -375,10 +376,10 @@ class TypeE {
     }
     // For a shared rotation (FamilyEngine::run_shared): no engine of its own.
     FamilyEngine::Generator generator() {
-        return [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) { generate(ds, out); };
+        return [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) { generate(ds, s, out); };
     }
     FamilyEngine::Updater updater() {
-        return [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) { update(ds, changes); };
+        return [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) { update(ds, s, changes); };
     }
 
    private:
@@ -403,15 +404,63 @@ class TypeE {
         return out;
     }
 
-    void generate(const DoubleStaircase& ds, std::vector<Family>& out) const {
-        generate_selected(ds, items(ds.low()), items(ds.right()), out);
+    // Pairing (spec/03 3.26). An E rectangle's bottom side lies at one height on both of its
+    // staircase items (two oblique segments, or a segment and an extremal vertex), so only
+    // pairs whose height ranges overlap can hold one. Incrementally (filtered_), a changed
+    // item is paired with the overlapping items of the other staircase only, and a pair that
+    // starts to overlap later does so at a horizontal alignment of two extremal vertices on
+    // opposite staircases (a cross alignment, popped by the double staircase), where it is
+    // added. live_ holds the registered pairs, so that none is registered twice; a pair stays
+    // registered until one of its items changes. The recompute mode pairs every item, as the
+    // reference for the incremental one (test_type_cd).
+    using AnchorPair = std::pair<FamilyAnchor, FamilyAnchor>;
+    struct Range {  // heights in C_theta at the sample orientation
+        FieldValue lo, hi;
+    };
+    static Range ordered(FieldValue a, FieldValue b) { return b < a ? Range{b, a} : Range{a, b}; }
+    static bool overlap(const Range& x, const Range& y) { return !(x.hi < y.lo) && !(y.hi < x.lo); }
+    static Range low_range(const DoubleStaircase& ds, const Step& L, const Angle& s) {
+        return ordered(ds.low().position_at(L.b, s).y, ds.low().position_at(L.a, s).y);
+    }
+    static Range low_point(const DoubleStaircase& ds, int w, const Angle& s) {
+        const FieldValue y = ds.low().position_at(w, s).y;
+        return {y, y};
+    }
+    // The right staircase is in its own axes, a quarter turn on: its x is C_theta's y.
+    static Range right_range(const DoubleStaircase& ds, const Step& R, const Angle& s) {
+        const Angle s2 = DoubleStaircase::to_right(s);
+        return ordered(ds.right().position_at(R.a, s2).x, ds.right().position_at(R.b, s2).x);
+    }
+    static Range right_point(const DoubleStaircase& ds, int w, const Angle& s) {
+        const FieldValue x = ds.right().position_at(w, DoubleStaircase::to_right(s)).x;
+        return {x, x};
     }
 
+    void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
+        if (filtered_) live_.clear();
+        generate_selected(ds, items(ds.low()), items(ds.right()), out, nullptr, filtered_ ? &s : nullptr);
+    }
+
+    // With `s` (the incremental mode): only pairs that overlap in height at s and are not
+    // registered yet; they are recorded in live_.
     void generate_selected(const DoubleStaircase& ds, const Items& low, const Items& right,
-                           std::vector<Family>& out, FamilyChanges* changes = nullptr) const {
+                           std::vector<Family>& out, FamilyChanges* changes = nullptr, const Angle* s = nullptr) {
         if (changes && changes->stats)
             changes->pair_attempts += low.segments.size() * right.segments.size() +
                 low.vertices.size() * right.segments.size() + low.segments.size() * right.vertices.size();
+        std::vector<Range> lseg, lver, rseg, rver;
+        if (s) {
+            for (const Step& L : low.segments) lseg.push_back(low_range(ds, L, *s));
+            for (int w : low.vertices) lver.push_back(low_point(ds, w, *s));
+            for (const Step& R : right.segments) rseg.push_back(right_range(ds, R, *s));
+            for (int w : right.vertices) rver.push_back(right_point(ds, w, *s));
+        }
+        // Whether to register the pair (a, b) of items with height ranges x and y.
+        auto take = [&](const FamilyAnchor& a, const FamilyAnchor& b, const Range* x, const Range* y) {
+            if (!s) return true;
+            if (!overlap(*x, *y)) return false;
+            return live_.insert({a, b}).second;
+        };
         const Charts H{P_};
         const int u = u_;
         const int le = ds.low().left_edge(), de = ds.low().down_edge(), re = ds.right().down_edge(), rle = ds.right().left_edge();
@@ -442,8 +491,13 @@ class TypeE {
         };
         auto reflex = [&](int w) { return w >= 0 && P_.is_reflex(w); };
         auto incident = [&](int e, int w) { return w >= 0 && (e == w || e == P_.prev(w)); };
-        for (const Step& L : low.segments)
-            for (const Step& R : right.segments) {
+        for (size_t li = 0; li < low.segments.size(); ++li)
+            for (size_t ri = 0; ri < right.segments.size(); ++ri) {
+                const Step& L = low.segments[li];
+                const Step& R = right.segments[ri];
+                if (!take(step_anchor(StaircaseSide::Low, L), step_anchor(StaircaseSide::Right, R), s ? &lseg[li] : nullptr,
+                          s ? &rseg[ri] : nullptr))
+                    continue;
                 const int el = L.oblique, er = R.oblique;
                 auto both = [H, low_ok, right_ok, L, R, el, er](int c, const Frac& y) {
                     auto g = low_ok(L, c, H.x_on(el, c, y), y);
@@ -489,8 +543,13 @@ class TypeE {
                 }
             }
         // E1 with a corner on a vertex: the bottom side at that vertex's height.
-        for (int w : low.vertices)
-            for (const Step& R : right.segments) {
+        for (size_t wi = 0; wi < low.vertices.size(); ++wi)
+            for (size_t ri = 0; ri < right.segments.size(); ++ri) {
+                const int w = low.vertices[wi];
+                const Step& R = right.segments[ri];
+                if (!take(vertex_anchor(StaircaseSide::Low, w), step_anchor(StaircaseSide::Right, R), s ? &lver[wi] : nullptr,
+                          s ? &rseg[ri] : nullptr))
+                    continue;
                 const int er = R.oblique;
                 Family f;
                 f.id = {51, 1, w, er};
@@ -502,8 +561,13 @@ class TypeE {
                 f.conditions = [H, w, er, R, right_ok](int c) { return right_ok(R, c, H.x_on(er, c, H.Y(w, c)), H.Y(w, c)); };
                 out.push_back(f);
             }
-        for (int w : right.vertices)
-            for (const Step& L : low.segments) {
+        for (size_t wi = 0; wi < right.vertices.size(); ++wi)
+            for (size_t li = 0; li < low.segments.size(); ++li) {
+                const int w = right.vertices[wi];
+                const Step& L = low.segments[li];
+                if (!take(step_anchor(StaircaseSide::Low, L), vertex_anchor(StaircaseSide::Right, w), s ? &lseg[li] : nullptr,
+                          s ? &rver[wi] : nullptr))
+                    continue;
                 const int el = L.oblique;
                 Family f;
                 f.id = {51, 2, el, w};
@@ -518,7 +582,7 @@ class TypeE {
     }
 
     Items changed_items(const MaintainedStaircase& S, StaircaseSide side, const StaircaseChanges& log,
-                        FamilyChanges& changes) const {
+                        FamilyChanges& changes) {
         Items found;
         for (int a : log.step_starts) {
             changes.invalidated.push_back({side, FamilyAnchor::Kind::Step, a});
@@ -532,12 +596,20 @@ class TypeE {
         return found;
     }
 
-    void update(const DoubleStaircase& ds, FamilyChanges& changes) const {
+    void update(const DoubleStaircase& ds, const Angle& sample, FamilyChanges& changes) {
+        const Angle* s = filtered_ ? &sample : nullptr;
         const StaircaseChanges low(ds.low()), right(ds.right());
+        const size_t invalidated_before = changes.invalidated.size();
         const Items fresh_low = changed_items(ds.low(), StaircaseSide::Low, low, changes);
         const Items fresh_right = changed_items(ds.right(), StaircaseSide::Right, right, changes);
+        if (s && changes.invalidated.size() > invalidated_before) {  // the engine drops their families
+            const std::set<FamilyAnchor> gone(changes.invalidated.begin() + static_cast<long>(invalidated_before),
+                                              changes.invalidated.end());
+            for (auto it = live_.begin(); it != live_.end();)
+                it = gone.count(it->first) || gone.count(it->second) ? live_.erase(it) : std::next(it);
+        }
         const size_t start = changes.families.size();
-        if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right(), &changes), changes.families, &changes);
+        if (!fresh_low.empty()) generate_selected(ds, fresh_low, items(ds.right(), &changes), changes.families, &changes, s);
         changes.count_generated(LowStep, start);
         const size_t after_low = changes.families.size();
         if (!fresh_right.empty()) {
@@ -550,13 +622,31 @@ class TypeE {
             vertices.erase(std::remove_if(vertices.begin(), vertices.end(), [&](int w) {
                 return low.vertex_changed(w);
             }), vertices.end());
-            generate_selected(ds, unchanged_low, fresh_right, changes.families, &changes);
+            generate_selected(ds, unchanged_low, fresh_right, changes.families, &changes, s);
         }
         changes.count_generated(RightStep, after_low);
+        if (!s) return;
+        // Cross alignments: pairs of items at the two aligned vertices may start to overlap.
+        const size_t after_right = changes.families.size();
+        for (const auto& [a, b] : ds.popped_pairs())
+            for (const auto& [lv, rv] : {std::make_pair(a, b), std::make_pair(b, a)}) {
+                if (!ds.low().is_extremal(lv) || !ds.right().is_extremal(rv)) continue;
+                Items li, ri;
+                for (const auto& st : {ds.low().step_starting_at(lv), ds.low().step_ending_at(lv)})
+                    if (st && st->oblique >= 0) li.segments.push_back(*st);
+                if (ds.low().step_ending_at(lv)) li.vertices.push_back(lv);
+                for (const auto& st : {ds.right().step_starting_at(rv), ds.right().step_ending_at(rv)})
+                    if (st && st->oblique >= 0) ri.segments.push_back(*st);
+                if (ds.right().step_ending_at(rv)) ri.vertices.push_back(rv);
+                generate_selected(ds, li, ri, changes.families, &changes, s);
+            }
+        changes.count_generated(PoppedPair, after_right);
     }
 
     const prs::SimplePolygon& P_;
     int u_;
+    bool filtered_;
+    std::set<AnchorPair> live_;
     std::optional<FamilyEngine> E_;  // empty for a type constructed with DeferredFamilies
 };
 

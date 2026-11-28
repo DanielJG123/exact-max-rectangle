@@ -1515,3 +1515,44 @@ is strictly smaller than feasible rectangles next to it. No real misses.
 polygon has an interior maximum of B3's midpoint shape (3.19). All test polygons have at
 most 20 vertices: the brute-force references grow too fast for larger ones.
 - Full suite after these test changes: 22 of 22 tests pass.
+
+## 3.26 Type E: pairing by height overlap (issue #2, first step, 2026-11-28)
+
+An E rectangle's bottom side lies at one height on both of its staircase items (two oblique
+segments, or a segment and an extremal vertex), so only pairs whose height ranges overlap
+can hold one. Before, a changed item was paired with every item of the other staircase
+(3.16), and the corner conditions found that most pairs never hold a rectangle.
+
+Now, in the incremental mode (`TypeE`, type_cd.hpp):
+- a changed item is paired only with the items of the other staircase whose height range
+  (in C_theta, at the sample after the event) overlaps its own;
+- a pair can start to overlap later, with neither item changing, only when an endpoint of
+  one reaches the height of an endpoint of the other. Both endpoints are then extremal
+  vertices on opposite staircases (the feet are at the shared top, u's height, and the
+  shared bottom, delta-bar(u)), so this is a cross alignment, which the double staircase
+  pops. There, the items at the two aligned vertices are paired if they overlap;
+- `live_` holds the registered pairs, so that none is registered twice; a pair stays
+  registered until one of its items changes (the engine then drops its families).
+The recompute mode still pairs every item in each window, and stays the exact reference.
+
+**Evidence.**
+- `test_type_cd`: incremental and recomputed E equal exactly, on the 3 default polygons
+  (4,851 checks) and on 10 (52,598 checks), 0 failures. Mutation: without the pairing at
+  cross alignments, 10 failures.
+- `test_cde_vs_reference` on 11 polygons: as before (344 of 357 matched, 13 hand-overs, the
+  one C case of issue #9, no misses); `test_shared_families`: 0 failures.
+- `experiment_type_bounds star N 201 all`, E over all tops, before / after: n = 16: 724 /
+  433 families generated, peak live 24 / 10; n = 32: 1,606 / 745, peak 20 / 8. The same
+  maxima (81 and 252).
+- Corpus with `CHOI_LARGEST_MODE=fast`: output identical; 20.9 s with 1 thread (21.2 s
+  before; E is a small share of the time, so the saving is small).
+
+**Not yet the paper's bound.** Finding a changed item's overlapping items still scans the
+other staircase, O(n) per changed item (the staircase tree can answer these height range
+queries in O(log n + k)). More importantly, a changed item still yields one family per
+overlapping item, k of them, because families are anchored to staircase steps: a step
+change that keeps its oblique edge invalidates and re-pairs them. The paper keys E's
+families by edge pair (Section 6, case 1, pairing by the tip's horizontal ray) and counts
+O(1) per event. Matching it needs edge-keyed anchors in the family engine for E.
+- Full suite: 22 of 22 tests pass; corpus comparison 23 cases, 0 failing; check mode with 6
+  threads equal to the full solver on all 25 rings.
