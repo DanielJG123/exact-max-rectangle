@@ -5,7 +5,7 @@
 // - The area and type equal largest_rectangle(P)'s (the unpruned solver), as for 1 thread.
 // - Only the pruning counters (LargestStats) may differ between thread counts.
 //
-//   test_parallel [polygons, default 3] [threads, default 8]
+//   test_parallel [polygons, default 3] [threads, default 8] [only polygon]
 #include "choi/largest.hpp"
 #include "notched_ring.hpp"
 #include "polygons.hpp"
@@ -57,7 +57,9 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring, i
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
     const int threads = argc > 2 ? std::atoi(argv[2]) : 8;
+    const int only_polygon = argc > 3 ? std::atoi(argv[3]) : -1;  // the suite runs one per entry
     for (int s = 0; s < polygons; ++s) {
+        if (only_polygon >= 0 && s != only_polygon) continue;
         switch (s % 4) {
             case 0: check_polygon("notched(1, " + std::to_string(700 + s) + ")", choi_test::notched(1, 700 + s), threads); break;
             case 1: check_polygon("star(12, " + std::to_string(700 + s) + ")", prs_test::star(12, 700 + s, 0.05), threads); break;

@@ -141,7 +141,9 @@ int main(int argc, char** argv) {
         return failures == 0 ? 0 : 1;
     }
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
+    const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // the suite runs one per entry
     for (int s = 0; s < polygons; ++s) {
+        if (only_polygon >= 0 && s != only_polygon) continue;
         switch (s % 4) {
             case 0: check_polygon("notched(1, " + std::to_string(400 + s) + ")", choi_test::notched(1, 400 + s)); break;
             case 1: check_polygon("star(12, " + std::to_string(400 + s) + ")", prs_test::star(12, 400 + s, 0.05)); break;

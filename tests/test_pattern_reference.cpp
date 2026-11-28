@@ -389,7 +389,7 @@ int main(int argc, char** argv) {
         check(notched(1, 500) == e2_regression_ring(), "the written-out regression polygon is notched(1, 500)");
 #endif
         const prs::SimplePolygon P0(e2_regression_ring());
-        regression_e2(P0);
+        if (only_polygon <= 0) regression_e2(P0);  // once, with polygon 0 when the suite splits
     }
     long ds = 0, lm = 0;
     std::map<std::string, long> feasible;  // subtype -> (u, placement) with a feasible rectangle

@@ -1592,3 +1592,39 @@ that every such input would fail rather than give a wrong answer.
 - Full suite: 23 of 23 tests pass; corpus comparison 23 cases, 0 failing; check mode with 6
   threads equal to the full solver on all 25 rings; `test_largest` on the 27 generated
   polygons: 1,130 checks, 0 failures, none rejected by the new check.
+
+## 3.28 A faster test suite and build (issue #8, 2026-11-28)
+
+Measured on the development laptop (i7-1280P: 6 performance cores with 2 threads each and 8
+efficiency cores; 16 GB), one run each.
+
+**Running.** A test needs little memory at run time (peak working set 31 to 184 MB for the
+five heaviest), so ctest can run many at once; only compiling needs about 3 GB per job.
+- The heaviest tests are registered as one ctest entry per polygon (test_b_reference,
+  test_pattern_reference, test_parallel, test_shared_families, test_largest) or in two halves
+  (test_ties, each half with a polygon that has ties). The entries' checks add up to one run
+  of the old default: for example 754,539 against 754,491 for test_b_reference, the
+  difference being per-run bookkeeping checks; no polygon is dropped.
+- `COST` starts the longest entries first; a `quick` label marks 12 tests of a few seconds
+  (`ctest -L quick`).
+- Whole suite: about 700 s serially; 288 s with `-j 4`, 235 s with `-j 8`, 197 s with
+  `-j 12`. Each test runs about twice as slowly when 8 run at once (the laptop's clock and its
+  efficiency cores), so the speedup is about 3.5 times, not 12; the longest entry
+  (test_pattern_reference polygon 0, about 80 s alone) now bounds it.
+
+**Building.**
+- Experiments, the references beyond the suite and the benchmark are no longer in the
+  default build (`EXCLUDE_FROM_ALL`; `--target experiments` builds them): 23 programs instead
+  of 34.
+- `CHOI_FAST_TESTS=ON` compiles the suite at `-O1`. One test (test_type_cd) compiles in 12.3 s
+  at `-O1` against 18.9 s at `-O3` (17.2 s at `-O2`); only 2.8 s of it is parsing and template
+  instantiation (`-fsyntax-only`), so precompiled headers would save little and were not
+  used. Run time hardly changes, since most of it is in FLINT and GMP: test_b_reference
+  polygon 0 takes 51.3 s against 47.5 s, test_type_cd 11.5 s against 11.7 s. The experiments
+  and the benchmark keep `-O3`.
+- Clean build of the suite, one compile at a time: 323 s by default, 205 s with
+  `CHOI_FAST_TESTS=ON`. With memory for more jobs, `-j` divides these further.
+- CI builds with `CHOI_FAST_TESTS=ON`; the CMake policy warning about FindBoost is gone
+  (CMP0167 set to NEW: Boost's own CMake config).
+- Checks: the split suite (36 entries) passes in the default and the fast builds; corpus
+  comparison 23 cases, 0 failing.

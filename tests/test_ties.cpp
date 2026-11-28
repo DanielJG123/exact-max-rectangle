@@ -10,7 +10,8 @@
 //   areas and corners), and largest_rectangle(P) and largest(P) are its first entry.
 // At least one polygon must have two or more tied rectangles, or the test does not test ties.
 //
-//   test_ties [polygons, default 6] [threads, default 4]
+//   test_ties [polygons, default 6] [threads, default 4] [first polygon, default 0]
+// (the suite runs polygons 0 to 2 and 3 to 5 as two entries; each half has a polygon with ties)
 #include "choi/largest.hpp"
 
 #include <cmath>
@@ -68,8 +69,9 @@ static bool same_list(const std::vector<choi::Rectangle>& a, const std::vector<c
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 6;
     const int threads = argc > 2 ? std::atoi(argv[2]) : 4;
+    const int first = argc > 3 ? std::atoi(argv[3]) : 0;
     int with_ties = 0;
-    for (int s = 0; s < polygons; ++s) {
+    for (int s = first; s < polygons; ++s) {
         const int k = 4 + s % 3;
         const std::string name = "mirror_star(" + std::to_string(k) + ", " + std::to_string(800 + s) + ")";
         const prs::SimplePolygon P(mirror_star(k, 800 + s));
@@ -98,8 +100,8 @@ int main(int argc, char** argv) {
         for (const auto& r : full) std::cout << " " << r.type;
         std::cout << "\n";
     }
-    check(polygons == 0 || with_ties > 0, "no polygon has two tied largest rectangles");
-    std::cout << "test_ties: " << with_ties << " of " << polygons << " polygons with ties; " << checks << " checks, " << failures
+    check(polygons <= first || with_ties > 0, "no polygon has two tied largest rectangles");
+    std::cout << "test_ties: " << with_ties << " of " << polygons - first << " polygons with ties; " << checks << " checks, " << failures
               << " failures\n";
     return failures == 0 ? 0 : 1;
 }

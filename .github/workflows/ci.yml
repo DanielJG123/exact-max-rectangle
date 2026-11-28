@@ -24,8 +24,9 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install gmp flint ninja
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
-      # Each test is a large template-heavy translation unit: limit parallel compiles.
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_FAST_TESTS=ON -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
+      # Each test is a large template-heavy translation unit (about 3 GB to compile): limit
+      # parallel compiles. The default build is the suite only; experiments are not built.
       - name: Build
         run: cmake --build build -j 2
       - name: Test

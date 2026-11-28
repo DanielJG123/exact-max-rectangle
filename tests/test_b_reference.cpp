@@ -280,10 +280,12 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
 int main(int argc, char** argv) {
     check_samples_canonical();
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
+    const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // the suite runs one per entry
     const auto t0 = std::chrono::steady_clock::now();
     long ds = 0, lm = 0;
     std::map<int, long> found;  // pattern -> number of (u, pattern) with a feasible DS
     for (int s = 0; s < polygons; ++s) {
+        if (only_polygon >= 0 && s != only_polygon) continue;
         // Three by default (about a minute each); from the fourth on, notched squares
         // with two notches per side (28 vertices), much slower.
         const auto ring = s >= 3       ? notched(2, 200 + s)
