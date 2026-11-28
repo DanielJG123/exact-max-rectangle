@@ -51,7 +51,7 @@ class TypeC {
         // The paper's check of each candidate (Lemmas 15 and 16): Gamma_theta(Z) in P, O(log n).
         const RectangleContainment C(M.ray_shooter());
         for (const auto& m : E_->maxima())
-            if (contained(C, m, containment_stats)) out_.push_back(m);
+            if (contained(C, M.ray_shooter(), m, containment_stats)) out_.push_back(m);
     }
     // For a shared rotation (FamilyEngine::run_shared): no engine of its own; generator() and
     // updater() for the shared run, and accept() for its maxima.
@@ -67,7 +67,7 @@ class TypeC {
         const RectangleContainment C(M.ray_shooter());
         std::vector<LocalMaxF> out;
         for (const auto& m : ms)
-            if (contained(C, m, nullptr)) out.push_back(m);
+            if (contained(C, M.ray_shooter(), m, nullptr)) out.push_back(m);
         return out;
     }
     const std::vector<LocalMaxF>& maxima() const { return out_; }
@@ -75,7 +75,8 @@ class TypeC {
    private:
     // Top side through u, the top-right corner lambda-bar(u) on e = id[3], the bottom-left
     // corner on the oblique edge id[2], or on the vertex id[1] (C1 with the corner on a vertex).
-    bool contained(const RectangleContainment& C, const LocalMaxF& m, RectangleContainment::Stats* stats) const {
+    bool contained(const RectangleContainment& C, const prs::RayShooter& rays, const LocalMaxF& m,
+                   RectangleContainment::Stats* stats) const {
         const auto& [L, B, R, T] = m.box;
         const int c = m.th.quadrant();
         const LocalLin U = local_lin(P_.vertex(u_), c);
@@ -83,74 +84,131 @@ class TypeC {
         const RectangleContainment::Source right{false, m.id[3], {R, T}};
         const bool on_vertex = m.id[2] < 0;
         const RectangleContainment::Source corner{on_vertex, on_vertex ? m.id[1] : m.id[2], {L, B}};
-        return C.contains(m.th, L, B, R, T, top, right, corner, corner, stats) && feasible_inside(m);
+        return C.contains(m.th, L, B, R, T, top, right, corner, corner, stats) && feasible_inside(m, rays);
     }
 
-    // One-sided feasibility at an interval end (issue #9, spec/03 3.29). The families'
-    // intervals are where they are possibly feasible, and containment is checked at the
-    // candidate itself. At an end (a ray event, say) the rectangle can be contained while the
-    // family is infeasible just inside its interval: it is then the limit of a neighbouring
-    // family, not a maximum of its own. A new crossing of the boundaries can only start where
-    // they touch at the end: a vertex of P on the rectangle's boundary, or a corner of the
-    // rectangle on an edge of P (generic position: no edge along a side). So, one-sidedly into
-    // the interval (just after a start, just before an end), with exact signs of rational
-    // functions of t:
-    // - no vertex touching the boundary moves strictly inside the rectangle;
-    // - no corner on an edge moves out of P: to the right of the edge for a corner inside the
-    //   edge or at a convex vertex (of either edge there), of both edges at a reflex vertex.
-    // The family's own contacts hold identically along it, so their signs are zero.
-    bool feasible_inside(const LocalMaxF& m) const {
+    // One-sided feasibility at an interval end (issues #9 and review 3, spec/03 3.29, 3.31). The
+    // families' intervals are where they are possibly feasible, and containment is checked at
+    // the candidate itself. At an end (a ray event, say) the rectangle can be contained while
+    // the family is infeasible just inside its interval: it is then the limit of a neighbouring
+    // family, not a maximum of its own. So containment is also decided just inside the
+    // interval, exactly:
+    // - Containment of the family's rectangle can change only at a root of one of these
+    //   rational functions of t: a vertex of P on the line of a side (x_w - L, x_w - R,
+    //   y_w - B, y_w - T), a corner on the line of an edge of P (the cross product), or a pole
+    //   of a side. Between two consecutive roots it is constant.
+    // - So the nearest root r on the interval's side of t0 is found, and the four sides of the
+    //   rectangle at a rational strictly between t0 and r are tested with exact segment
+    //   containment (segment_inside; P is simple, so a rectangle whose boundary lies in P lies
+    //   in P). The chart's parametrisation extends past t = 0, so an end at a chart's start is
+    //   sampled at a negative t, with the same formulas.
+    // This replaces a test of the touching contacts alone, which missed a reflex vertex's edges
+    // cutting into the rectangle while the vertex moved out (review 3).
+    // Whether p certainly has no root in [lo, hi] (a ball evaluation; false when unsure).
+    static bool root_free(const Poly& p, const Rational& lo, const Rational& hi) {
+        arb_poly_t a;
+        arb_poly_init(a);
+        area_bound_detail::to_arb_poly(a, p);
+        arf_t l, h;
+        arf_init(l);
+        arf_init(h);
+        fmpq_t q;
+        fmpq_init(q);
+        detail::to_fmpq(q, lo);
+        arf_set_fmpq(l, q, 64, ARF_RND_DOWN);
+        detail::to_fmpq(q, hi);
+        arf_set_fmpq(h, q, 64, ARF_RND_UP);
+        arb_t x, y;
+        arb_init(x);
+        arb_init(y);
+        arb_set_interval_arf(x, l, h, 64);
+        arb_poly_evaluate(y, a, x, 64);
+        const bool free = !arb_contains_zero(y);
+        arb_clear(x);
+        arb_clear(y);
+        fmpq_clear(q);
+        arf_clear(l);
+        arf_clear(h);
+        arb_poly_clear(a);
+        return free;
+    }
+    bool feasible_inside(const LocalMaxF& m, const prs::RayShooter& rays) const {
         if (!m.endpoint || m.side == 0) return true;
-        const RealRoot& t = m.th.t;
+        const RealRoot& t0 = m.th.t;
         const int c = m.th.quadrant();
-        auto one_sided = [&](const Frac& f) {
-            return m.side > 0 ? sign_after(f, t) : b_detail::sign_before(f.N, t) * b_detail::sign_before(f.D, t);
-        };
-        auto lin = [](const Poly& p) { return Frac{p, Poly{Rational(1)}}; };
-        auto sub = [](const Frac& a, const Frac& b) { return b_detail::frac_sub(a, b); };
         const auto& [Lf, Bf, Rf, Tf] = m.sides;
-        const auto& [L, B, R, T] = m.box;
         const int n = P_.size();
-        // Vertices on the boundary at t: none may move strictly inside.
+        std::vector<Poly> events;
+        for (const Frac* f : {&Lf, &Bf, &Rf, &Tf}) events.push_back(f->D);
         for (int w = 0; w < n; ++w) {
             const LocalLin V = local_lin(P_.vertex(w), c);
-            const FieldValue x = value_at(V.X, t), y = value_at(V.Y, t);
-            if (sgn(x - L) < 0 || sgn(R - x) < 0 || sgn(y - B) < 0 || sgn(T - y) < 0) continue;  // outside at t
-            if (one_sided(sub(lin(V.X), Lf)) > 0 && one_sided(sub(Rf, lin(V.X))) > 0 && one_sided(sub(lin(V.Y), Bf)) > 0 &&
-                one_sided(sub(Tf, lin(V.Y))) > 0)
-                return false;
+            for (const Frac* f : {&Lf, &Rf}) events.push_back(V.X * f->D - f->N);
+            for (const Frac* f : {&Bf, &Tf}) events.push_back(V.Y * f->D - f->N);
         }
-        // Corners on edges at t: none may leave P.
-        const std::array<std::pair<const Frac*, const Frac*>, 4> corner_f{
-            {{&Lf, &Tf}, {&Rf, &Tf}, {&Rf, &Bf}, {&Lf, &Bf}}};
-        const std::array<std::pair<const FieldValue*, const FieldValue*>, 4> corner_v{{{&L, &T}, {&R, &T}, {&R, &B}, {&L, &B}}};
-        // cross(E2 - E1, C - E1) for edge e: positive on P's side (P is counterclockwise).
-        auto side_of = [&](int e, const Frac& cx, const Frac& cy) {
+        const std::array<std::pair<const Frac*, const Frac*>, 4> corner{{{&Lf, &Tf}, {&Rf, &Tf}, {&Rf, &Bf}, {&Lf, &Bf}}};
+        for (int e = 0; e < n; ++e) {
             const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
-            const Frac dx = lin(E2.X - E1.X), dy = lin(E2.Y - E1.Y);
-            const Frac a = sub(cx, lin(E1.X)), b = sub(cy, lin(E1.Y));
-            return sub(Frac{dx.N * b.N, dx.D * b.D}, Frac{dy.N * a.N, dy.D * a.D});
-        };
-        for (int k = 0; k < 4; ++k) {
-            const FieldValue& cx = *corner_v[static_cast<size_t>(k)].first;
-            const FieldValue& cy = *corner_v[static_cast<size_t>(k)].second;
-            const Frac& fx = *corner_f[static_cast<size_t>(k)].first;
-            const Frac& fy = *corner_f[static_cast<size_t>(k)].second;
-            for (int w = 0; w < n; ++w) {  // a corner at vertex w
-                const LocalLin V = local_lin(P_.vertex(w), c);
-                if (sgn(value_at(V.X, t) - cx) != 0 || sgn(value_at(V.Y, t) - cy) != 0) continue;
-                const int in = one_sided(side_of(P_.prev(w), fx, fy)), out = one_sided(side_of(w, fx, fy));
-                if (P_.is_reflex(w) ? (in < 0 && out < 0) : (in < 0 || out < 0)) return false;
+            const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+            for (const auto& [fx, fy] : corner)  // cross(E2 - E1, C - E1), times fx.D fy.D
+                events.push_back(dX * (fy->N - E1.Y * fy->D) * fx->D - dY * (fx->N - E1.X * fx->D) * fy->D);
+        }
+        // A rational sample ts on the interval's side with no root of any event polynomial
+        // between t0 and ts. The polynomials vanishing at t0 (the contacts there) are isolated
+        // exactly; the others are shown root-free on the window by ball evaluation, which is
+        // fast, with the window halved when it is inconclusive and an exact isolation as the
+        // last resort.
+        auto nearest = [&](const Poly& p, std::optional<RealRoot>& near) {
+            for (const auto& r : RealRoot::real_roots(p)) {
+                if (m.side > 0 ? !(r > t0) : !(r < t0)) continue;
+                if (!near || (m.side > 0 ? r < *near : r > *near)) near = r;
             }
-            for (int e = 0; e < n; ++e) {  // a corner strictly inside edge e
-                const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
-                const FieldValue x1 = value_at(E1.X, t), y1 = value_at(E1.Y, t), x2 = value_at(E2.X, t), y2 = value_at(E2.Y, t);
-                if (sgn((x2 - x1) * (cy - y1) - (y2 - y1) * (cx - x1)) != 0) continue;
-                if (!(sgn((cx - x1) * (x2 - x1) + (cy - y1) * (y2 - y1)) > 0 && sgn((cx - x2) * (x1 - x2) + (cy - y2) * (y1 - y2)) > 0))
-                    continue;
-                if (one_sided(side_of(e, fx, fy)) < 0) return false;
+        };
+        std::optional<RealRoot> near;
+        std::vector<Poly> others;
+        for (const Poly& p0 : events) {
+            Poly p = trim(p0);
+            if (p.size() < 2) continue;
+            if (sign_at(p, t0) == 0) nearest(p, near);
+            else others.push_back(std::move(p));
+        }
+        const Rational t0_below = rational_strictly_below(t0), t0_above = rational_strictly_above(t0);
+        auto sample = [&] {
+            return m.side > 0 ? (near ? rational_between(t0, *near) : t0_above) : (near ? rational_between(*near, t0) : t0_below);
+        };
+        Rational ts = sample();
+        for (const Poly& p : others) {
+            for (int halvings = 0;; ++halvings) {
+                // The closed window from t0 to ts, widened to rationals around t0.
+                const Rational lo = m.side > 0 ? t0_below : ts, hi = m.side > 0 ? ts : t0_above;
+                if (root_free(p, lo, hi)) break;
+                if (halvings == 24) {  // inconclusive: isolate exactly and move the window's end
+                    nearest(p, near);
+                    // Only ever towards t0: the polynomials before p were cleared up to ts.
+                    const Rational t1 = sample();
+                    if (m.side > 0 ? t1 < ts : t1 > ts) ts = t1;
+                    break;
+                }
+                ts = m.side > 0 ? rational_between(t0, RealRoot(ts)) : rational_between(RealRoot(ts), t0);
             }
         }
+        // An explicit Rational: an auto return would be a gmpxx expression over temporaries.
+        auto at = [&](const Frac& f) -> Rational { return b_detail::eval_poly(f.N, ts) / b_detail::eval_poly(f.D, ts); };
+        const Rational L = at(Lf), B = at(Bf), R = at(Rf), T = at(Tf);
+        if (!(L < R && B < T)) return false;
+        // World coordinates: x = (X - tY) / (1 + t^2), y = (Y + tX) / (1 + t^2), then c quarter turns.
+        const Rational den = 1 + ts * ts;
+        auto world = [&](const Rational& X, const Rational& Y) {
+            Rational x = (X - ts * Y) / den, y = (Y + ts * X) / den;
+            for (int i = 0; i < c; ++i) {
+                const Rational nx = -y;
+                y = x;
+                x = nx;
+            }
+            return prs::Point(x, y);
+        };
+        const std::array<prs::Point, 4> q{world(L, B), world(R, B), world(R, T), world(L, T)};
+        for (int k = 0; k < 4; ++k)
+            if (!rays.segment_inside(q[static_cast<size_t>(k)], q[static_cast<size_t>((k + 1) % 4)])) return false;
         return true;
     }
 

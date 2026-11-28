@@ -21,9 +21,15 @@
 //
 // O(1) orientations per pair, O(log n) each: O(nk log n) per top, within Lemma 14.
 //
-// Ends of B3 intervals caused by the other corners (bottom-right, top-left) or by the side
-// contacts are breaking configurations of other types and are not reported here; the
-// corner ends at theta_1 and theta_2 are reported as endpoints (spec/03 3.18, 3.19).
+// Ends of B3 intervals caused by the other corners (bottom-right, top-left) or by contacts on
+// the bottom or left side are breaking configurations of other types and are not reported
+// here; the corner ends at theta_1 and theta_2 are reported as endpoints (spec/03 3.18, 3.19).
+// 4. An end where another vertex w reaches the top side (or the right side) is a breaking
+//    configuration of B3 itself (the journal's Fig. 2, B3 row: a second contact on the top
+//    side): at the horizontal alignments of u with the vertices it sees (the vertical ones of
+//    v), where w lies inside the side, the end is reported if the rectangle lies in P and its
+//    area does not decrease towards the end from the side where w is outside the rectangle
+//    (spec/03 3.31, review 3).
 #pragma once
 
 #include "choi/families.hpp"
@@ -51,9 +57,11 @@ class TypeB3 {
         const auto I = DoubleStaircase::tangent_range(P_, u);
         if (!I) throw std::invalid_argument("choi: empty tangent interval");
         I_ = *I;
+        top_ends_ = alignments(u, true);
         for (int v = 0; v < P_.size(); ++v) {
             if (v == u || !P_.is_reflex(v) || !M.sees_vertex(u, v)) continue;
-            for (int e = 0; e < P_.size(); ++e) run_pair(e, v);
+            const auto right_ends = alignments(v, false);
+            for (int e = 0; e < P_.size(); ++e) run_pair(e, v, right_ends);
         }
         std::sort(out_.begin(), out_.end(), [](const LocalMaxB3& a, const LocalMaxB3& b) {
             return std::tie(a.edge, a.right, a.corner, a.th) < std::tie(b.edge, b.right, b.corner, b.th);
@@ -119,7 +127,60 @@ class TypeB3 {
         return b_detail::sign_before(f.N, x) * b_detail::sign_before(f.D, x);
     }
 
-    void run_pair(int e, int v) {
+    // Orientations in I (as absolute charts) at which a vertex w seen from x is aligned with x:
+    // horizontally (on the top side's line through x = u) or vertically (on the right side's
+    // line through x = v).
+    std::vector<std::pair<Angle, int>> alignments(int x, bool horizontal) const {
+        std::vector<std::pair<Angle, int>> out;
+        for (int w = 0; w < P_.size(); ++w) {
+            if (w == x || !M_.sees_vertex(x, w)) continue;
+            for (int qq = I_.first.q; qq <= I_.second.q; ++qq) {
+                const int c = chart(qq);
+                const LocalLin X = local_lin(P_.vertex(x), c), W = local_lin(P_.vertex(w), c);
+                for (const Angle& a : roots_in_quadrant(horizontal ? W.Y - X.Y : W.X - X.X, c)) {
+                    const Angle at(qq, a.t);
+                    if (I_.first < at && at < I_.second) out.emplace_back(at, w);
+                }
+            }
+        }
+        return out;
+    }
+
+    // Step 4 for the pair (e, v): ends where another vertex w reaches the top side (top) or the
+    // right side (!top), at the alignment angle th.
+    void contact_end(int e, int v, const Angle& th, int w, bool top, const std::array<Poly, 3>& g) {
+        if (w == u_ || w == v) return;
+        const int c = chart(th.q);
+        const Frac s = midpoint(e, v, c).second;
+        if (sign_at(s.D, th.t) == 0) return;
+        const Frac s1 = reduced(b_detail::frac_sub(s, frac(Poly{Rational(1)})));
+        const Shape before = shape_of(frac_sign_before(s, th.t), frac_sign_before(s1, th.t));
+        const Shape after = shape_of(sign_after(s, th.t), sign_after(s1, th.t));
+        const FieldValue sv = value_at(s, th.t);
+        const Sides r = sides(e, v, c, shape_of(sgn(sv), sgn(sv - FieldValue(1))));
+        for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
+            if (sign_at(f->D, th.t) == 0) return;
+        const LocalLin W = local_lin(P_.vertex(w), c);
+        // w strictly inside the side.
+        if (top) {
+            const FieldValue wx = value_at(W.X, th.t);
+            if (!(sgn(wx - value_at(r.L, th.t)) > 0 && sgn(value_at(r.R, th.t) - wx) > 0)) return;
+        } else {
+            const FieldValue wy = value_at(W.Y, th.t);
+            if (!(sgn(wy - value_at(r.B, th.t)) > 0 && sgn(value_at(r.T, th.t) - wy) > 0)) return;
+        }
+        // The side where w is outside the rectangle: above the top line, right of the right
+        // side's line.
+        const LocalLin X = local_lin(P_.vertex(top ? u_ : v), c);
+        const Poly out = top ? trim(W.Y - X.Y) : trim(W.X - X.X);
+        const bool feasible_after = sign_after(out, th.t) > 0, feasible_before = b_detail::sign_before(out, th.t) > 0;
+        bool report = false;
+        if (feasible_after && sign_after(g[static_cast<int>(after)], th.t) <= 0) report = true;
+        if (feasible_before && b_detail::sign_before(g[static_cast<int>(before)], th.t) >= 0) report = true;
+        if (report) check(e, v, th, true);
+    }
+
+    void run_pair(int e, int v, const std::vector<std::pair<Angle, int>>& right_ends) {
         ++stats_->pairs;
         for (int qq = I_.first.q; qq <= I_.second.q; ++qq) {
             const int c = chart(qq);
@@ -152,11 +213,13 @@ class TypeB3 {
                 for (const auto& x : RealRoot::real_roots(g[k])) {
                     if (first ? !(x > lo) : !(x >= lo)) continue;  // the open interval I
                     if (last && !(x < I_.second.t)) continue;
-                    if (!seen.insert(x).second) continue;
                     if (sign_at(s.D, x) == 0) continue;  // p or q undefined: no rectangle
                     const Shape before = shape_of(frac_sign_before(s, x), frac_sign_before(s1, x));
                     const Shape after = shape_of(sign_after(s, x), sign_after(s1, x));
                     if (static_cast<int>(before) != k && static_cast<int>(after) != k) continue;
+                    // Only a root processed for an active shape counts as seen: an inactive
+                    // shape's root at the same angle must not hide it (review 3).
+                    if (!seen.insert(x).second) continue;
                     if (!(b_detail::sign_before(g[static_cast<int>(before)], x) > 0 &&
                           sign_after(g[static_cast<int>(after)], x) < 0))
                         continue;
@@ -164,6 +227,10 @@ class TypeB3 {
                     candidate(e, v, Angle(qq, x));
                 }
             }
+            for (const auto& [a, w] : top_ends_)
+                if (a.q == qq) contact_end(e, v, a, w, true, g);
+            for (const auto& [a, w] : right_ends)
+                if (a.q == qq) contact_end(e, v, a, w, false, g);
         }
     }
 
@@ -275,6 +342,7 @@ class TypeB3 {
     const prs::SimplePolygon& P_;
     int u_;
     std::pair<Angle, Angle> I_;
+    std::vector<std::pair<Angle, int>> top_ends_;  // step 4: u's horizontal alignments in I
     prs::FieldRayShooter<FieldValue> FR_;
     Stats own_;
     Stats* stats_;
