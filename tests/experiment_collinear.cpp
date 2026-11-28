@@ -130,6 +130,11 @@ int main(int argc, char** argv) {
         consistent += ok;
         std::cout << name << " (n " << P->size() << "): full " << full << "; pruned " << fast << "; perturbed [" << lo << ", "
                   << hi << "]" << (area >= 0 ? (ok ? " consistent" : " INCONSISTENT") : "") << std::endl;
+        if (area >= 0 && !ok) {
+            std::cout << "  ring:";
+            for (const auto& p : ring) std::cout << " (" << p.x << ", " << p.y << ")";
+            std::cout << std::endl;
+        }
     }
     std::cout << "experiment_collinear: " << corpus.size() << " polygons, " << answered << " answered, " << consistent
               << " consistent with the perturbation limit\n";

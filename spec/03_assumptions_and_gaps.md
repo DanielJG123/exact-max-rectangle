@@ -1859,3 +1859,12 @@ Codex re-reviewed the fixes of 3.31 and 3.32 and reviewed pedestrian-ray-shootin
 - The weighting pass skipped an admissible tangent when the first supporting pair on a side was not admissible. This affects only the tree shapes, not answers.
 - The walk counter missed a start edge, and the mesh certificate did not compare the polygon's vertices or require connectivity.
 - Documentation corrections.
+
+## 3.34 Collinear input, stages 0 and 2 (issue #3, 2026-11-28)
+
+The general position check stays on by default. This records the work towards accepting collinear input.
+- *Stage 0.* `AllowCollinearScope` (general_position.hpp) makes `require_general_position` accept every polygon in its scope, for experiments. `experiment_collinear` runs both solvers on collinear polygons and compares them with the perturbation limit. The polygons are the two corpus floor plans, histogram outlines, notched grids and lattice polygons. The limit comes from 9 copies with every vertex moved by eps in a random direction, eps 1e-3 to 1e-7. The largest area is continuous in the vertices.
+- *Stage 2.* A ray event whose local update meets several vertices on the ray at once rebuilds the staircase just after the event, from scratch, at an infinitesimal after its rational angle, as the constructor does (`MaintainedStaircase::rebuild_after_now`). These are the three checks that general position never reaches; on collinear input they threw. `Stats::rebuilt` counts the rebuilds; `test_maintained_staircase` and `test_coincident_events` require it to be 0.
+- *Result on 42 collinear polygons.* All answer, and 40 agree with the limit, including both floor plans (exactly ProjectMIR's 218.44 and 240). Two do not, and both need stage 3 (the types and the event map; witnesses on issue #3):
+  - On lattice 38 the solvers give 7.5 against 8. The reference's 8-rectangle has edges parallel to two sides, and the event map's corner lists for the relevant pair are empty: a hinge along an edge's line gives an identically zero polynomial, so no event.
+  - On lattice 26, D reports 18.6, a rectangle not inside P.
