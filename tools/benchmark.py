@@ -98,7 +98,10 @@ def cmd_summary(args):
 
 
 def cmd_projectmir(args):
-    ours = {r["case"]: r for r in read_results(args.results) if r["part"] in ("total", "largest")}
+    rows = read_results(args.results)
+    ours = {r["case"]: r for r in rows if r["part"] in ("total", "largest")}
+    # A solver error is a failed case, not a missing one (review 5).
+    errors = {r["case"]: r for r in rows if r["part"] == "error"}
     recorded = {}
     for line in open(args.combined):
         r = json.loads(line)
@@ -106,12 +109,18 @@ def cmd_projectmir(args):
             recorded.setdefault(r["case"], []).append(r)
     print("case,n,choi_s,projectmir_s,ratio,choi_area,projectmir_area,area_match,choi_type,projectmir_type")
     bad = 0
+    for case, e in sorted(errors.items()):
+        if case in recorded:
+            print(f"{case},{e['n']},,,,error,,NO,,")
+            bad += 1
     for case, o in sorted(ours.items()):
-        if case not in recorded:
+        if case not in recorded or case in errors:
             continue
         pm = min(recorded[case], key=lambda r: r["seconds"])
         a, b = float(o["area"]), float(pm["area"])
-        match = abs(a - b) <= 1e-12 * max(1.0, abs(a), abs(b))
+        # Relative agreement of two finite areas (review 5: inf matched, and below area 1 the
+        # old bound was absolute).
+        match = math.isfinite(a) and math.isfinite(b) and math.isclose(a, b, rel_tol=1e-12, abs_tol=0.0)
         bad += not match
         s, t = float(o["seconds"]), float(pm["seconds"])
         print(f"{case},{o['n']},{s:.4f},{t:.4f},{s / t if t else float('nan'):.3f},{a:.15g},{b:.15g},"

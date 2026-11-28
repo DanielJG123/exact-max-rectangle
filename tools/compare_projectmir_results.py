@@ -9,18 +9,23 @@ instead of running ProjectMIR again.
     python tools/compare_projectmir_results.py compare ours.txt <corpus.json> <combined.jsonl>
 
 Only cases without collinear vertex triples are in this library's scope. The largest area
-over types A to F must agree with ProjectMIR's recorded area within TOL. When ProjectMIR
-reports type F, this library's type F area must also agree.
+over types A to F must agree with ProjectMIR's recorded area to a relative tolerance TOL
+(both finite). When ProjectMIR reports type F, this library's type F area must also agree.
+The exit code is nonzero if any case differs or errors, if an in-scope case with a recorded
+result is missing from ours.txt, or if the recorded results for a case disagree among
+themselves.
 """
 
 import json
+import math
 import sys
 
 TOL = 1e-12
 
 
 def close(a, b):
-    return abs(a - b) <= TOL * max(1.0, abs(a), abs(b))
+    """Relative agreement of two finite areas (the areas are positive)."""
+    return math.isfinite(a) and math.isfinite(b) and math.isclose(a, b, rel_tol=TOL, abs_tol=0.0)
 
 
 def rings(corpus_path):
@@ -49,17 +54,23 @@ def compare(ours_path, corpus_path, results_path):
         r = json.loads(line)
         if r["method"] == "E" and r["status"] == "solved":
             recorded.setdefault(r["case"], set()).add((r["area"], r["rectangle_type"]))
-    bad = compared = 0
+    bad = compared = missing = 0
     for case in json.load(open(corpus_path))["cases"]:
         cid = case["id"]
-        if cid not in ours:
-            continue
+        if case["properties"]["collinear_triples"]:
+            continue  # out of scope
         if cid not in recorded:
             print(f"{cid}: no recorded exact result")
             continue
+        if cid not in ours:
+            print(f"{cid}: MISSING from {ours_path}")
+            missing += 1
+            continue
         (pm_area, pm_type), *rest = sorted(recorded[cid])
-        if rest:
+        if any(not close(a, pm_area) or t != pm_type for a, t in rest):
             print(f"{cid}: recorded results disagree among themselves: {sorted(recorded[cid])}")
+            bad += 1
+            continue
         o = ours[cid]
         if o["error"]:
             print(f"{cid}: error: {o['error']}")
@@ -74,8 +85,8 @@ def compare(ours_path, corpus_path, results_path):
         verdict = "OK" if ok else "DIFFERS"
         bad += not ok
         print(f"{cid}: ProjectMIR {pm_area:.15g} type {pm_type}; ours {area:.15g} type {best_type}: {verdict}")
-    print(f"compare_projectmir_results: {compared} cases compared, {bad} failing")
-    return 1 if bad else 0
+    print(f"compare_projectmir_results: {compared} cases compared, {bad} failing, {missing} missing")
+    return 1 if bad or missing else 0
 
 
 if __name__ == "__main__":
