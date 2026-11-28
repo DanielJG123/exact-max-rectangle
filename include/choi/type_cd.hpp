@@ -587,8 +587,8 @@ class TypeE {
             if (!s) return true;
             if (!overlap(*x, *y)) return false;
             if (!live_.insert({a, b}).second) return false;
-            live_by_anchor_[a].push_back({a, b});
-            live_by_anchor_[b].push_back({a, b});
+            live_by_anchor_[a].insert({a, b});
+            live_by_anchor_[b].insert({a, b});
             return true;
         };
         const Charts H{P_};
@@ -735,6 +735,7 @@ class TypeE {
         if (s && changes.invalidated.size() > invalidated_before) {  // the engine drops their families
             const std::set<FamilyAnchor> gone(changes.invalidated.begin() + static_cast<long>(invalidated_before),
                                               changes.invalidated.end());
+            // Each dropped pair is also removed from its other item's set, directly (O(log)).
             for (const FamilyAnchor& a : gone) {
                 const auto it = live_by_anchor_.find(a);
                 if (it == live_by_anchor_.end()) continue;
@@ -742,14 +743,12 @@ class TypeE {
                     if (!live_.erase(pr)) continue;  // already dropped through its other item
                     ++changes.live_dropped;
                     // FamilyAnchor has operator< only.
-                    auto same = [](const FamilyAnchor& x, const FamilyAnchor& y) { return !(x < y) && !(y < x); };
-                    const FamilyAnchor& other = same(pr.first, a) ? pr.second : pr.first;
-                    if (const auto jt = live_by_anchor_.find(other); jt != live_by_anchor_.end() && !gone.count(other)) {
-                        auto& v = jt->second;
-                        v.erase(std::remove_if(v.begin(), v.end(), [&](const AnchorPair& x) {
-                                    return same(x.first, pr.first) && same(x.second, pr.second);
-                                }), v.end());
-                        if (v.empty()) live_by_anchor_.erase(jt);
+                    const bool first = !(pr.first < a) && !(a < pr.first);
+                    const FamilyAnchor& other = first ? pr.second : pr.first;
+                    if (gone.count(other)) continue;  // its set goes too
+                    if (const auto jt = live_by_anchor_.find(other); jt != live_by_anchor_.end()) {
+                        jt->second.erase(pr);
+                        if (jt->second.empty()) live_by_anchor_.erase(jt);
                     }
                 }
                 live_by_anchor_.erase(it);
@@ -794,7 +793,7 @@ class TypeE {
     int u_;
     bool filtered_;
     std::set<AnchorPair> live_;
-    std::map<FamilyAnchor, std::vector<AnchorPair>> live_by_anchor_;  // live_, by item
+    std::map<FamilyAnchor, std::set<AnchorPair>> live_by_anchor_;  // live_, by item
     std::optional<FamilyEngine> E_;  // empty for a type constructed with DeferredFamilies
 };
 

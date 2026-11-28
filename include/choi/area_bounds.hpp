@@ -137,8 +137,8 @@ inline std::optional<double> area_upper_bound(const Poly& N0, const Poly& D0, co
                                               const std::optional<Rational>& hi) {
     using namespace area_bound_detail;
     const Poly N = trim(N0), D = trim(D0);
+    if (D.empty()) return std::nullopt;  // first: 0/0 fails open too (review 1 follow-up)
     if (N.empty()) return 0.0;
-    if (D.empty()) return std::nullopt;
     arb_t acc;
     arb_init(acc);
     arb_zero(acc);

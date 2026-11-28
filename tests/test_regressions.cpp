@@ -184,15 +184,18 @@ int main() {
     {
         const prs::SimplePolygon P(std::vector<prs::Point>{{0, 0}, {4, 0}, {4, 4}, {2, 1}, {0, 4}});
         const choi::EventMap M(P);
-        auto gen = [](const choi::DoubleStaircase&, const choi::Angle&, std::vector<choi::Family>& out) {
+        // The double root at 3/4, inside a window. (At a window boundary, such as the rotation's
+        // start 2/3, the engine does not look: spec/03 3.33.)
+        for (const Q root : {Q(3, 4)}) {
+        auto gen = [root](const choi::DoubleStaircase&, const choi::Angle&, std::vector<choi::Family>& out) {
             choi::Family f;
             f.id = {0};
             f.anchors = {choi::vertex_anchor(choi::StaircaseSide::Low, 0)};
             f.rect = [](int) {
                 return std::array<choi::Frac, 4>{choi::frac({}), choi::frac({}), choi::frac({Q(0), Q(1), Q(0), Q(1)}), choi::frac({Q(1)})};
             };
-            f.conditions = [](int q) {
-                return q == 3 ? std::vector<choi::Poly>{{Q(-9, 16), Q(3, 2), Q(-1)}} : std::vector<choi::Poly>{{Q(-1)}};
+            f.conditions = [root](int q) {
+                return q == 3 ? std::vector<choi::Poly>{{-root * root, 2 * root, Q(-1)}} : std::vector<choi::Poly>{{Q(-1)}};
             };
             out = {f};
         };
@@ -200,9 +203,10 @@ int main() {
         for (bool recompute : {false, true}) {
             const choi::FamilyEngine e(M, 3, gen, update, recompute);
             bool found = false;
-            for (const auto& m : e.maxima()) found = found || (m.th.t == RealRoot(Q(3, 4)) && m.endpoint && m.side == 0);
-            check(found && e.maxima().size() == 1,
-                  std::string("issue #42: the engine (") + (recompute ? "recompute" : "incremental") + ") does not report the singleton alone");
+            for (const auto& m : e.maxima()) found = found || (m.th.t == RealRoot(root) && m.endpoint && m.side == 0);
+            check(found && e.maxima().size() == 1, std::string("issue #42: the engine (") + (recompute ? "recompute" : "incremental") +
+                                                       ") does not report the singleton at t = " + root.get_str() + " alone");
+        }
         }
     }
     // Issue #45: B3 missed a corner end where the area grows up to the end of I (no theta_Z):
@@ -213,7 +217,8 @@ int main() {
         const choi::EventMap M(P);
         bool found = false;
         if (no_throw([&] {
-                for (const auto& m : choi::TypeB3(M, 10).maxima())
+                const choi::TypeB3 b(M, 10);  // named: a temporary's maxima() would dangle in the loop
+                for (const auto& m : b.maxima())
                     found = found || (std::abs(m.area.approx() - 1.604981) < 1e-6 && std::abs(m.th.t.approx() - 0.282151) < 1e-6);
             }, "issue #45"))
             check(found, "issue #45: B3 at top 10 does not report the corner end at the end of I");
@@ -237,7 +242,8 @@ int main() {
         const choi::EventMap M(P);
         bool found = false;
         if (no_throw([&] {
-                for (const auto& m : choi::TypeB3(M, 2).maxima())
+                const choi::TypeB3 b(M, 2);  // named: a temporary's maxima() would dangle in the loop
+                for (const auto& m : b.maxima())
                     found = found || (m.edge == 4 && m.right == 0 && std::abs(m.th.t.approx() - 2.171244) < 1e-6);
             }, "issue #45 (2)"))
             check(found, "issue #45: B3 at top 2 does not report the corner end past a local minimum");
@@ -251,6 +257,13 @@ int main() {
         r.corners = {{{RealRoot(big), RealRoot(big)}, {RealRoot(big + 1), RealRoot(big + Q(1, 1000))},
                       {RealRoot(big + 1), RealRoot(big + 2)}, {RealRoot(big), RealRoot(big + 2)}}};
         check(std::abs(r.angle() - std::atan(1.0 / 1000)) < 1e-12, "review 4: Rectangle::angle loses a translated direction");
+        // Review 4 follow-up: at 2^1100 and 2^-1200 the components overflow and underflow doubles.
+        for (const Q sc : std::vector<Q>{Q(mpz_class(1) << 1100), Q(Q(1) / Q(mpz_class(1) << 1200))}) {
+            choi::Rectangle z;
+            z.corners = {{{RealRoot(Q(0)), RealRoot(Q(0))}, {RealRoot(Q(4 * sc)), RealRoot(Q(3 * sc))},
+                          {RealRoot(Q(sc)), RealRoot(Q(7 * sc))}, {RealRoot(Q(-3 * sc)), RealRoot(Q(4 * sc))}}};
+            check(std::abs(z.angle() - std::atan(0.75)) < 1e-12, "review 4 follow-up: Rectangle::angle at an extreme scale");
+        }
     }
     std::cout << "test_regressions: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
