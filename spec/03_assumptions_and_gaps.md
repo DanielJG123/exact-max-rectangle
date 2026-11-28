@@ -1556,3 +1556,39 @@ families by edge pair (Section 6, case 1, pairing by the tip's horizontal ray) a
 O(1) per event. Matching it needs edge-keyed anchors in the family engine for E.
 - Full suite: 22 of 22 tests pass; corpus comparison 23 cases, 0 failing; check mode with 6
   threads equal to the full solver on all 25 rings.
+
+## 3.27 Collinear vertices: checked and rejected (issue #3, 2026-11-28)
+
+The paper assumes general position, and so does this library (spec/01 D1). The README said
+polygons with three collinear vertices are rejected, but only three consecutive ones were:
+pedestrian-ray-shooting refuses a vertex collinear with its neighbours when the polygon is
+built, while collinear vertices that are not consecutive reached the solvers. On the two
+corpus floor plans of that kind (four corners on one wall line), the solvers happened to fail
+loudly, inside a visibility computation ("RIGHT: no stack edge found"); nothing guaranteed
+that every such input would fail rather than give a wrong answer.
+
+**Decision** (the issue's option 1, made enforceable, plus option 2 as a helper):
+- `require_general_position(P)` (general_position.hpp) runs at every entry point of
+  largest.hpp and throws `GeneralPositionError` naming a collinear triple. It sorts, for each
+  vertex, the directions to the later vertices by exact cross products: O(n^2 log n), small
+  next to the solver.
+- `without_straight_angles(ring)` removes vertices strictly between their neighbours on a
+  line. They do not change the polygon as a set, so the largest rectangle is unchanged; the
+  polygon class rejects such rings, so the helper is needed to use them.
+- Supporting other collinear vertices (symbolic perturbation, or handling every coincidence
+  the paper excludes) stays out of scope, as decided in D1.
+
+**Evidence** (`test_general_position`, in the suite, 20 checks, 0 failures):
+- the two corpus floor plans: a collinear triple is found, and `largest_rectangle`,
+  `largest`, `largest_all` and `largest_rectangles_by_type` all throw
+  `GeneralPositionError`;
+- a six-vertex polygon with a collinear triple that is not consecutive (vertices 2, 4, 5 on
+  y = 2): found and rejected. (A first version of this polygon had a second collinear
+  triple, (6, 0), (4, 1), (2, 2), unnoticed until the check reported it.)
+- three random stars: accepted;
+- a star with the midpoint of every edge added: the polygon class rejects it,
+  `without_straight_angles` gives back the star exactly, and the largest rectangle is the
+  same.
+- Full suite: 23 of 23 tests pass; corpus comparison 23 cases, 0 failing; check mode with 6
+  threads equal to the full solver on all 25 rings; `test_largest` on the 27 generated
+  polygons: 1,130 checks, 0 failures, none rejected by the new check.

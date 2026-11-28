@@ -1,7 +1,8 @@
 // The largest rectangle of each type A to F, and the largest rectangle in P (spec/03 3.14,
 // 3.21, and spec/06 6.2).
 //
-//   const prs::SimplePolygon P(ring);        // simple, no three vertices collinear
+//   const prs::SimplePolygon P(ring);        // simple, no three vertices collinear (checked:
+//                                            // GeneralPositionError; see general_position.hpp)
 //   const auto r = choi::largest_rectangle(P);
 //   r->area;                                 // exact (a real algebraic number)
 //   r->corners[i].first, r->corners[i].second;  // exact corner coordinates, counterclockwise
@@ -15,6 +16,7 @@
 // up to the quarter turns the reference tests use.
 #pragma once
 
+#include "choi/general_position.hpp"
 #include "choi/mirror.hpp"
 #include "choi/parallel.hpp"
 #include "choi/type_a.hpp"
@@ -176,6 +178,7 @@ class ScopeTimer {
 // preprocessing (ray shooters, event maps, the mirror image) under "setup".
 inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_all(
     const prs::SimplePolygon& P, std::map<std::string, double>* seconds = nullptr) {
+    require_general_position(P);  // throws GeneralPositionError (spec/03 3.27)
     using largest_detail::corners;
     using Timer = largest_detail::ScopeTimer;
     largest_detail::Best best;
@@ -313,6 +316,7 @@ struct LargestStats {
 // removes areas strictly below one already found, and the result is put in canonical order.
 // Only LargestStats (how much was pruned) can differ.
 inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
+    require_general_position(P);  // throws GeneralPositionError (spec/03 3.27)
     using largest_detail::corners;
     using Corners = std::array<std::pair<RealRoot, RealRoot>, 4>;
     threads = resolve_threads(threads);
