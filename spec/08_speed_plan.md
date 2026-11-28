@@ -178,3 +178,51 @@ interval form.
 3. The 2.1 projection bound for F.
 4. Floating-point filters in the staircase and event queue (8.2), if a profile still
    points there.
+
+## 8.6 Second round (2026-11-28)
+
+A per-type profile of `largest()` on the corpus, with temporary timers (cumulative):
+
+| Part | Time |
+|---|---|
+| F | 7.5 s |
+| B3 | 3.5 s |
+| E | 3.0 s |
+| C | 2.5 s |
+| B2 | 1.9 s |
+| D | 1.2 s |
+| B1 | 0.9 s |
+| event maps | 3.8 s |
+
+**What the profile showed.**
+- *B1 to E don't benefit from tighter bounds.* The same run with an impossibly high floor
+  (everything prunable pruned) left B1 to E unchanged. Their remaining cost is the
+  rotation and the generation of families, not the evaluation of candidates. Only F
+  dropped, from 7.5 s to 3.1 s. So contact-role bounds for the families (8.5, next
+  step 2) would not save time, and were not done.
+- *Each family type paid for its own rotation.* A bare double-staircase rotation over all
+  top vertices of P and its mirror costs about 1.8 s. B2, C, D and E each ran their own.
+
+**What was tried and kept, or dropped.**
+- **Order of types (dropped):** running the cheap types first over all top vertices, to
+  raise the floor before the expensive ones, changed nothing measurable.
+- **The harmonic projection bound for F (dropped):** brief 2.1 and 4.1, per chart, for
+  each pair of opposite sides, at endpoint combinations. It cut F's evaluated sets from
+  4,829 to 4,201, but its cost (up to 16 combinations and a square root, per chart)
+  outweighed the saving: `largest()` went from 0.41 to 0.46 of `largest_by_type`'s time.
+  It was removed. It could pay off on larger polygons, where an evaluation costs more.
+- **A shared rotation (kept, 3cb04ea).**
+  - `FamilyEngine::run_shared` runs B2, C, D and E on one rotation per top vertex (B2 and
+    C on the mirror image).
+  - Each keeps its own sweep state, so only the staircase and its events are shared.
+  - `test_shared_families` checks that the result equals separate runs exactly, in order:
+    64 top vertices and 3,549 maxima. Withholding updates from all but the first type
+    fails it.
+  - On the corpus, `largest()` is 0.29 of `largest_by_type`'s time in the same run, down
+    from 0.36 to 0.41. All 25 answers are equal, and the BEST lines are byte-identical.
+
+**Still open.**
+- B1 and B3 (type_b3.hpp) still run their own rotations; they are not built on
+  `FamilyEngine`.
+- The event maps (3.8 s) are built once per polygon and its mirror image.
+- Floating-point filters in the staircase (8.2) are not indicated by the profile.
