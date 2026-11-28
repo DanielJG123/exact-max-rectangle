@@ -199,16 +199,16 @@ After them, on polygon 0:
   orientation modulo a quarter turn) and the exact area.
 - *Production side:* `TypeC`, `TypeD` and `TypeE` for every reflex u with a nonempty
   interval, and `TypeC` on the mirror image.
-- *Results, default 3 polygons:*
-  - 134 distinct rectangles on each side, all 134 matched with equal areas;
-  - reference hand-over ends: 0;
+- *Results, default 3 polygons (2026-11-28, after reviews 2 to 5; spec/03 3.31):*
+  - 134 reference maxima, 130 production rectangles, all 130 matched with equal areas;
+  - reference hand-over ends: 4 (reference interval ends with an extra contact; this is
+    a contact heuristic, and the other type is not run to confirm it);
   - production ends not in the reference: 0;
   - real misses: 0;
-  - 29 s.
-
-  On the first two polygons alone: 105 of 105, in 19 s.
-- *Matched by production family:* C1 17, C2 1, C3 4, D1 21, D2 1, E1 43, E2 9, E3 26,
-  mirror C1 11, mirror C3 1. The D2 match is `d2_polygon`'s rectangle.
+  - 18 s.
+- *Matched by production family:* C1 6, C3 4, D1 21, D2 1, E1 47, E2 10, E3 30,
+  mirror C1 10, mirror C3 1. The D2 match is `d2_polygon`'s rectangle. (The earlier
+  snapshot, 134 of 134, predates the one-sided end checks of issue #9.)
 - Production interval ends must also be reference maxima (planted bug 3 is caught this
   way).
 

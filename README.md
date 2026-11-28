@@ -33,7 +33,7 @@ all and returns the largest rectangle of each type, exactly.
 |---|---|---|---|---|
 | A | Section 3 | `type_a.hpp` | ccs on two opposite corners at convex vertices (squares) | brute force (`test_type_a`) |
 | B1, B2 | Sections 4.4, 4.5 | `type_b.hpp` | B1: four scs; B2: three scs and a cc | brute-force reference `tests/b_reference.hpp` (`test_type_b1`, `_b2`) |
-| B3 | Section 4.6, Lemma 14 | `type_b3.hpp`: the paper's per-pair procedure (spec/03 3.19); the earlier sweep is `TypeB3Sweep` in `type_b.hpp` | two scs and a cc | the same reference (`test_type_b3`): every interior maximum of the clamped area function is required; interval ends caused by other contacts are counted as hand-overs to other types |
+| B3 | Section 4.6, Lemma 14 | `type_b3.hpp`: the paper's per-pair procedure (spec/03 3.19), with the ends where a second vertex reaches the top or right side (3.31); the earlier sweep is `TypeB3Sweep` in `type_b.hpp` | two scs and a cc | the same reference (`test_type_b3`): every interior maximum of the clamped area function is required; other interval ends are counted, not checked against other types |
 | C, D | Section 5 | `type_cd.hpp`, on `families.hpp` | ccs on two or three corners with one or two scs | brute-force reference `tests/pattern_reference.hpp` (`test_cde_vs_reference`, `test_pattern_reference`); exact self-check (`test_type_cd`); corpus |
 | E | Section 6 | `type_cd.hpp` | an sc on one side, ccs at both ends of the opposite side | brute-force reference `tests/pattern_reference.hpp` (`test_cde_vs_reference`, `test_pattern_reference`); exact self-check (`test_type_cd`); corpus |
 | F | Section 7 | `type_f.hpp` | F1: ccs on three corners; F2: on all four | brute force over every F1 and F2 determining set (`test_type_f`) |
@@ -51,11 +51,15 @@ The layers below the types:
 | Shared family engine and incremental detection for B2, C, D, E (also `TypeB3Sweep`, now used only for measurements and cross-checks) | `families.hpp` | the B2, C, D and E tests compare incremental and recomputed modes exactly |
 
 Status and limits:
-- C, D and E match a brute-force reference (`tests/pattern_reference.hpp`, spec/07)
-  exactly in both directions: 134 of 134 rectangles on three polygons
-  (`test_cde_vs_reference`). The coverage is small: three polygons of 16, 10 and 10
-  vertices, and D2 occurs once.
-- B3 and C follow the paper's per-candidate O(log n) checks (spec/03 3.19, 3.20). The
+- C, D and E are compared with a brute-force reference (`tests/pattern_reference.hpp`,
+  spec/07) on three polygons (`test_cde_vs_reference`): every one of the 130 production
+  rectangles is a reference maximum, and of the reference's 134, the 4 not reported are
+  interval ends with an extra contact, classified as hand-overs to another type by that
+  heuristic (not checked against the other solvers). The coverage is small: three
+  polygons of 16, 10 and 10 vertices, and D2 occurs once.
+- B3 and C follow the paper's per-candidate O(log n) ray checks (spec/03 3.19, 3.20). C's
+  check at an interval end also isolates roots and scans the n vertices and edges, so it
+  is linear per endpoint candidate (spec/03 3.31). The
   incremental detection of E still has an O(n^3 log n) upper bound per top contact,
   above the paper's (spec/03 3.16, 3.18).
 - No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
@@ -128,8 +132,10 @@ Notes:
   the experiments and the benchmark keep the build type's flags.
 - `-DCHOI_BUILD_TESTS=OFF` builds only the header library target `choi::choi`.
 
-**Linux or macOS.** Not tested here. With GMP and FLINT 3 from the system package
-manager, the same `cmake` and `ninja` commands should work without the prefix path.
+**Linux or macOS.** Developed on Windows (MinGW-w64). CI builds and runs the suite on
+Ubuntu for every push, and on macOS when run by hand (or once the repository is public);
+there is no Windows CI job. With GMP and FLINT 3 from the system package manager, the same
+`cmake` and `ninja` commands work without the prefix path.
 
 ## Running the tests
 
