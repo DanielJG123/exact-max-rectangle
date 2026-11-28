@@ -161,7 +161,7 @@ struct FamilyChanges {
     std::vector<FamilyAnchor> invalidated;
     std::vector<Family> families;
     SweepStats* stats = nullptr;
-    size_t scanned_steps = 0, pair_attempts = 0;
+    size_t scanned_steps = 0, pair_attempts = 0, live_dropped = 0;
     bool full_low_scan = false;
 
     void count_generated(UpdateSource source, size_t start) const {
@@ -316,6 +316,21 @@ class FamilyEngine {
         for (const auto& [id, iv] : feasible_)
             for (const auto& [a, b] : iv.unioned())
                 if (a < b) maxima_on(families_.at(id), a, b, out_);
+        // Singletons not in a feasible interval of their id (issue #42).
+        for (const auto& [f, at] : singletons_) {
+            bool covered = false;
+            if (const auto it = feasible_.find(f.id); it != feasible_.end())
+                for (const auto& [a, b] : it->second.unioned()) covered = covered || (!(at < a) && !(b < at));
+            if (!covered) push_point(f, at, out_);
+        }
+    }
+    // A feasible point with infeasible orientations on both sides (issue #42): at a cut, every
+    // condition is >= 0 exactly there. Needs two condition roots at one angle (or a double
+    // root): a coincidence that the checked general position (no three collinear vertices)
+    // does not exclude. Reported as an endpoint with side 0; the type's containment check
+    // decides it.
+    static bool holds_at(const std::vector<Poly>& conds, const RealRoot& t) {
+        return std::all_of(conds.begin(), conds.end(), [&](const Poly& g) { return sign_at(g, t) >= 0; });
     }
 
     using Id = std::vector<int>;
@@ -364,13 +379,18 @@ class FamilyEngine {
             for (const Support& key : removed) erase(key);
             for (Family& family : changes.families) insert(std::move(family), at);
 
+            std::vector<std::pair<Family, bool>> singletons;  // with: its id was open before
             while (!queue_.empty() && queue_.begin()->first == at) {
                 const auto event = queue_.extract(queue_.begin());
                 const auto& key = event.value().second;
                 Active& current = active_.at(key);
                 ++current.next;
                 if (engine_.stats_) ++engine_.stats_->updates[ConditionCut];
+                const bool was = current.feasible;
                 evaluate(current, at);
+                if (!was && !current.feasible &&
+                    holds_at(current.conditions[static_cast<size_t>(at.q - current.first_chart)], at.t))
+                    singletons.emplace_back(current.family, open_.count(current.family.id) != 0);
                 schedule(key, current);
             }
             for (const auto& [id, change] : changes_) {
@@ -387,6 +407,8 @@ class FamilyEngine {
                 }
             }
             changes_.clear();
+            for (const auto& [f, was_open] : singletons)
+                if (!was_open && !open_.count(f.id)) engine_.push_point(f, at, *out_);
         }
 
         void finish() {
@@ -509,6 +531,7 @@ class FamilyEngine {
                 stats_->scanned_steps += changes.scanned_steps;
                 stats_->peak_scanned = std::max(stats_->peak_scanned, changes.scanned_steps);
                 stats_->pair_attempts += changes.pair_attempts;
+                stats_->live_dropped += changes.live_dropped;
                 stats_->peak_pairs = std::max(stats_->peak_pairs, changes.pair_attempts);
                 if (changes.full_low_scan) {
                     if (ds.right().down_edge() != old_right_edge) ++stats_->full_ray_scans;
@@ -575,6 +598,8 @@ class FamilyEngine {
         if (stats_) stats_->generated += found.size();
         for (const Family& f : found) {
             b_detail::Intervals iv;
+            std::vector<Angle> singles;
+            bool before_ok = false;
             for (int qq = a.q; qq <= b.q; ++qq) {
                 const bool first = qq == a.q, last = qq == b.q;
                 const RealRoot lo = first ? a.t : RealRoot(Rational(0));
@@ -597,10 +622,16 @@ class FamilyEngine {
                                             : rational_between(cuts[i], cuts[i + 1]);
                     bool ok = true;
                     for (const Poly& g : conds) ok = ok && sgn(b_detail::eval_poly(g, x)) >= 0;
+                    // A singleton at an interior cut, or at a chart start inside the window
+                    // (the gap before is the previous chart's last), as the sweep's cuts.
+                    const bool has_before = i > 0 || !first;
+                    if (has_before && !ok && !before_ok && holds_at(conds, cuts[i])) singles.push_back(Angle(qq, cuts[i]));
+                    before_ok = ok;
                     if (ok)
                         iv.add(Angle(qq, cuts[i]), tail ? (last ? b : Angle(qq + 1, Rational(0))) : Angle(qq, cuts[i + 1]));
                 }
             }
+            for (const Angle& at : singles) singletons_.emplace_back(f, at);
             if (iv.v.empty()) continue;
             families_.emplace(f.id, f);
             for (const auto& [x, y] : iv.v) feasible_[f.id].add(x, y);
@@ -615,6 +646,20 @@ class FamilyEngine {
         const auto r = sides(f, c);
         const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
         return reduced(Frac{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}});
+    }
+    // The rectangle of f at the single orientation at (a singleton, issue #42).
+    void push_point(const Family& f, const Angle& at, std::vector<LocalMaxF>& out) {
+        const auto r = sides(f, at.q);
+        for (const Frac& x : r)
+            if (sign_at(x.D, at.t) == 0) return;
+        const FieldValue a = value_at(area(f, at.q), at.t);
+        if (sgn(a) <= 0) return;
+        if (const RealRoot* floor = area_floor(); floor && a.below(*floor)) {
+            ++pruned_maxima_;
+            return;
+        }
+        out.push_back({f.id, at, a.to_root(), true,
+                       {value_at(r[0], at.t), value_at(r[1], at.t), value_at(r[2], at.t), value_at(r[3], at.t)}, 0, r});
     }
     void maxima_on(const Family& f, const Angle& a, const Angle& b, std::vector<LocalMaxF>& out) {
         SweepTimer timer(stats_ ? &stats_->maxima_seconds : nullptr);
@@ -651,6 +696,7 @@ class FamilyEngine {
     SweepStats* stats_;
     std::map<std::vector<int>, Family> families_;
     std::map<std::vector<int>, b_detail::Intervals> feasible_;
+    std::vector<std::pair<Family, Angle>> singletons_;  // recompute mode, issue #42
     std::vector<LocalMaxF> out_;
     long pruned_families_ = 0, pruned_maxima_ = 0;
 };

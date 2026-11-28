@@ -16,6 +16,7 @@
 #include <chrono>
 #include <iostream>
 #include <map>
+#include <set>
 #include <random>
 #include <tuple>
 
@@ -124,8 +125,8 @@ struct Result {
     long ds = 0, local_max = 0;
 };
 
-static Result run(const prs::SimplePolygon& P, bool sample, const std::string& name) {
-    const bref::Reference ref(P);
+static Result run(const prs::SimplePolygon& P, bool sample, const std::string& name, bool prune = true) {
+    const bref::Reference ref(P, prune);
     current_ref = &ref;
     const prs::RayShooter shooter(P.vertices());
     Result res;
@@ -194,7 +195,8 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
                         if (!(RealRoot(lb) < ts)) lb = 0;
                         sides += independent(P, shooter, Z, q, choi::rational_between(RealRoot(lb), ts)) ? 1 : 0;
                     }
-                    check(sides >= (m.endpoint ? 1 : 2), where + ": a local maximum is not next to feasible orientations");
+                    // A singleton (issue #42) has no feasible orientation next to it.
+                    check(sides >= (m.singleton ? 0 : m.endpoint ? 1 : 2), where + ": a local maximum is not next to feasible orientations");
                 }
                 // Near each interior maximum the area is smaller.
                 for (const auto& m : L) {
@@ -266,6 +268,23 @@ int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // the suite runs one per entry
     const auto t0 = std::chrono::steady_clock::now();
+    // Without visibility pruning (issue #44), on a comb (its teeth hide each other, so pruning
+    // removes sets): the same maxima, so pruning by production visibility hides nothing.
+    if (only_polygon <= 0) {
+        const prs::SimplePolygon C(prs_test::comb(3, 600));
+        const Result Ap = run(C, false, "comb pruned"), U = run(C, false, "comb unpruned", false);
+        long extra = 0, lost = 0;
+        for (const auto& [k, v] : U.maxima) {
+            std::set<std::pair<DS, RealRoot>> pr, up(v.begin(), v.end());
+            if (const auto it = Ap.maxima.find(k); it != Ap.maxima.end()) pr.insert(it->second.begin(), it->second.end());
+            for (const auto& x : up) extra += !pr.count(x);
+            for (const auto& x : pr) lost += !up.count(x);
+        }
+        std::cout << "comb(3, 600), n " << C.size() << ": unpruned " << U.ds << " DSs, pruned " << Ap.ds << "; maxima only unpruned "
+                  << extra << ", only pruned " << lost << " (of " << U.local_max << ")" << std::endl;
+        check(U.ds > Ap.ds, "comb: visibility pruning removes no set (the comparison is vacuous)");
+        check(extra == 0 && lost == 0, "comb: the unpruned reference finds different maxima");
+    }
     long ds = 0, lm = 0;
     std::map<int, long> found;  // pattern -> number of (u, pattern) with a feasible DS
     for (int s = 0; s < polygons; ++s) {

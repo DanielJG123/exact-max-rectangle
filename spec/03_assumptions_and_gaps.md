@@ -532,7 +532,7 @@ Open question for the B2/B3 step.
   is not reported. The original reading said this needs a coincidence that general
   position excludes. That is wrong (reviews 2 and 5, spec/03 3.31): two corners of the
   rectangle can each lie inside an edge, leaving P on opposite sides of the turn. The
-  references and the family engine still do not represent such singletons (open: #42).
+  references and the family engine now report such singletons (3.32, #42).
 - B3: for fixed theta, the area is a quadratic in the corner's position along e. Its
   maximum on e is at the midpoint of pq (Section 4.6) when the quadratic is concave and
   the midpoint lies on e, otherwise at an endpoint of e. The reference treats the
@@ -1784,3 +1784,55 @@ the final answer on the reviewers' polygons; triaging them turned up one more cr
 - Corpus comparison: 23 cases, 0 failing, 0 missing.
   - The output is identical to main's except one added line: B3 now reports a 172.28 rectangle on G1-11, below that polygon's optimum.
 - Check mode with 6 threads: the same tied lists on all 25 rings.
+
+## 3.32 Isolated orientations, verified hand-overs, and E's live pairs (issues #42 to #45, 2026-11-28)
+
+**Singletons (#42).** Rectangles feasible at one orientation only, with infeasible orientations on both sides, need two breakpoints at one angle (or a double root). That coincidence is not excluded by the checked general position (no three collinear vertices); 3.8's reading that it is was wrong (reviews 2 and 5).
+- *The references* (`b_reference.hpp`, `pattern_reference.hpp`) now report them. At a breakpoint with infeasible gaps on both sides, the rectangle is tested exactly in Q(t) at the breakpoint (`feasible_at` and `box_in_polygon` are templates over Rational and FieldValue).
+  - Filter: the contact conditions hold on a gap next to it. The strict ones hold near it; a closed corner condition fails on one side only, unless two corners reach edge endpoints at the same angle, which is not handled.
+  - They are flagged `singleton`. Review 5's B1 witness (area 9000) is now a reference maximum.
+- *The family engine* reports a feasible point at a cut where both neighbouring gaps are infeasible and every condition holds exactly at the cut, unless an interval of the same id covers it. It does so in both modes, as an endpoint with side 0, and the type's containment check decides it. `test_regressions` has an engine-level witness: a condition with a double root, reported by both modes. On the constructed polygons below it never fires, and on the corpus it costs no measurable time (110 s against 111 s, pruned, one thread, on a loaded machine).
+- *Why the final answer is still right.* A singleton of one determining set has extra contacts, so it also belongs to other sets, and the singletons met so far are interval ends of those (review 2's witness is a B1 singleton and a B2 end).
+  - This is checked, not proved: `experiment_singletons` builds polygons around a rectangle with a contact on each side and corners exactly on edges, the construction of review 2's witness. On each it compares the solvers' largest rectangle with the largest over the pattern reference's local maxima (B to E, singletons included) and production A and F.
+  - 60 polygons (seeds 11 to 13, 20 each): 2,700 reference singletons, all 60 polygons with some, and the solvers are never below the reference.
+  - The general claim stays open.
+
+**Verified hand-overs (#44).** A reference interval end that the type under test does not report used to count as a hand-over to another type, by a contact heuristic. `tests/rect_signature.hpp` (`explain_end`) now checks each such end. It is explained:
+- if another production type reports the same rectangle (B1, B2, B3, C, D, E on P and its mirror image, and F); or
+- if it is not a local maximum over P's rectangles, shown by one of four checks:
+  - a determining set of any reference subtype holding it, whose rectangle stays in P on one side of it with the area growing away. Contacts may be lost there: only containment counts. This is `Reference::classify_at`.
+  - a pinned corner that slides along one of its vertex's edges to a larger rectangle in P;
+  - a side that moves outwards inside P;
+  - a turn about a diagonal of two corner vertices that gives larger rectangles in P.
+
+  The last three are tested exactly at moves of 2^-16 to 2^-40. That is evidence, not a proof.
+
+An end that is a local maximum of some set but explained by none of these fails the test. `test_cde_vs_reference` and `test_type_b3` both check it.
+
+**Production bugs this found (#45).** B3 searched for corner ends only around a stationary point theta_Z of the area (the nearest corner events before and after it). Two kinds of local maxima were missed:
+- Where the area still grows up to an end of the interval I, there is no theta_Z on that side. Example: notched(1, 500), top 10, area 1.604981 at t 0.282151.
+- Where a local minimum of the area lies between a corner end and the nearest theta_Z, the corner end is a local maximum that is not the event nearest a theta_Z. Example: star(12, 207, 0.05), top 2, area 0.0310719 at chart 3, t 2.171244.
+
+Both were confirmed as local maxima by the checks above. Fix (`type_b3.hpp`):
+- the ends of I count as theta_Z where the area grows towards them;
+- every corner event of (u, v) in I where the corner's containment changes is a candidate when the area falls into the contained side.
+
+This goes beyond the paper's procedure, which takes the corner ends nearest each theta_Z. Lemma 14's bound becomes O(n k |C| log n) per top, with |C| the length of the C(v, u) lists. Both witnesses are in `test_regressions`.
+
+**Independence of the references (#44).**
+- Both references take `prune = false`: every vertex and edge is a candidate contact, with no `prs::visibility_from_vertex`.
+- They no longer call production's `corner_on_line`; they have their own copy.
+- On comb(3, 600) (n 14), where visibility removes most sets, pruned and unpruned give the same maxima: C, D and E (pattern reference) 24,134 against 123,396 sets, 60 maxima; B (B reference) 558 against 12,960 sets, 8 maxima. Both are in the suite.
+- Note: on the notched squares and stars of the tests, the reflex vertices see each other, and pruning removes no set.
+
+**E's live pairs (#43).** `TypeE` indexes its registered pairs by item (`live_by_anchor_`). An invalidation visits only the pairs at the changed items, instead of walking the whole set, and `SweepStats::live_dropped` counts them. `test_type_cd` gives the same results: 268 maxima, 4,836 checks, 0 failures.
+
+**Evidence.**
+- `test_cde_vs_reference 11`: 362 reference maxima (5 more than 3.31's 357: singletons), 344 matched, 18 hand-over ends, all 18 verified, 0 misses.
+- `test_cde_vs_reference 8 -1 type_cd`: 1,004 matched, 58 hand-over ends, all 58 verified, 0 misses.
+- `test_type_b3 8`: 87 matched, 0 required missed; 169 unreported ends and endpoint-shape maxima, all explained (before #45, 25 were not); 439 checks, 0 failures.
+- `test_regressions`: 25 checks.
+- Suite: 38 of 38.
+- Corpus: 23 cases, 0 failing, 0 missing.
+  - The output is identical to 3.31's except one added B3 line on G2-radial8 (86.04), below its optimum.
+- Check mode with 4 threads: the same on all 25 rings.

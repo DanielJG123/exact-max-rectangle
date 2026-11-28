@@ -17,6 +17,7 @@ struct SweepStats {
     // Structural updates only. Initial families are included in generated.
     size_t batches = 0, peak_generated = 0;
     size_t scanned_steps = 0, peak_scanned = 0, pair_attempts = 0, peak_pairs = 0;
+    size_t live_dropped = 0;  // E: registered pairs dropped at invalidations (issue #43)
     size_t full_ray_scans = 0, full_other_scans = 0;
     size_t root_calls = 0, roots = 0;
     double root_seconds = 0, sign_seconds = 0, maxima_seconds = 0;

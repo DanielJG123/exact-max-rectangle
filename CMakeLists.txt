@@ -103,6 +103,10 @@ if(CHOI_BUILD_TESTS)
     target_include_directories(experiment_largest_f PRIVATE ${PRS_SOURCE_DIR}/tests)
     add_executable(choi_benchmark EXCLUDE_FROM_ALL tests/choi_benchmark.cpp)
     target_link_libraries(choi_benchmark PRIVATE choi::choi)
+    # Issue #42: polygons with isolated feasible orientations, solvers against the references.
+    add_executable(experiment_singletons EXCLUDE_FROM_ALL tests/experiment_singletons.cpp)
+    target_link_libraries(experiment_singletons PRIVATE choi::choi)
+    target_include_directories(experiment_singletons PRIVATE ${PRS_SOURCE_DIR}/tests)
     add_executable(experiment_largest EXCLUDE_FROM_ALL tests/experiment_largest.cpp)
     target_link_libraries(experiment_largest PRIVATE choi::choi)
     target_include_directories(experiment_largest PRIVATE ${PRS_SOURCE_DIR}/tests)
@@ -126,5 +130,5 @@ if(CHOI_BUILD_TESTS)
     endif()
     # Experiments, references beyond the suite, and the benchmark are not in the default build
     # (issue #8): cmake --build build --target experiments (or one of them by name).
-    add_custom_target(experiments DEPENDS check_b1_pinwheel_ends experiment_f_feasibility check_e2_witness experiment_largest_f choi_benchmark experiment_largest experiment_assembly experiment_type_bounds experiment_staircase_traversal experiment_staircase_witness)
+    add_custom_target(experiments DEPENDS experiment_singletons check_b1_pinwheel_ends experiment_f_feasibility check_e2_witness experiment_largest_f choi_benchmark experiment_largest experiment_assembly experiment_type_bounds experiment_staircase_traversal experiment_staircase_witness)
 endif()

@@ -258,9 +258,10 @@ static std::set<std::string> subtypes_from_env(const std::set<std::string>& all)
     return out;
 }
 
-static Result run(const prs::SimplePolygon& P, bool sample, const std::string& name, const std::set<std::string>& only) {
+static Result run(const prs::SimplePolygon& P, bool sample, const std::string& name, const std::set<std::string>& only,
+                  bool prune = true) {
     const auto t_pass = std::chrono::steady_clock::now();
-    const pref::Reference ref(P);
+    const pref::Reference ref(P, prune);
     const prs::RayShooter shooter(P.vertices());
     Result res;
     for (int u = 0; u < P.size(); ++u) {
@@ -355,7 +356,8 @@ static Result run(const prs::SimplePolygon& P, bool sample, const std::string& n
                             if (!(RealRoot(lb) < ts)) lb = 0;
                             sides += independent(ref, shooter, Z, q, choi::rational_between(RealRoot(lb), ts), rq) ? 1 : 0;
                         }
-                        check(sides >= (m.endpoint ? 1 : 2), where + ": a local maximum is not next to feasible orientations");
+                        // A singleton (issue #44) has no feasible orientation next to it.
+                        check(sides >= (m.singleton ? 0 : m.endpoint ? 1 : 2), where + ": a local maximum is not next to feasible orientations");
                     }
                 }
             }
@@ -377,6 +379,24 @@ int main(int argc, char** argv) {
 #endif
         const prs::SimplePolygon P0(e2_regression_ring());
         if (only_polygon <= 0) regression_e2(P0);  // once, with polygon 0 when the suite splits
+    }
+    // Without visibility pruning (issue #44), on a comb (its teeth hide each other, so pruning
+    // removes sets): the same maxima, so pruning by production visibility hides nothing.
+    if (only_polygon <= 0 && only_u() < 0) {
+        const prs::SimplePolygon C(prs_test::comb(3, 600));
+        // C, D and E (B's sets are compared the same way on the B reference, test_b_reference).
+        const Result Ap = run(C, false, "comb pruned", cde), U = run(C, false, "comb unpruned", cde, false);
+        long extra = 0, lost = 0;
+        for (const auto& [k, v] : U.maxima) {
+            std::set<std::pair<DS, RealRoot>> pr, up(v.begin(), v.end());
+            if (const auto it = Ap.maxima.find(k); it != Ap.maxima.end()) pr.insert(it->second.begin(), it->second.end());
+            for (const auto& x : up) extra += !pr.count(x);
+            for (const auto& x : pr) lost += !up.count(x);
+        }
+        std::cout << "comb(3, 600), n " << C.size() << ": unpruned " << U.ds << " DSs, pruned " << Ap.ds << "; maxima only unpruned "
+                  << extra << ", only pruned " << lost << " (of " << U.lm << ")\n";
+        check(U.ds > Ap.ds, "comb: visibility pruning removes no set (the comparison is vacuous)");
+        check(extra == 0 && lost == 0, "comb: the unpruned reference finds different maxima");
     }
     long ds = 0, lm = 0;
     std::map<std::string, long> feasible;  // subtype -> (u, placement) with a feasible rectangle

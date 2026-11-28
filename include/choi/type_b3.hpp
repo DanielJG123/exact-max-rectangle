@@ -24,6 +24,7 @@
 // Ends of B3 intervals caused by the other corners (bottom-right, top-left) or by contacts on
 // the bottom or left side are breaking configurations of other types and are not reported
 // here; the corner ends at theta_1 and theta_2 are reported as endpoints (spec/03 3.18, 3.19).
+// The ends of I count as theta_Z where the area still grows towards them (issue #44).
 // 4. An end where another vertex w reaches the top side (or the right side) is a breaking
 //    configuration of B3 itself (the journal's Fig. 2, B3 row: a second contact on the top
 //    side): at the horizontal alignments of u with the vertices it sees (the vertical ones of
@@ -61,7 +62,8 @@ class TypeB3 {
         for (int v = 0; v < P_.size(); ++v) {
             if (v == u || !P_.is_reflex(v) || !M.sees_vertex(u, v)) continue;
             const auto right_ends = alignments(v, false);
-            for (int e = 0; e < P_.size(); ++e) run_pair(e, v, right_ends);
+            const auto corners = corner_events(v);
+            for (int e = 0; e < P_.size(); ++e) run_pair(e, v, right_ends, corners);
         }
         std::sort(out_.begin(), out_.end(), [](const LocalMaxB3& a, const LocalMaxB3& b) {
             return std::tie(a.edge, a.right, a.corner, a.th) < std::tie(b.edge, b.right, b.corner, b.th);
@@ -180,7 +182,30 @@ class TypeB3 {
         if (report) check(e, v, th, true);
     }
 
-    void run_pair(int e, int v, const std::vector<std::pair<Angle, int>>& right_ends) {
+    // The corner events of (u, v) in I (C(v, u) a half turn later), with whether the top-right
+    // corner (v_x, u_y) lies in P just before and just after each.
+    struct CornerEvent {
+        Angle th;
+        bool before, after;
+    };
+    std::vector<CornerEvent> corner_events(int v) const {
+        std::vector<Angle> at;
+        for (const auto& c : M_.C(v, u_))
+            for (int k = -1; k <= 2; ++k) {
+                const Angle a(c.th.q - 2 + 4 * k, c.th.t);
+                if (I_.first < a && a < I_.second) at.push_back(a);
+            }
+        std::sort(at.begin(), at.end());
+        at.erase(std::unique(at.begin(), at.end()), at.end());
+        std::vector<CornerEvent> out;
+        for (size_t i = 0; i < at.size(); ++i) {
+            const Angle lo = i > 0 ? at[i - 1] : I_.first, hi = i + 1 < at.size() ? at[i + 1] : I_.second;
+            out.push_back({at[i], corner_contained(v, angle_between(lo, at[i])), corner_contained(v, angle_between(at[i], hi))});
+        }
+        return out;
+    }
+
+    void run_pair(int e, int v, const std::vector<std::pair<Angle, int>>& right_ends, const std::vector<CornerEvent>& corners) {
         ++stats_->pairs;
         for (int qq = I_.first.q; qq <= I_.second.q; ++qq) {
             const int c = chart(qq);
@@ -226,6 +251,36 @@ class TypeB3 {
                     ++stats_->theta_z;
                     candidate(e, v, Angle(qq, x));
                 }
+            }
+            // The ends of I as theta_Z (issue #44): where the area still grows towards an end of I,
+            // the largest rectangle of the pair on that side is at I's end, and the corner end
+            // nearest it inside I is a candidate, as for a theta_Z. (The rectangle at I's end
+            // itself is a breaking configuration of another type.)
+            auto end_of_I = [&](const RealRoot& t, bool at_start) {
+                if (sign_at(s.D, t) == 0) return;
+                const Shape k = at_start ? shape_of(sign_after(s, t), sign_after(s1, t))
+                                         : shape_of(frac_sign_before(s, t), frac_sign_before(s1, t));
+                const Poly& gk = g[static_cast<int>(k)];
+                const bool grows = at_start ? sign_after(gk, t) < 0 : b_detail::sign_before(gk, t) > 0;
+                if (!grows) return;
+                const Angle th(qq, t);
+                if (corner_contained(v, th)) return;
+                ++stats_->theta_z;
+                candidate(e, v, th);
+            };
+            if (first) end_of_I(lo, true);
+            if (last) end_of_I(I_.second.t, false);
+            // Every corner end (issue #45): where the corner's containment changes and the area
+            // falls into the side where the corner is contained, the end is a candidate, even
+            // when a local minimum lies between it and the nearest theta_Z (the paper takes the
+            // corner ends nearest each theta_Z only).
+            for (const CornerEvent& ce : corners) {
+                if (ce.th.q != qq || ce.before == ce.after || sign_at(s.D, ce.th.t) == 0) continue;
+                const Shape kb = shape_of(frac_sign_before(s, ce.th.t), frac_sign_before(s1, ce.th.t));
+                const Shape ka = shape_of(sign_after(s, ce.th.t), sign_after(s1, ce.th.t));
+                const bool falls = ce.after ? sign_after(g[static_cast<int>(ka)], ce.th.t) <= 0
+                                            : b_detail::sign_before(g[static_cast<int>(kb)], ce.th.t) >= 0;
+                if (falls) check(e, v, ce.th, true);
             }
             for (const auto& [a, w] : top_ends_)
                 if (a.q == qq) contact_end(e, v, a, w, true, g);
