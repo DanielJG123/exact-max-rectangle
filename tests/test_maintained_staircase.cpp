@@ -120,6 +120,7 @@ int main(int argc, char** argv) {
                             break;
                 }
                 events += static_cast<long>(ms.events().size());
+                check(ms.stats().rebuilt == 0, where + ": a rebuild at a degenerate ray event in general position (issue #3)");
                 accumulate(total, ms.stats());
             } catch (const std::exception& e) {
                 check(false, where + ": " + e.what());
@@ -247,6 +248,7 @@ int main(int argc, char** argv) {
                 if (ev > lemma7[n].max_events) lemma7[n].max_events = ev;
                 if (ray > lemma7[n].max_ray) lemma7[n].max_ray = ray;
                 ++lemma7[n].rotations;
+                check(ms.stats().rebuilt == 0, where + ": a rebuild at a degenerate ray event in general position (issue #3)");
                 accumulate(total, ms.stats());
             } catch (const std::exception& e) {
                 check(false, where + ": " + e.what());

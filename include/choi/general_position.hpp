@@ -59,8 +59,28 @@ inline std::optional<std::array<int, 3>> collinear_triple(const prs::SimplePolyg
     return std::nullopt;
 }
 
-// Throws GeneralPositionError if three vertices of P are collinear.
+// Issue #3, stage 0: within an AllowCollinearScope (this thread), require_general_position
+// accepts every polygon, so that the solvers can be run on collinear input for the
+// experiments. Results there are not yet validated; the default is the check.
+inline bool& allow_collinear_flag() {
+    thread_local bool on = false;
+    return on;
+}
+class AllowCollinearScope {
+   public:
+    AllowCollinearScope() : was_(allow_collinear_flag()) { allow_collinear_flag() = true; }
+    ~AllowCollinearScope() { allow_collinear_flag() = was_; }
+    AllowCollinearScope(const AllowCollinearScope&) = delete;
+    AllowCollinearScope& operator=(const AllowCollinearScope&) = delete;
+
+   private:
+    bool was_;
+};
+
+// Throws GeneralPositionError if three vertices of P are collinear (unless an
+// AllowCollinearScope is active).
 inline void require_general_position(const prs::SimplePolygon& P) {
+    if (allow_collinear_flag()) return;
     if (const auto t = collinear_triple(P))
         throw GeneralPositionError("vertices " + std::to_string((*t)[0]) + ", " + std::to_string((*t)[1]) + " and " +
                                    std::to_string((*t)[2]) +
