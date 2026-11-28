@@ -413,6 +413,14 @@ class TypeB2 {
         }
     }
     const std::vector<LocalMaxB2>& maxima() const { return out_; }
+    // For a shared rotation (FamilyEngine::run_shared): no engine of its own.
+    TypeB2(const prs::SimplePolygon& P, int u, DeferredFamilies) : P_(P), u_(u) {}
+    FamilyEngine::Generator generator() {
+        return [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) { generate(ds, s, out); };
+    }
+    FamilyEngine::Updater updater() {
+        return [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) { update(ds, s, changes); };
+    }
 
    private:
     struct Candidate {

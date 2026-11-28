@@ -11,6 +11,7 @@
 #include "choi/sweep_stats.hpp"
 
 #include <functional>
+#include <memory>
 #include <map>
 #include <set>
 #include <tuple>
@@ -210,6 +211,10 @@ struct Charts {
     static Frac mid(const Frac& a, const Frac& b) { return {a.N * b.D + b.N * a.D, a.D * b.D * Poly{Rational(2)}}; }
 };
 
+// Tag: construct a family type without running its engine, to take part in a shared
+// rotation (FamilyEngine::run_shared).
+struct DeferredFamilies {};
+
 class FamilyEngine {
    public:
     using Generator = std::function<void(const DoubleStaircase&, const Angle& sample, std::vector<Family>&)>;
@@ -223,11 +228,25 @@ class FamilyEngine {
         if (stats_) stats_->record_rotation(ds);
     }
     const std::vector<LocalMaxF>& maxima() const { return out_; }
+    // Several generator/updater pairs on one rotation of u's double staircase (largest(),
+    // spec/08). Each pair keeps its own sweep state (supports, anchors, cuts, open
+    // intervals), so one pair's invalidations never touch another's families; only the
+    // staircase and its events are shared. Each pair sees the same staircase states at the
+    // same angles as in a run of its own, so its maxima are the same.
+    static std::vector<std::vector<LocalMaxF>> run_shared(const EventMap& M, int u,
+                                                          const std::vector<std::pair<Generator, Updater>>& parts) {
+        FamilyEngine engine(nullptr);
+        std::vector<std::vector<LocalMaxF>> outs(parts.size());
+        DoubleStaircase ds(M, u);
+        engine.incremental_shared(ds, parts, outs);
+        return outs;
+    }
     // Pruned mode (area_floor() set): families skipped at insertion, and maxima skipped.
     long pruned_families() const { return pruned_families_; }
     long pruned_maxima() const { return pruned_maxima_; }
 
    private:
+    explicit FamilyEngine(SweepStats* stats) : stats_(stats) {}
     // Pruned mode: true if no rectangle of f with orientation in [at, end] can have an area
     // above floor, by area_upper_bound on each chart piece (fails open: false if any piece
     // cannot be bounded). Sound for the maximum: f is then skipped, and a feasible interval
@@ -262,7 +281,7 @@ class FamilyEngine {
         }
         for (const auto& [id, iv] : feasible_)
             for (const auto& [a, b] : iv.v)
-                if (a < b) maxima_on(families_.at(id), a, b);
+                if (a < b) maxima_on(families_.at(id), a, b, out_);
     }
 
     using Id = std::vector<int>;
@@ -290,7 +309,8 @@ class FamilyEngine {
     // a single angle together so a handover between supports keeps the interval open.
     class Sweep {
        public:
-        Sweep(FamilyEngine& engine, const Angle& end) : engine_(engine), end_(end) {}
+        Sweep(FamilyEngine& engine, const Angle& end, std::vector<LocalMaxF>* out = nullptr)
+            : engine_(engine), end_(end), out_(out ? out : &engine.out_) {}
 
         std::optional<Angle> next_cut() const {
             if (queue_.empty()) return std::nullopt;
@@ -345,7 +365,7 @@ class FamilyEngine {
                 Family f;
                 f.id = id;
                 f.rect = interval.rect;
-                engine_.maxima_on(f, interval.start, at);
+                engine_.maxima_on(f, interval.start, at, *out_);
             }
         }
 
@@ -422,6 +442,7 @@ class FamilyEngine {
         std::set<Cut> queue_;
         std::map<Id, OpenInterval> open_;
         std::map<Id, FeasibilityChange> changes_;
+        std::vector<LocalMaxF>* out_;
     };
 
     void incremental(DoubleStaircase& ds, const Generator& gen, const Updater& update) {
@@ -464,6 +485,47 @@ class FamilyEngine {
             ds.clear_changes();
         }
         sweep.finish();
+    }
+
+    // incremental() for several pairs on one staircase: the same loop, with each pair's cuts
+    // and changes applied to its own sweep.
+    void incremental_shared(DoubleStaircase& ds, const std::vector<std::pair<Generator, Updater>>& parts,
+                            std::vector<std::vector<LocalMaxF>>& outs) {
+        auto sample_after = [&ds](const Angle& at) {
+            const auto next = ds.peek();
+            return angle_between(at, next ? *next : ds.end());
+        };
+        std::vector<std::unique_ptr<Sweep>> sweeps;
+        for (size_t i = 0; i < parts.size(); ++i) {
+            sweeps.push_back(std::make_unique<Sweep>(*this, ds.end(), &outs[i]));
+            FamilyChanges init;
+            parts[i].first(ds, sample_after(ds.start()), init.families);
+            sweeps[i]->apply(std::move(init), ds.start());
+        }
+        ds.clear_changes();
+        for (;;) {
+            const auto structural = ds.peek();
+            std::optional<Angle> cut;
+            for (const auto& sw : sweeps)
+                if (const auto c = sw->next_cut(); c && (!cut || *c < *cut)) cut = c;
+            if (cut && (!structural || *cut < *structural)) {
+                for (const auto& sw : sweeps)
+                    if (const auto c = sw->next_cut(); c && *c == *cut) sw->apply({}, *cut);
+                continue;
+            }
+            if (!structural) break;
+            while (ds.peek() && *ds.peek() == *structural) ds.process_next();
+            const bool update_families = ds.has_step_changes() || ds.has_cross_alignment();
+            for (size_t i = 0; i < parts.size(); ++i) {
+                FamilyChanges changes;
+                changes.stats = stats_;
+                if (update_families) parts[i].second(ds, sample_after(*structural), changes);
+                const auto c = sweeps[i]->next_cut();
+                if (update_families || (c && *c == *structural)) sweeps[i]->apply(std::move(changes), *structural);
+            }
+            ds.clear_changes();
+        }
+        for (const auto& sw : sweeps) sw->finish();
     }
 
     void window(const DoubleStaircase& ds, const Angle& a, const Angle& b, const Generator& gen) {
@@ -513,7 +575,7 @@ class FamilyEngine {
         const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
         return reduced(Frac{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}});
     }
-    void maxima_on(const Family& f, const Angle& a, const Angle& b) {
+    void maxima_on(const Family& f, const Angle& a, const Angle& b, std::vector<LocalMaxF>& out) {
         SweepTimer timer(stats_ ? &stats_->maxima_seconds : nullptr);
         auto push = [&](int qq, const RealRoot& t, bool endpoint) {
             const auto r = sides(f, qq);
@@ -525,7 +587,7 @@ class FamilyEngine {
                 ++pruned_maxima_;
                 return;
             }
-            out_.push_back({f.id, Angle(qq, t), value_at(area(f, qq), t).to_root(), endpoint,
+            out.push_back({f.id, Angle(qq, t), value_at(area(f, qq), t).to_root(), endpoint,
                             {value_at(r[0], t), value_at(r[1], t), value_at(r[2], t), value_at(r[3], t)}});
         };
         for (int qq = a.q; qq <= b.q; ++qq) {

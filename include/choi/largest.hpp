@@ -94,17 +94,27 @@ inline std::optional<LargestResult> largest(const prs::SimplePolygon& P) {
             if (!mirror) {
                 const TypeB1 b1(M, u);
                 for (const auto& m : b1.maxima()) keep("B1", m.area);
-                const TypeD d(M, u);
-                for (const auto& m : d.maxima()) keep("D", m.area);
-                const TypeE e(M, u);
-                for (const auto& m : e.maxima()) keep("E", m.area);
             }
-            const TypeB2 b2(M, u);
-            for (const auto& m : b2.maxima()) keep("B2", m.area);
+            // B2, C, D and E (D and E on P only) on one rotation of u's double staircase.
+            TypeB2 b2(*Q, u, DeferredFamilies{});
+            TypeC c(*Q, u, DeferredFamilies{});
+            TypeD d(*Q, u, DeferredFamilies{});
+            TypeE e(*Q, u, DeferredFamilies{});
+            std::vector<std::pair<FamilyEngine::Generator, FamilyEngine::Updater>> parts{{b2.generator(), b2.updater()},
+                                                                                         {c.generator(), c.updater()}};
+            if (!mirror) {
+                parts.emplace_back(d.generator(), d.updater());
+                parts.emplace_back(e.generator(), e.updater());
+            }
+            const auto outs = FamilyEngine::run_shared(M, u, parts);
+            for (const auto& m : outs[0]) keep("B2", m.area);
+            for (const auto& m : c.accept(M, outs[1])) keep("C", m.area);
+            if (!mirror) {
+                for (const auto& m : outs[2]) keep("D", m.area);
+                for (const auto& m : outs[3]) keep("E", m.area);
+            }
             const TypeB3 b3(M, u);
             for (const auto& m : b3.maxima()) keep("B3", m.area);
-            const TypeC c(M, u);
-            for (const auto& m : c.maxima()) keep("C", m.area);
         }
     }
     TypeF f(R);

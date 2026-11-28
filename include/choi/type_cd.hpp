@@ -43,15 +43,32 @@ class TypeC {
    public:
     TypeC(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr,
           RectangleContainment::Stats* containment_stats = nullptr)
-        : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
+        : P_(M.polygon()), u_(u), E_(std::in_place, M, u, [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) {
               generate(ds, s, out);
           }, [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) {
               update(ds, s, changes);
           }, recompute, stats) {
         // The paper's check of each candidate (Lemmas 15 and 16): Gamma_theta(Z) in P, O(log n).
         const RectangleContainment C(M.ray_shooter());
-        for (const auto& m : E_.maxima())
+        for (const auto& m : E_->maxima())
             if (contained(C, m, containment_stats)) out_.push_back(m);
+    }
+    // For a shared rotation (FamilyEngine::run_shared): no engine of its own; generator() and
+    // updater() for the shared run, and accept() for its maxima.
+    TypeC(const prs::SimplePolygon& P, int u, DeferredFamilies) : P_(P), u_(u) {}
+    FamilyEngine::Generator generator() {
+        return [this](const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out) { generate(ds, s, out); };
+    }
+    FamilyEngine::Updater updater() {
+        return [this](const DoubleStaircase& ds, const Angle& s, FamilyChanges& changes) { update(ds, s, changes); };
+    }
+    // The shared run's maxima for C, after the paper's containment check.
+    std::vector<LocalMaxF> accept(const EventMap& M, const std::vector<LocalMaxF>& ms) const {
+        const RectangleContainment C(M.ray_shooter());
+        std::vector<LocalMaxF> out;
+        for (const auto& m : ms)
+            if (contained(C, m, nullptr)) out.push_back(m);
+        return out;
     }
     const std::vector<LocalMaxF>& maxima() const { return out_; }
 
@@ -239,19 +256,30 @@ class TypeC {
     const prs::SimplePolygon& P_;
     int u_;
     mutable int foot_edge_ = -1;  // the edge holding lambda-bar(u) at the last full generation
-    FamilyEngine E_;
+    std::optional<FamilyEngine> E_;  // empty for a type constructed with DeferredFamilies
     std::vector<LocalMaxF> out_;
 };
 
 class TypeD {
    public:
+    TypeD(const prs::SimplePolygon& P, int u, DeferredFamilies) : P_(P), u_(u) {}
     TypeD(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
-        : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
+        : P_(M.polygon()), u_(u), E_(std::in_place, M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
               generate(ds, out);
           }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
               update(ds, changes);
           }, recompute, stats) {}
-    const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
+    const std::vector<LocalMaxF>& maxima() const {
+        static const std::vector<LocalMaxF> none;
+        return E_ ? E_->maxima() : none;
+    }
+    // For a shared rotation (FamilyEngine::run_shared): no engine of its own.
+    FamilyEngine::Generator generator() {
+        return [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) { generate(ds, out); };
+    }
+    FamilyEngine::Updater updater() {
+        return [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) { update(ds, changes); };
+    }
 
    private:
     void generate(const DoubleStaircase& ds, std::vector<Family>& out) const {
@@ -317,7 +345,7 @@ class TypeD {
 
     const prs::SimplePolygon& P_;
     int u_;
-    FamilyEngine E_;
+    std::optional<FamilyEngine> E_;  // empty for a type constructed with DeferredFamilies
 };
 
 // Type E (Section 6): u the top side contact, the bottom-left corner on an oblique edge e_l of
@@ -334,13 +362,24 @@ class TypeD {
 // E is its own mirror image.
 class TypeE {
    public:
+    TypeE(const prs::SimplePolygon& P, int u, DeferredFamilies) : P_(P), u_(u) {}
     TypeE(const EventMap& M, int u, bool recompute = false, SweepStats* stats = nullptr)
-        : P_(M.polygon()), u_(u), E_(M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
+        : P_(M.polygon()), u_(u), E_(std::in_place, M, u, [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) {
               generate(ds, out);
           }, [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) {
               update(ds, changes);
           }, recompute, stats) {}
-    const std::vector<LocalMaxF>& maxima() const { return E_.maxima(); }
+    const std::vector<LocalMaxF>& maxima() const {
+        static const std::vector<LocalMaxF> none;
+        return E_ ? E_->maxima() : none;
+    }
+    // For a shared rotation (FamilyEngine::run_shared): no engine of its own.
+    FamilyEngine::Generator generator() {
+        return [this](const DoubleStaircase& ds, const Angle&, std::vector<Family>& out) { generate(ds, out); };
+    }
+    FamilyEngine::Updater updater() {
+        return [this](const DoubleStaircase& ds, const Angle&, FamilyChanges& changes) { update(ds, changes); };
+    }
 
    private:
     static Frac fmul(const Frac& a, const Frac& b) { return {a.N * b.N, a.D * b.D}; }
@@ -518,7 +557,7 @@ class TypeE {
 
     const prs::SimplePolygon& P_;
     int u_;
-    FamilyEngine E_;
+    std::optional<FamilyEngine> E_;  // empty for a type constructed with DeferredFamilies
 };
 
 }  // namespace choi
