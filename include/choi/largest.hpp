@@ -295,7 +295,7 @@ inline std::map<std::string, RealRoot> largest_by_type(const prs::SimplePolygon&
 // Every largest rectangle in P, by the pruned solver (spec/08): the same list as
 // largest_rectangles(P), the distinct rectangles of the largest area in canonical order, each
 // with the earliest type that reports it (spec/03 3.23).
-// - Types A to E run first, B2, C, D and E on one shared rotation per top vertex.
+// - Types A to E run first, B1, B2, C, D and E on one shared rotation per top vertex.
 // - Their running best is published as the area floor (area_bounds.hpp). The solvers skip
 //   work whose area is provably below it; equal areas are kept, so every tied rectangle
 //   survives.
@@ -347,9 +347,9 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     for (int i = 0; i < 2; ++i) maps[i].emplace(*passes[i], threads);
     const double setup_s = since(t_setup);
     const auto t_tasks = Clock::now();
-    // Tasks, in the serial order: per pass and top vertex u, B1 (P only), then B2, C, D, E
-    // (D and E on P only) on one rotation of u's double staircase, then B3.
-    enum class Kind { B1, Shared, B3 };
+    // Tasks, in the serial order: per pass and top vertex u, B1, B2, C, D and E (B1, D and E on
+    // P only) on one rotation of u's double staircase, then B3.
+    enum class Kind { Shared, B3 };
     struct Task {
         int pass, u;
         Kind kind;
@@ -359,7 +359,6 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         const prs::SimplePolygon& Q = *passes[pass];
         for (int u = 0; u < Q.size(); ++u) {
             if (!Q.is_reflex(u) || !DoubleStaircase::tangent_range(Q, u)) continue;
-            if (pass == 0) tasks.push_back({pass, u, Kind::B1});
             tasks.push_back({pass, u, Kind::Shared});
             tasks.push_back({pass, u, Kind::B3});
         }
@@ -373,7 +372,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     // Type F's DSs are generated meanwhile, as one more item; they need no running best.
     TypeF f(R);
     // Order of execution (not of combination): with several threads the costly shared
-    // rotations start first, then B3, then B1, and F's generation first of all; one thread
+    // rotations start first, then B3, and F's generation first of all; one thread
     // keeps the serial order (and so the serial run's pruning).
     std::vector<size_t> exec;
     const size_t f_item = tasks.size();
@@ -381,7 +380,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         for (size_t i = 0; i < tasks.size(); ++i) exec.push_back(i);
     } else {
         exec.push_back(f_item);
-        for (Kind k : {Kind::Shared, Kind::B3, Kind::B1})
+        for (Kind k : {Kind::Shared, Kind::B3})
             for (size_t i = 0; i < tasks.size(); ++i)
                 if (tasks[i].kind == k) exec.push_back(i);
     }
@@ -409,11 +408,6 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             }
         };
         switch (task.kind) {
-            case Kind::B1: {
-                const TypeB1 b1(M, task.u);
-                offer_all("B1", b1.maxima());
-                break;
-            }
             case Kind::Shared: {
                 TypeB2 b2(Q, task.u, DeferredFamilies{});
                 TypeC c(Q, task.u, DeferredFamilies{});
@@ -425,7 +419,12 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
                     parts.emplace_back(d.generator(), d.updater());
                     parts.emplace_back(e.generator(), e.updater());
                 }
-                const auto outs = FamilyEngine::run_shared(M, task.u, parts);
+                // B1 listens to the same rotation with its own procedure (spec/03 3.24).
+                TypeB1 b1(M, task.u, DeferredFamilies{});
+                std::vector<RotationListener> listeners;
+                if (!mirror) listeners.push_back(b1.listener());
+                const auto outs = FamilyEngine::run_shared(M, task.u, parts, listeners);
+                if (!mirror) offer_all("B1", b1.maxima());
                 offer_all("B2", outs[0]);
                 offer_all("C", c.accept(M, outs[1]));
                 if (!mirror) {

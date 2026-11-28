@@ -1449,3 +1449,33 @@ order in which they are found.
 - Full suite: 22 of 22 tests pass; corpus comparison 23 cases, 0 failing;
   `CHOI_LARGEST_MODE=check` with 6 threads: the same area, type and corners as
   `largest_rectangle` on all 25 rings.
+
+## 3.24 B1 on the shared rotation (issue #5, 2026-11-28)
+
+The paper detects B1, B2, C, D and E at the events of one queue per reflex vertex u
+(Sections 4.2 to 6). `FamilyEngine::run_shared` already ran B2, C, D and E on one rotation
+of u's double staircase (spec/08 8.6); B1 still drove a rotation of its own. Now B1 listens
+to the shared rotation, keeping its own procedure (spec/03 3.9):
+- `TypeB1`'s sweep is split into hooks (`RotationListener`, families.hpp): start, its
+  earliest pending corner cut, the cuts at one orientation, the structural events at one
+  orientation (after they are processed and before the change logs are cleared), and the
+  end. `TypeB1(M, u)` drives its own rotation with the same hooks, so its behaviour is
+  unchanged.
+- `run_shared(M, u, parts, listeners)` interleaves the listeners' cuts with the family
+  sweeps' cuts in angle order, with the same rule as before: a cut strictly before the next
+  structural event is processed first.
+- `largest_all` runs B1 in the shared task of each top vertex of P; the separate B1 task is
+  gone. The full solver (`largest_rectangles_by_type_all`) still runs `TypeB1(M, u)`, as the
+  reference.
+
+**Evidence.**
+- `test_shared_families`: B1 from the shared rotation equals `TypeB1(M, u)` exactly (contacts,
+  orientation, area, endpoint flag, in order) on all 64 top vertices of 6 polygons, P and
+  mirror image (84 B1 maxima), as do B2 to E: 320 checks, 0 failures. Mutation: not calling
+  B1's structural hook gives 49 failures.
+- Corpus with `CHOI_LARGEST_MODE=fast`: output byte-identical to before, with 1 and 6
+  threads. Time 21.2 s with 1 thread and 9.5 s with 6, against 21.7 s and 9.9 s before (one
+  run each, so within noise): the saving is small, as the issue expected; the change is
+  mainly for faithfulness to the paper's single queue per vertex.
+- Full suite: 22 of 22 tests pass; corpus comparison 23 cases, 0 failing; check mode with 6
+  threads equal to the full solver on all 25 rings.

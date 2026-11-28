@@ -70,6 +70,15 @@ class TypeB1 {
                 if (a < b) maxima_on(std::get<0>(key), std::get<1>(key), std::get<2>(key), a, b);
         if (stats_) stats_->record_rotation(ds);
     }
+    // Shared rotation (spec/03 3.24): B1 runs on FamilyEngine::run_shared's rotation of u's
+    // double staircase, through listener(); maxima() is filled once that run has finished.
+    // The maxima equal those of TypeB1(M, u), in the same order (test_shared_families).
+    TypeB1(const EventMap& M, int u, DeferredFamilies) : M_(M), P_(M.polygon()), u_(u), stats_(nullptr) {}
+    RotationListener listener() {
+        return {[this](DoubleStaircase& ds) { start(ds); }, [this] { return next_cut(); },
+                [this](const Angle& th) { cut(th); }, [this](DoubleStaircase& ds, const Angle& th) { structural(ds, th); },
+                [this](DoubleStaircase& ds) { finish(ds); }};
+    }
     const std::vector<LocalMaxB>& maxima() const { return out_; }
     // Windows of a candidate split by the bottom-right corner reaching an oblique edge.
     long corner_cuts() const { return corner_cuts_; }
@@ -174,49 +183,69 @@ class TypeB1 {
         schedule(c, q, th, end, cuts);
     }
 
+    // The rotation of u's double staircase, driven by B1 itself: corner cuts strictly before
+    // the next structural event first, then the events at one orientation together. The same
+    // hooks run on a shared rotation (listener()).
     void incremental() {
         DoubleStaircase ds(M_, u_);
         ds.clear_changes();
-        const Angle end = ds.end();
-        std::map<int, Cand> cand;
-        CutQueue cuts;
-        auto sample_after = [&](const Angle& th) {
-            const auto nx = ds.peek();
-            return angle_between(th, nx ? *nx : end);
-        };
-        {  // The candidates just after the start.
-            const Angle s = sample_after(ds.start());
-            for (const Step& st : ds.low().steps())
-                if (st.b >= 0) transition(st.b, candidate(ds, st.b, s), ds.start(), end, cand, cuts);
-        }
+        start(ds);
         for (;;) {
             const auto nd = ds.peek();
-            const bool cut_first = !cuts.empty() && (!nd || cuts.begin()->first < *nd);
-            if (cut_first) {
-                const Angle th = cuts.begin()->first;
-                while (!cuts.empty() && cuts.begin()->first == th) {
-                    const int q = cuts.begin()->second;
-                    cuts.erase(cuts.begin());
-                    Cand& c = cand[q];
-                    c.cut.reset();
-                    if (stats_) {
-                        ++stats_->updates[ConditionCut];
-                        ++stats_->evaluations;
-                    }
-                    refeasible(q, c, th);
-                    schedule(c, q, th, end, cuts);
-                }
+            const auto c = next_cut();
+            if (c && (!nd || *c < *nd)) {
+                cut(*c);
                 continue;
             }
             if (!nd) break;
             const Angle th = *nd;
             while (ds.peek() && *ds.peek() == th) ds.process_next();
-            const bool step_changes = ds.has_step_changes();
-            if (!step_changes && !ds.has_cross_alignment()) {
-                ds.clear_changes();
-                continue;
+            structural(ds, th);
+            ds.clear_changes();
+        }
+        finish(ds);
+    }
+    // The sweep's state, between the hooks.
+    std::map<int, Cand> cand_;
+    CutQueue cuts_;
+    Angle end_;
+    static Angle sample_after(const DoubleStaircase& ds, const Angle& th, const Angle& end) {
+        const auto nx = ds.peek();
+        return angle_between(th, nx ? *nx : end);
+    }
+    void start(DoubleStaircase& ds) {
+        end_ = ds.end();
+        const Angle s = sample_after(ds, ds.start(), end_);  // the candidates just after the start
+        for (const Step& st : ds.low().steps())
+            if (st.b >= 0) transition(st.b, candidate(ds, st.b, s), ds.start(), end_, cand_, cuts_);
+    }
+    std::optional<Angle> next_cut() const {
+        if (cuts_.empty()) return std::nullopt;
+        return cuts_.begin()->first;
+    }
+    void cut(const Angle& th) {
+        while (!cuts_.empty() && cuts_.begin()->first == th) {
+            const int q = cuts_.begin()->second;
+            cuts_.erase(cuts_.begin());
+            Cand& c = cand_[q];
+            c.cut.reset();
+            if (stats_) {
+                ++stats_->updates[ConditionCut];
+                ++stats_->evaluations;
             }
-            const Angle s = sample_after(th);
+            refeasible(q, c, th);
+            schedule(c, q, th, end_, cuts_);
+        }
+    }
+    // After every event at th has been processed (the change logs are cleared by the caller).
+    void structural(DoubleStaircase& ds, const Angle& th) {
+        const Angle& end = end_;
+        auto& cand = cand_;
+        auto& cuts = cuts_;
+        {
+            const bool step_changes = ds.has_step_changes();
+            if (!step_changes && !ds.has_cross_alignment()) return;
+            const Angle s = sample_after(ds, th, end);
             std::set<int> affected;
             std::array<std::set<int>, ConditionCut> sources;
             auto mark = [&](int q, UpdateSource source) {
@@ -260,11 +289,12 @@ class TypeB1 {
             }
             if (stats_)
                 for (size_t i = 0; i < sources.size(); ++i) stats_->updates[i] += sources[i].size();
-            ds.clear_changes();
             for (int q : affected) transition(q, candidate(ds, q, s), th, end, cand, cuts);
         }
-        for (auto& [q, c] : cand)
-            if (c.valid && c.feasible) close(q, c, c.since, end);
+    }
+    void finish(DoubleStaircase& ds) {
+        for (auto& [q, c] : cand_)
+            if (c.valid && c.feasible) close(q, c, c.since, end_);
         if (stats_) stats_->record_rotation(ds);
     }
 
