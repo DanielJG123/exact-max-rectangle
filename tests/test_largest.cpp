@@ -143,6 +143,7 @@ int main(int argc, char** argv) {
             }
         }
         std::cout << "test_largest: " << checks << " checks, " << failures << " failures (" << skipped << " polygons rejected)\n";
+        check(choi::largest_detail::invalid_candidates() == 0, "a candidate failed the exact containment check on input in general position (issue #3)");
         return failures == 0 ? 0 : 1;
     }
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
@@ -157,5 +158,6 @@ int main(int argc, char** argv) {
         }
     }
     std::cout << "test_largest: " << checks << " checks, " << failures << " failures\n";
-    return failures == 0 ? 0 : 1;
+    check(choi::largest_detail::invalid_candidates() == 0, "a candidate failed the exact containment check on input in general position (issue #3)");
+        return failures == 0 ? 0 : 1;
 }

@@ -1868,3 +1868,10 @@ The general position check stays on by default. This records the work towards ac
 - *Result on 42 collinear polygons.* All answer, and 40 agree with the limit, including both floor plans (exactly ProjectMIR's 218.44 and 240). Two do not, and both need stage 3 (the types and the event map; witnesses on issue #3):
   - On lattice 38 the solvers give 7.5 against 8. The reference's 8-rectangle has edges parallel to two sides, and the event map's corner lists for the relevant pair are empty: a hinge along an edge's line gives an identically zero polynomial, so no event.
   - On lattice 26, D reports 18.6, a rectangle not inside P.
+
+## 3.35 Every candidate that could be an answer is checked exactly (issue #3, step 1; 2026-11-28)
+
+B3, C and F already checked containment at their candidates; B1, B2, D and E trusted their conditions. Every candidate that would enter a result list (in the full solver) or that is at least the worker's running best (in the pruned solver) is now tested exactly: `largest_detail::box_in_polygon`, in Q(t), checks that no edge meets the open box and that the centre is inside. A failure is counted (`invalid_candidates`) and the candidate dropped.
+- *Collinear input (lattice 26).* D's rectangle outside P (area 18.6) is rejected, and the answer is the perturbation limit's 16.68 (type C), now a regression. The collinear corpus: 41 of 42 agree with the limit.
+- *General position.* No candidate fails (`test_largest` requires 0). Suite 38 of 38; the corpus output is identical; check mode is the same on all 25 rings; pruned, one thread: 39.9 s against main's 41.8 s, within noise.
+- *Root cause of D's rectangle:* open (spec/collinear_audit.md).
