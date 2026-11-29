@@ -313,7 +313,8 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
 }
 
 int main(int argc, char** argv) {
-    long staged_pruned = 0, staged_total = 0;
+    long staged_pruned = 0, staged_diagonal = 0, staged_total = 0;
+    long diagonal_skips = 0;
     check_samples_canonical();
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 8;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // debugging
@@ -394,6 +395,15 @@ int main(int argc, char** argv) {
             }
         check(missing_bc == 0, name + ": " + std::to_string(missing_bc) + " brute-force BCs not found by run()");
         check(!B.best || (gbest && !(*gbest < *B.best)), name + ": run()'s largest area is below the brute force's");
+        // Issue #52: the bounds (with F1's pinned corner) stay upper bounds: every candidate's
+        // squared area is at most its DS's bound and its chart's bound.
+        for (const auto& c : got) {
+            const choi::FieldValue a2 = choi::FieldValue::generator(c.area) * choi::FieldValue::generator(c.area);
+            check(!(choi::FieldValue(F.area_bound_sq(c.Z)) < a2), name + ": a candidate exceeds its DS's area bound");
+            check(!(choi::FieldValue(F.chart_bound_sq(c.Z, ((c.th.quadrant() % 4) + 4) % 4)) < a2),
+                  name + ": a candidate exceeds its chart's bound");
+        }
+        diagonal_skips += F.stats().diagonal_skips;
         // Issue #49: the staged bounds equal the direct ones, and a pruned run with the floor at
         // the best area keeps every candidate of that area (ties) and finds nothing larger.
         {
@@ -414,10 +424,35 @@ int main(int argc, char** argv) {
                 bool same = want.size() == have.size();
                 for (size_t i = 0; same && i < want.size(); ++i) same = !key_less(want[i], have[i]) && !key_less(have[i], want[i]);
                 check(same, name + ": the pruned run (floor at the best area) loses or adds a best candidate");
-                staged_pruned += H.stats().pruned_distance + H.stats().pruned_triangle + H.stats().pruned_charts;
+                check(H.stats().pruned_diagonal == F.stats().diagonal_skips && H.stats().diagonal_skips == 0,
+                      name + ": staged diagonal rejections should be counted in pruned_diagonal, not re-skipped in evaluate()");
+                staged_diagonal += H.stats().pruned_diagonal;
+                staged_pruned += H.stats().pruned_diagonal + H.stats().pruned_distance + H.stats().pruned_triangle +
+                                 H.stats().pruned_charts;
                 staged_total += H.stats().ds;
             }
         }
+    }
+    // Issue #52: touching diagonal-sum intervals are kept; strictly disjoint ones are rejected in
+    // staging as Bounded::Diagonal (separate from distance pruning) and carried on Bounded.
+    {
+        const prs_test::Ring hex{{0, 0}, {2, 0}, {5, 2}, {4, 5}, {1, 5}, {-1, 2}};
+        const prs::RayShooter R(hex);
+        const choi::TypeF F(R);
+        const choi::FDS touch{0, 2, 5, 1, choi::FDS::Fixed};     // y ranges [0, 2] and [2, 7] touch at 2
+        const choi::FDS disjoint{0, 2, 3, 5, choi::FDS::Fixed};  // y ranges [0, 2] and [7, 10] are disjoint
+        check(!F.diagonal_sums_disjoint(touch), "issue #52: touching diagonal-sum intervals were rejected");
+        check(F.diagonal_sums_disjoint(disjoint), "issue #52: disjoint diagonal-sum intervals were not rejected");
+        choi::TypeF::BoundCache cache;
+        const choi::FieldValue pos_floor(1);
+        choi::TypeF::Bounded bt{choi::Rational(0), touch, {}, choi::TypeF::Bounded::Kept, false};
+        F.stage_bounds(bt, pos_floor, cache);
+        check(!bt.diagonal_disjoint && bt.dropped != choi::TypeF::Bounded::Diagonal,
+              "issue #52: touching F2 set was marked diagonally disjoint in staging");
+        choi::TypeF::Bounded bd{choi::Rational(0), disjoint, {}, choi::TypeF::Bounded::Kept, false};
+        F.stage_bounds(bd, pos_floor, cache);
+        check(bd.diagonal_disjoint && bd.dropped == choi::TypeF::Bounded::Diagonal && bd.bound == 0,
+              "issue #52: disjoint F2 set was not dropped as Bounded::Diagonal in staging");
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "polygons " << polygons << ": brute force " << ds << " DSs (" << feasible_ds << " feasible somewhere), "
@@ -427,6 +462,8 @@ int main(int argc, char** argv) {
     std::cout << "feasibility in run(): " << fchecks << " checks, " << fshots << " shots, " << ffaces
               << " triangles crossed (" << (fshots ? double(ffaces) / double(fshots) : 0.0) << " per shot, at most " << fmax
               << "); cross-checked against the scan at " << all_checks << " checks, " << disagreements << " disagreements\n";
+    std::cout << "F2 DSs skipped by their diagonal sums (issue #52): " << diagonal_skips << " in evaluate(), "
+              << staged_diagonal << " in staging\n";
     std::cout << "staged bounds (issue #49): " << staged_pruned << " of " << staged_total
               << " DSs dropped before the sort with the floor at the best area\n";
     std::cout << "test_type_f: " << checks << " checks, " << failures << " failures\n";
