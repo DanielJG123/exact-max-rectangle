@@ -8,7 +8,8 @@
 //   r->corners[i].first, r->corners[i].second;  // exact corner coordinates, counterclockwise
 //   r->type;                                 // "A", "B1", ..., "F" (the paper's classification)
 //   choi::largest_rectangles(P);             // every largest rectangle (exact ties), in canonical order
-//   choi::largest(P, nullptr, threads);      // pruned and faster; same answer (largest_all: every one)
+//   choi::largest(P, nullptr, threads);      // the same, on several threads (largest_all: every one)
+//   choi::largest_rectangle_full(P);         // the same rectangle, by the full per-type solver (reference)
 //
 // Types B2, B3 and C are also run on the mirror image of P, for their mirror placements
 // (spec/03 3.10); their rectangles are mapped back to P. Every reflex vertex u with a nonempty
@@ -190,20 +191,25 @@ class Best {
     void offer(const std::string& type, const RealRoot& area,
                const std::function<std::array<std::pair<RealRoot, RealRoot>, 4>()>& corners,
                const std::function<bool()>& valid = {}) {
-        auto& list = best_[type];
-        const int c = list.empty() ? 1 : compare(area, list.front().area);
+        // The type's list is created only for a candidate that passes the check, so a type
+        // whose candidates are all rejected has no entry (issue #59: an empty list reached
+        // largest_rectangles_by_type's front()).
+        const auto it = best_.find(type);
+        const int c = it == best_.end() || it->second.empty() ? 1 : compare(area, it->second.front().area);
         if (c < 0) return;
         if (valid && !valid()) {
             ++invalid_candidates();
             return;
         }
+        auto& list = it == best_.end() ? best_[type] : it->second;
         if (c > 0) list.clear();
         list.push_back(Rectangle{type, area, corners()});
     }
-    // Per type, its distinct largest rectangles in canonical order.
+    // Per type, its distinct largest rectangles in canonical order; every list is nonempty.
     std::map<std::string, std::vector<Rectangle>> all() const {
         std::map<std::string, std::vector<Rectangle>> out;
-        for (const auto& [type, list] : best_) out.emplace(type, canonical_optima(list));
+        for (const auto& [type, list] : best_)
+            if (!list.empty()) out.emplace(type, canonical_optima(list));
         return out;
     }
 
@@ -251,6 +257,7 @@ class ScopeTimer {
 inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_all(
     const prs::SimplePolygon& P, std::map<std::string, double>* seconds = nullptr) {
     require_general_position(P);  // throws GeneralPositionError (spec/03 3.27)
+    const bool has_collinear = allow_collinear_flag() && collinear_triple(P).has_value();
     using largest_detail::corners;
     using Timer = largest_detail::ScopeTimer;
     largest_detail::Best best;
@@ -285,7 +292,7 @@ inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_
     for (const prs::SimplePolygon* Q : {&P, &Mi.polygon()}) {
         const bool mirror = Q != &P;
         setup.emplace(seconds, "setup");
-        const EventMap M(*Q);
+        const EventMap M(*Q, 1, has_collinear);
         setup.reset();
         for (int u = 0; u < Q->size(); ++u) {
             if (!Q->is_reflex(u) || !DoubleStaircase::tangent_range(*Q, u)) continue;
@@ -348,9 +355,10 @@ inline std::vector<Rectangle> largest_rectangles(const prs::SimplePolygon& P) {
     return largest_detail::overall_optima(largest_rectangles_by_type_all(P));
 }
 
-// The largest rectangle in P: the first of largest_rectangles(P) in canonical order, or
-// nothing if P contains none of these types.
-inline std::optional<Rectangle> largest_rectangle(const prs::SimplePolygon& P) {
+// The largest rectangle in P by the full per-type solver: the first of largest_rectangles(P)
+// in canonical order, or nothing if P contains none of these types. The reference for
+// largest_rectangle(P) and largest(P), which give the same rectangle faster (issue #53).
+inline std::optional<Rectangle> largest_rectangle_full(const prs::SimplePolygon& P) {
     auto all = largest_rectangles(P);
     if (all.empty()) return std::nullopt;
     return std::move(all.front());
@@ -391,6 +399,7 @@ struct LargestStats {
 // Only LargestStats (how much was pruned) can differ.
 inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
     require_general_position(P);  // throws GeneralPositionError (spec/03 3.27)
+    const bool has_collinear = allow_collinear_flag() && collinear_triple(P).has_value();
     using largest_detail::corners;
     using Corners = std::array<std::pair<RealRoot, RealRoot>, 4>;
     threads = resolve_threads(threads);
@@ -422,7 +431,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     const Mirror Mi(P);
     const prs::SimplePolygon* passes[2] = {&P, &Mi.polygon()};
     std::optional<EventMap> maps[2];
-    for (int i = 0; i < 2; ++i) maps[i].emplace(*passes[i], threads);
+    for (int i = 0; i < 2; ++i) maps[i].emplace(*passes[i], threads, has_collinear);
     const double setup_s = since(t_setup);
     const auto t_tasks = Clock::now();
     // Tasks, in the serial order: per pass and top vertex u, B1, B2, C, D and E (B1, D and E on
@@ -574,5 +583,11 @@ inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStat
     if (all.empty()) return std::nullopt;
     return std::move(all.front());
 }
+
+// The largest rectangle in P: the first in canonical order of every largest rectangle, or
+// nothing if P contains none of these types. Computed by the pruned solver on one thread
+// (issue #53): the same rectangle (area, type and corners) as largest_rectangle_full(P),
+// the full per-type solver, which stays available as the reference.
+inline std::optional<Rectangle> largest_rectangle(const prs::SimplePolygon& P) { return largest(P); }
 
 }  // namespace choi

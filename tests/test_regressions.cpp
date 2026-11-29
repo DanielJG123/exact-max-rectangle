@@ -1,11 +1,13 @@
 // Regressions from the independent reviews (issue #12 onwards); each case names its finding.
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
+#include "choi/maintained_staircase.hpp"
 #include "notched_ring.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <map>
 
 using choi::Rational;
 using choi::RealRoot;
@@ -76,7 +78,7 @@ int main() {
         for (const auto& p : base) ring.emplace_back(Rational(a * p.x - b * p.y), Rational(b * p.x + a * p.y));
         const prs::SimplePolygon P0(base), P(ring);
         std::optional<choi::Rectangle> r0, r, fast;
-        const bool ok = no_throw([&] { r0 = choi::largest_rectangle(P0); r = choi::largest_rectangle(P); fast = choi::largest(P, nullptr, 2); },
+        const bool ok = no_throw([&] { r0 = choi::largest_rectangle_full(P0); r = choi::largest_rectangle_full(P); fast = choi::largest(P, nullptr, 2); },
                                  "the turned pentagon");
         check(ok, "the turned pentagon throws");
         if (ok) {
@@ -98,7 +100,7 @@ int main() {
         const prs::SimplePolygon P(ring);
         choi::require_general_position(P);
         std::optional<choi::Rectangle> r, fast;
-        if (!no_throw([&] { r = choi::largest_rectangle(P); fast = choi::largest(P, nullptr, 2); }, what)) {
+        if (!no_throw([&] { r = choi::largest_rectangle_full(P); fast = choi::largest(P, nullptr, 2); }, what)) {
             check(false, what + " throws");
             return;
         }
@@ -128,7 +130,7 @@ int main() {
             check(false, "review 3: B3 at top 8 throws");
         // The same ring crashed with a stale foot edge at coincident ray events (a ray from a
         // point outside P).
-        check(no_throw([&] { (void)choi::largest_rectangle(P); (void)choi::largest(P, nullptr, 2); }, "review 3 ring"),
+        check(no_throw([&] { (void)choi::largest_rectangle_full(P); (void)choi::largest(P, nullptr, 2); }, "review 3 ring"),
               "review 3: the solvers throw on the inactive-shape ring");
     }
     // Review 3: a C endpoint where a reflex vertex's edges cut into the rectangle just inside
@@ -174,7 +176,7 @@ int main() {
     // Review 4: the triangle whose F case (2) shot along the foot edge (fixed by #25).
     check(no_throw([] {
               const prs::SimplePolygon P(std::vector<prs::Point>{{0, 0}, {4, -4}, {10, 5}});
-              const auto r = choi::largest_rectangle(P);
+              const auto r = choi::largest_rectangle_full(P);
               const auto f = choi::largest(P, nullptr, 4);
               if (!r || !f || !(r->area == f->area)) throw std::runtime_error("the solvers disagree");
           }, "review 4 triangle"),
@@ -257,11 +259,66 @@ int main() {
         const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
         const choi::AllowCollinearScope allow;
         std::optional<choi::Rectangle> r, f;
-        if (no_throw([&] { r = choi::largest_rectangle(P); f = choi::largest(P, nullptr, 2); }, "issue #3 lattice 26"))
+        if (no_throw([&] { r = choi::largest_rectangle_full(P); f = choi::largest(P, nullptr, 2); }, "issue #3 lattice 26"))
             check(r && f && std::abs(r->area.approx() - 16.68) < 1e-9 && r->area == f->area,
                   "issue #3: lattice 26's largest rectangle is not 16.68 in both solvers");
         else
             check(false, "issue #3: lattice 26 throws");
+    }
+    // Issue #3 (spec/03 3.36): in general position, a merge and a ray event at one angle left a
+    // wrong staircase (a step lost its oblique edge). Every gap of every maintained staircase
+    // must equal the one built exactly there.
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{{2, 1}, {0, 1}, {-2, 3}, {-2, 2}, {-4, 0}, {-1, -3}, {0, -2}, {3, -1}});
+        check(!choi::collinear_triple(P), "issue #3 lattice: the polygon is in general position");
+        const choi::EventMap M(P);
+        long gaps = 0, wrong = 0;
+        for (int u = 0; u < P.size(); ++u) {
+            if (!P.is_reflex(u)) continue;
+            choi::MaintainedStaircase S(M, u);
+            choi::Angle prev = S.start();
+            for (;;) {
+                const auto nx = S.peek();
+                const choi::Angle until = nx ? *nx : S.end();
+                if (prev < until) {
+                    const choi::Angle s = choi::angle_between(prev, until);
+                    if (s.t.is_rational()) {
+                        const auto R = choi::staircase(P, M.V(u), u, s.quadrant(), s.t.rational_value());
+                        const auto mine = S.steps();
+                        bool same = mine.size() == R.steps.size();
+                        for (size_t i = 0; same && i < mine.size(); ++i)
+                            same = mine[i].a == R.steps[i].a && mine[i].b == R.steps[i].b && mine[i].oblique == R.steps[i].oblique;
+                        ++gaps;
+                        wrong += !same;
+                    }
+                }
+                if (!nx) break;
+                prev = until;
+                while (S.peek() && *S.peek() == until) S.process_next();
+            }
+        }
+        check(gaps > 0 && wrong == 0, "issue #3: a maintained staircase differs from the exact one after coincident changes");
+    }
+    // Issue #59: a type whose every candidate fails the containment check has no entry in the
+    // per-type results, so largest_rectangles_by_type never takes front() of an empty list.
+    {
+        choi::largest_detail::Best best;
+        best.offer("D", choi::RealRoot(choi::Rational(1)),
+                   [] { return std::array<std::pair<choi::RealRoot, choi::RealRoot>, 4>{}; }, [] { return false; });
+        check(best.all().count("D") == 0, "issue #59: an all-rejected type has an entry in the per-type results");
+        // On lattice 26 the per-type API reports every type with a nonempty, valid answer.
+        const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
+        const choi::AllowCollinearScope allow;
+        std::map<std::string, std::vector<choi::Rectangle>> all;
+        std::map<std::string, choi::Rectangle> one;
+        if (no_throw([&] { all = choi::largest_rectangles_by_type_all(P); one = choi::largest_rectangles_by_type(P); }, "issue #59 lattice 26")) {
+            bool nonempty = true;
+            for (const auto& [type, list] : all) nonempty = nonempty && !list.empty();
+            check(nonempty && all.size() == one.size(), "issue #59: lattice 26's per-type results have an empty list");
+            if (const auto it = one.find("D"); it != one.end())
+                check(it->second.area.approx() < 18.6 - 1e-9, "issue #59: lattice 26 reports D's rectangle outside P");
+        } else
+            check(false, "issue #59: lattice 26 throws");
     }
     // Review 4: the angle of a rectangle far from the origin.
     {

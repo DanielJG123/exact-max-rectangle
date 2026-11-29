@@ -124,8 +124,8 @@ static void screen(const std::string& family, const std::vector<prs::Point>& rin
             }
             T.correct += good;
             T.coincident += S.stats().coincident;
-            if (S.stats().rebuilt != 0 && ++T.other <= 10)
-                std::cerr << "FAILED: " << where << ": a rebuild at a degenerate ray event in general position (issue #3)\n";
+            if (S.stats().recovered != 0 && ++T.other <= 10)
+                std::cerr << "FAILED: " << where << ": a handler check failed in general position (issue #3)\n";
         } catch (const prs::DegenerateInput& e) {
             if (++T.rejected <= 10) std::cerr << "FAILED: " << where << ": rejected: " << e.what() << "\n";
         } catch (const std::exception& e) {
