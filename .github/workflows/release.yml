@@ -371,6 +371,26 @@ jobs:
             <(gh release view "$TAG" --json assets --jq '.assets[].name' | LC_ALL=C sort)
           gh release edit "$TAG" --draft=false
 
+  profile-release-smoke:
+    name: Profile release smoke (#10)
+    needs: [prepare, publish-github-release]
+    # Run the public general-smoke profiling baseline after release publication succeeds.
+    # Invoked explicitly via workflow_call because GitHub does not trigger downstream
+    # release.published workflows from releases published with github.token.
+    # Larger stress/scaling and dissertation profiling runs remain strictly manual.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/profile.yml
+    with:
+      solver_ref: ${{ needs.prepare.outputs.tag }}
+      workload: general-smoke
+      modes: 'full 1 4'
+      repeats: '3'
+      timeout_seconds: '120'
+      run_checks: true
+      include_assembly_counters: true
+
   publish-pypi:
     name: Publish Python packages to PyPI (#48)
     needs: [prepare, assemble-artifacts, publish-github-release]
