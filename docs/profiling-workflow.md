@@ -1,0 +1,103 @@
+# Manually Triggered Profiling Workflow (Issue #10)
+
+The `.github/workflows/profile.yml` workflow collects repeatable solver timings,
+`LargestStats` stage breakdowns, per-type timings, F-pruning counters, scaling
+exponents, and assembly operation counters on demand via `workflow_dispatch`.
+It stays separate from PR and push CI.
+
+## Launching from GitHub Actions
+
+Open **Actions → Profile → Run workflow** (or use `gh workflow run profile.yml`):
+
+| Input | Default | Purpose |
+| --- | --- | --- |
+| `solver_ref` | `""` (branch head) | Git ref/SHA of `exact-max-rectangle` to build and profile |
+| `workload` | `general-smoke` | `general-smoke` (11 cases), `general-stress` (89 cases), `general-all` (100 cases), `scaling-smoke`, `scaling-full`, or `dissertation-corpus` |
+| `modes` | `full 1 4` | Interleaved solver modes (`full` = per-type `largest_rectangles_by_type`; integers = pruned `largest()` thread counts) |
+| `repeats` | `3` | Interleaved repeats per `(case, mode)` for median, min, max, and spread |
+| `timeout_seconds` | `120` | Per-invocation timeout (use `300`+ for stress runs) |
+| `run_checks` | `true` | Run `tools/general_corpus.py check` before timing on general workloads |
+| `include_assembly_counters` | `true` | Also run `experiment_assembly` for steady operation counts |
+| `corpus_ref` | `""` | Git ref for `dissertation-corpus` only (e.g. a private branch with `corpus.json` or `corpus-issue-11`) |
+| `corpus_tier` | `smoke` | `smoke`, `core`, or `all` (used only for `dissertation-corpus`) |
+| `confirm_corpus_cleared` | `false` | Privacy guard: must be `true` to run `dissertation-corpus` on a public repository |
+
+### Example CLI dispatches
+
+```sh
+# Quick smoke run (default: public general-purpose smoke tier, full/1t/4t, 3 repeats)
+gh workflow run profile.yml
+
+# Public general-purpose stress tier (1t vs 4t, 300s per-case timeout)
+gh workflow run profile.yml -f workload=general-stress -f modes="1 4" -f repeats=3 -f timeout_seconds=300
+
+# Scaling workload (star / spiky / mild across n = 8..32 + assembly counters)
+gh workflow run profile.yml -f workload=scaling-full -f modes="full 1 4" -f repeats=3 -f timeout_seconds=300
+
+# Profile a specific historical solver commit
+gh workflow run profile.yml -f solver_ref=<commit-sha> -f workload=general-smoke
+```
+
+## Live Progress Bar
+
+Long profiling runs stream real-time progress in three ways:
+
+1. **Numbered workflow steps (`1/6` – `6/6`)** in the Actions UI.
+2. **Flushed progress bar lines** in step `5/6` after every `(case, mode, repeat)` invocation, showing percentage, completed/total count, elapsed time, ETA, outcome counters (`ok`, `rej`, `to`, `err`), per-invocation duration, and F-pruning ratio:
+   ```text
+   [████████████░░░░░░░░░░░░]  50.0% (12/24) | elapsed 00m42s | ETA 00m42s | ok=12 rej=0 to=0 err=0 | smoke-l-ties [mode=4 rep=2/3] -> solved 0.031s (type=F, area=10, F=18/42 57% pruned)
+   ```
+   While any slow single invocation is in flight, a **heartbeat line** is emitted every 15 seconds (`running <case> [mode=1 rep=1/3] 45s/300s...`) so the log never looks stalled.
+3. **Live `progress.json` and final `report.md`** written after every case and published to the GitHub Actions Job Summary (`$GITHUB_STEP_SUMMARY`) and workflow artifacts (`if: always()`), preserving partial results even if a job times out or fails.
+
+## Uploaded Artifacts
+
+Each run uploads `profile-<workload>-<short_sha>-run<run_id>` containing:
+
+- `environment.txt`, `input_sha256.txt`, `run.json`: fixed runner image (`ubuntu-24.04`), CPU model, logical core count, compiler/FLINT/GMP/MPFR versions, solver & ray-shooting SHAs, binary & input SHA-256 hashes, and exact commands.
+- `repeats.jsonl`: raw per-invocation records (wall time, solver time, `LargestStats` stages, F counters, per-type times, area, corners, diagnostics).
+- `summary.csv`: per-case, per-mode median, min, max, spread, stage medians, F pruning percentage, and speedup vs 1 thread.
+- `per_type_summary.csv`: per-case median times across `setup`, `A`, `B1`, `B2`, `B3`, `C`, `D`, `E`, `F`, `total` (when `full` mode is selected).
+- `cohort_summary.csv`: grouped latency and speedup per cohort/family (separating office-style cases from non-office/stress cases and general-purpose families).
+- `scaling_summary.csv`: per-family size medians and fitted power-law exponent `alpha` (`t ~ n^alpha`) when multiple sizes are present.
+- `assembly_counters.txt`: `experiment_assembly` operation counters (when enabled).
+- `check-results-<tier>.csv`: exact verification output from `tools/general_corpus.py check` (when enabled).
+- `report.md`, `progress.json`, `profile.log`: human-readable summary and full console log.
+
+## Local & Private Reproduction
+
+The exact same runner works locally (with an interactive in-place terminal progress bar on TTYs) for idle-machine measurements, private dissertation corpus runs, and `perf` / VTune hot-spot captures:
+
+```sh
+# 1. Build Release benchmark targets (no CHOI_FAST_TESTS)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON
+cmake --build build --target choi_benchmark experiment_assembly -j 1
+
+# 2. Assemble the public general-purpose smoke tier
+python3 tools/general_corpus.py rings --tier smoke --output build/general-smoke
+
+# 3. Run exact checks, then interleaved profiling with live progress bar
+python3 tools/general_corpus.py check build/choi_benchmark build/general-smoke --tier smoke
+python3 tools/profile_runner.py \
+  build/choi_benchmark \
+  build/general-smoke/general_manifest.json \
+  build/profile-general-smoke \
+  --workload-name general-smoke \
+  --solver-rev "$(git rev-parse HEAD)" \
+  --ray-rev "$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' CMakeLists.txt | awk '{print $2}')" \
+  --build "Release local" \
+  --modes full 1 4 \
+  --repeats 3 \
+  --timeout 120 \
+  --assembly-binary build/experiment_assembly
+```
+
+For the **private dissertation corpus** (#11), assemble `corpus.json` in a private environment using `tools/realistic_corpus.py --projectmir <path> --profile <smoke|core|all> --output <dir>` and pass `<dir>/corpus.json` to `tools/profile_runner.py` above. Keep those artifacts private unless cleared for hosted CI.
+
+For **hot-spot profiler captures** on the slowest case from `summary.csv`:
+
+```sh
+# Linux (perf)
+perf record -g -- build/choi_benchmark slow_case.txt 1 1
+perf report --stdio --sort=dso,symbol | head -n 40
+```

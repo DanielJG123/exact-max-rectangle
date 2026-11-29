@@ -2,12 +2,15 @@
 // library's own entry point (largest_rectangles_by_type with its timing hook). Not part of
 // the suite; driven by tools/benchmark.py.
 //
-//   choi_benchmark <rings file> [repeats, default 1] [threads]
+//   choi_benchmark [--stats] <rings file> [repeats, default 1] [threads]
 //   choi_benchmark --check <case file>
 //   choi_benchmark --verify-box <case file>
 //
 // With `threads` (0: all hardware threads), only the pruned largest(P, stats, threads) is
-// timed instead, one row per polygon with part "largest" (spec/03 3.22).
+// timed instead, one row per polygon with part "largest" (spec/03 3.22). With `--stats` in
+// pruned mode, extra rows are also emitted for the fastest repeat's LargestStats stages
+// ("stage_setup", "stage_a_to_e", "stage_f_generate", "stage_f_evaluate") and F pruning
+// work counters ("counter_f_evaluated", "counter_f_pruned").
 //
 // With `--check`, runs both the full per-type solver (largest_rectangles_by_type_all) and the
 // pruned single-thread solver (largest_all), compares their full tied optimum sets with exact
@@ -481,7 +484,7 @@ static void row(const std::string& name, int n, int k, const std::string& part, 
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: choi_benchmark <rings file> [repeats] [threads]\n"
+        std::cerr << "usage: choi_benchmark [--stats] <rings file> [repeats] [threads]\n"
                   << "       choi_benchmark --check <case file>\n"
                   << "       choi_benchmark --verify-box <case file>\n";
         return 2;
@@ -493,10 +496,21 @@ int main(int argc, char** argv) {
         }
         return run_check_mode(argv[2], std::string(argv[1]) == "--verify-box");
     }
-    const int repeats = argc > 2 ? std::max(1, std::atoi(argv[2])) : 1;
-    const bool pruned = argc > 3;
-    const int threads = pruned ? std::atoi(argv[3]) : 1;
-    std::FILE* f = std::fopen(argv[1], "r");
+    int argi = 1;
+    bool emit_stats = false;
+    if (std::string(argv[argi]) == "--stats") {
+        emit_stats = true;
+        ++argi;
+    }
+    if (argi >= argc) {
+        std::cerr << "usage: choi_benchmark [--stats] <rings file> [repeats] [threads]\n";
+        return 2;
+    }
+    const char* rings_path = argv[argi];
+    const int repeats = argc > argi + 1 ? std::max(1, std::atoi(argv[argi + 1])) : 1;
+    const bool pruned = argc > argi + 2;
+    const int threads = pruned ? std::atoi(argv[argi + 2]) : 1;
+    std::FILE* f = std::fopen(rings_path, "r");
     if (!f) return 2;
     std::printf("case,n,reflex,part,seconds,area,x0,y0,x1,y1,x2,y2,x3,y3,type\n");
     static char buf[1 << 20];
@@ -524,14 +538,27 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < P.size(); ++i) k += P.is_reflex(i);
                 if (pruned) {
                     double best = 0;
+                    choi::LargestStats best_st;
                     std::optional<choi::Rectangle> r;
                     for (int rep = 0; rep < repeats; ++rep) {
+                        choi::LargestStats st;
                         const auto t0 = std::chrono::steady_clock::now();
-                        r = choi::largest(P, nullptr, threads);
+                        r = choi::largest(P, emit_stats ? &st : nullptr, threads);
                         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-                        if (rep == 0 || s < best) best = s;
+                        if (rep == 0 || s < best) {
+                            best = s;
+                            best_st = st;
+                        }
                     }
                     row(name, P.size(), k, "largest", best, r ? &*r : nullptr);
+                    if (emit_stats) {
+                        row(name, P.size(), k, "stage_setup", best_st.setup_seconds, nullptr);
+                        row(name, P.size(), k, "stage_a_to_e", best_st.a_to_e_seconds, nullptr);
+                        row(name, P.size(), k, "stage_f_generate", best_st.f_generate_seconds, nullptr);
+                        row(name, P.size(), k, "stage_f_evaluate", best_st.f_evaluate_seconds, nullptr);
+                        row(name, P.size(), k, "counter_f_evaluated", static_cast<double>(best_st.f_evaluated), nullptr);
+                        row(name, P.size(), k, "counter_f_pruned", static_cast<double>(best_st.f_pruned), nullptr);
+                    }
                     continue;
                 }
                 std::map<std::string, double> best_secs;

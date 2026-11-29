@@ -1,0 +1,330 @@
+name: Profile
+
+# Manually triggered profiling workflow (issue #10).
+# Separate from PR and push CI: triggered exclusively via workflow_dispatch.
+# - Uses a fixed runner image label (ubuntu-24.04) and full Release builds.
+# - Builds before timing, runs one benchmark process at a time, interleaves modes
+#   across repeats, streams a live progress bar with ETA and 15s heartbeats, and
+#   always uploads raw repeats, summaries, logs, and Markdown report as artifacts.
+# - Public general-purpose and scaling workloads run on hosted CI by default.
+#   Dissertation corpus runs are guarded on public repositories unless explicitly
+#   confirmed cleared (otherwise run tools/profile_runner.py in a private environment).
+on:
+  workflow_dispatch:
+    inputs:
+      solver_ref:
+        description: 'Solver git ref/SHA to profile (default: current branch head)'
+        required: false
+        default: ''
+        type: string
+      workload:
+        description: 'Workload to run (general-smoke is the quick default)'
+        required: true
+        default: 'general-smoke'
+        type: choice
+        options:
+          - general-smoke
+          - general-stress
+          - general-all
+          - scaling-smoke
+          - scaling-full
+          - dissertation-corpus
+      modes:
+        description: 'Solver modes to interleave (full = per-type, integers = pruned threads)'
+        required: true
+        default: 'full 1 4'
+        type: choice
+        options:
+          - 'full 1 4'
+          - '1 4'
+          - 'full 1 2 4'
+          - '1 2 4'
+          - '1'
+      repeats:
+        description: 'Interleaved repeats per case/mode (3+ recommended for median & spread)'
+        required: true
+        default: '3'
+        type: choice
+        options:
+          - '3'
+          - '5'
+          - '1'
+      timeout_seconds:
+        description: 'Per-invocation timeout in seconds (e.g. 120 for smoke, 300 for stress)'
+        required: true
+        default: '120'
+        type: string
+      run_checks:
+        description: 'Run exact correctness checks before timing (general workloads)'
+        required: false
+        default: true
+        type: boolean
+      include_assembly_counters:
+        description: 'Also run experiment_assembly for steady operation counters'
+        required: false
+        default: true
+        type: boolean
+      corpus_ref:
+        description: 'Git ref with realistic_corpus.py (only for dissertation-corpus)'
+        required: false
+        default: ''
+        type: string
+      corpus_tier:
+        description: 'Dissertation corpus profile (only for dissertation-corpus)'
+        required: false
+        default: 'smoke'
+        type: choice
+        options:
+          - smoke
+          - core
+          - all
+      confirm_corpus_cleared:
+        description: 'Confirm dissertation corpus inputs/outputs are cleared for a public runner'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    name: Profile (${{ inputs.workload }}, modes=${{ inputs.modes }}, r=${{ inputs.repeats }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: 1/6 Checkout tooling and target solver ref
+        uses: actions/checkout@v4
+        with:
+          path: tooling
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.solver_ref || github.sha }}
+          path: solver
+          persist-credentials: false
+
+      - name: Guard dissertation corpus privacy on public repositories
+        if: inputs.workload == 'dissertation-corpus'
+        env:
+          IS_PRIVATE: ${{ github.event.repository.private }}
+          CLEARED: ${{ inputs.confirm_corpus_cleared }}
+          CORPUS_REF: ${{ inputs.corpus_ref }}
+        run: |
+          if [ -z "$CORPUS_REF" ]; then
+            echo "::error::dissertation-corpus requires inputs.corpus_ref to be set."
+            exit 1
+          fi
+          if [ "$IS_PRIVATE" != "true" ] && [ "$CLEARED" != "true" ]; then
+            echo "::error::Refusing to run dissertation-corpus on a public runner without confirm_corpus_cleared=true. Run tools/profile_runner.py in a private environment instead."
+            exit 1
+          fi
+
+      - name: Checkout dissertation corpus ref (when selected)
+        if: inputs.workload == 'dissertation-corpus'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.corpus_ref }}
+          path: corpus-src
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
+
+      - name: Record runner environment, hardware, and revisions
+        id: env
+        env:
+          MODES: ${{ inputs.modes }}
+          WORKLOAD: ${{ inputs.workload }}
+          REPEATS: ${{ inputs.repeats }}
+          TIMEOUT_S: ${{ inputs.timeout_seconds }}
+        run: |
+          mkdir -p profile-output
+          SOLVER_SHA="$(git -C solver rev-parse HEAD)"
+          SOLVER_SHORT="$(git -C solver rev-parse --short HEAD)"
+          TOOLING_SHA="$(git -C tooling rev-parse HEAD)"
+          RAY_SHA="$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' solver/CMakeLists.txt | awk '{print $2}' | head -n 1 || true)"
+          [ -n "$RAY_SHA" ] || RAY_SHA="unknown"
+          CORES="$(nproc)"
+          CXX_VER="$(g++ --version | head -n 1)"
+          DEPS_VER="$(dpkg-query -W -f='${Package}=${Version} ' libflint-dev libgmp-dev libmpfr-dev | sed 's/ $//')"
+          RUNNER_IMAGE="${ImageOS:-ubuntu-24.04} (${ImageVersion:-unknown})"
+          BUILD_DESC="Release (-O3), ${CXX_VER}, ${DEPS_VER}"
+
+          {
+            echo "workload=$WORKLOAD"
+            echo "modes=$MODES"
+            echo "repeats=$REPEATS"
+            echo "timeout_seconds=$TIMEOUT_S"
+            echo "runner_image=$RUNNER_IMAGE"
+            echo "solver_sha=$SOLVER_SHA"
+            echo "tooling_sha=$TOOLING_SHA"
+            echo "ray_sha=$RAY_SHA"
+            echo "logical_cpus=$CORES"
+            echo "compiler=$CXX_VER"
+            echo "cmake=$(cmake --version | head -n 1)"
+            echo "ninja=$(ninja --version)"
+            echo "deps=$DEPS_VER"
+            echo "--- uname ---"
+            uname -a
+            echo "--- lscpu ---"
+            lscpu
+          } | tee profile-output/environment.txt
+
+          # Confirm core count for multi-thread modes.
+          MAX_T=1
+          for m in $MODES; do
+            if [[ "$m" =~ ^[0-9]+$ ]] && [ "$m" -gt "$MAX_T" ]; then
+              MAX_T="$m"
+            fi
+          done
+          if [ "$CORES" -lt "$MAX_T" ]; then
+            echo "::warning::Requested up to ${MAX_T} threads, but runner has only ${CORES} logical CPUs."
+          else
+            echo "Confirmed ${CORES} logical CPUs >= max requested ${MAX_T} threads."
+          fi
+
+          {
+            echo "solver_sha=$SOLVER_SHA"
+            echo "solver_short=$SOLVER_SHORT"
+            echo "ray_sha=$RAY_SHA"
+            echo "runner_image=$RUNNER_IMAGE"
+            echo "build_desc=$BUILD_DESC"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 2/6 Build Release benchmark binaries
+        env:
+          INCLUDE_ASM: ${{ inputs.include_assembly_counters }}
+        run: |
+          # Build before timing in full Release mode (no CHOI_FAST_TESTS).
+          cmake -S solver -B build-solver -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCHOI_BUILD_TESTS=ON
+          # Large template-heavy TUs (~3 GB RAM each): build with -j 1.
+          cmake --build build-solver --target choi_benchmark -j 1
+          if [ "$INCLUDE_ASM" = "true" ]; then
+            cmake --build build-solver --target experiment_assembly -j 1
+          fi
+          # Record the exact fetched ray-shooting revision if FetchContent populated _deps/prs-src.
+          if [ -d build-solver/_deps/prs-src/.git ]; then
+            echo "fetched_prs_sha=$(git -C build-solver/_deps/prs-src rev-parse HEAD)" >> profile-output/environment.txt
+          fi
+
+      - name: 3/6 Assemble workload and record input hashes
+        id: workload
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          CORPUS_TIER: ${{ inputs.corpus_tier }}
+        run: |
+          mkdir -p workload-input
+          case "$WORKLOAD" in
+            general-smoke|general-stress|general-all)
+              TIER="${WORKLOAD#general-}"
+              python3 tooling/tools/general_corpus.py rings --tier "$TIER" --output workload-input
+              INPUT_FILE="workload-input/general_manifest.json"
+              echo "check_dir=workload-input" >> "$GITHUB_OUTPUT"
+              echo "check_tier=$TIER" >> "$GITHUB_OUTPUT"
+              ;;
+            scaling-smoke)
+              : > workload-input/scaling_rings.txt
+              for fam in star spiky mild; do
+                python3 tooling/tools/benchmark.py rings --family "$fam" --sizes 8 12 16 --seeds 2 >> workload-input/scaling_rings.txt
+              done
+              INPUT_FILE="workload-input/scaling_rings.txt"
+              ;;
+            scaling-full)
+              : > workload-input/scaling_rings.txt
+              for fam in star spiky mild; do
+                python3 tooling/tools/benchmark.py rings --family "$fam" --sizes 8 12 16 24 32 --seeds 3 >> workload-input/scaling_rings.txt
+              done
+              INPUT_FILE="workload-input/scaling_rings.txt"
+              ;;
+            dissertation-corpus)
+              if [ -f "corpus-src/corpus.json" ]; then
+                cp "corpus-src/corpus.json" workload-input/corpus.json
+              else
+                python3 corpus-src/tools/realistic_corpus.py --new-only --profile "$CORPUS_TIER" --output workload-input
+              fi
+              INPUT_FILE="workload-input/corpus.json"
+              ;;
+            *)
+              echo "::error::Unknown workload: $WORKLOAD"
+              exit 1
+              ;;
+          esac
+          sha256sum "$INPUT_FILE" | tee profile-output/input_sha256.txt
+          echo "input_file=$INPUT_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: 4/6 Run exact verification checks
+        if: inputs.run_checks && startsWith(inputs.workload, 'general-')
+        env:
+          CHECK_DIR: ${{ steps.workload.outputs.check_dir }}
+          CHECK_TIER: ${{ steps.workload.outputs.check_tier }}
+          TIMEOUT_S: ${{ inputs.timeout_seconds }}
+        run: |
+          python3 tooling/tools/general_corpus.py check \
+            build-solver/choi_benchmark \
+            "$CHECK_DIR" \
+            --tier "$CHECK_TIER" \
+            --timeout "$TIMEOUT_S" \
+            --results "profile-output/check-results-${CHECK_TIER}.csv"
+
+      - name: 5/6 Run interleaved profiling benchmarks (live progress)
+        env:
+          INPUT_FILE: ${{ steps.workload.outputs.input_file }}
+          WORKLOAD: ${{ inputs.workload }}
+          MODES: ${{ inputs.modes }}
+          REPEATS: ${{ inputs.repeats }}
+          TIMEOUT_S: ${{ inputs.timeout_seconds }}
+          INCLUDE_ASM: ${{ inputs.include_assembly_counters }}
+          SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
+          RAY_SHA: ${{ steps.env.outputs.ray_sha }}
+          RUNNER_IMAGE: ${{ steps.env.outputs.runner_image }}
+          BUILD_DESC: ${{ steps.env.outputs.build_desc }}
+        run: |
+          set -o pipefail
+          EXTRA_ARGS=()
+          if ! grep -q -- '--stats' solver/tests/choi_benchmark.cpp; then
+            EXTRA_ARGS+=(--no-stats)
+          fi
+          if [ "$INCLUDE_ASM" = "true" ] && [ -x build-solver/experiment_assembly ]; then
+            EXTRA_ARGS+=(--assembly-binary build-solver/experiment_assembly)
+          fi
+          # shellcheck disable=SC2086
+          python3 -u tooling/tools/profile_runner.py \
+            build-solver/choi_benchmark \
+            "$INPUT_FILE" \
+            profile-output \
+            --overwrite \
+            --workload-name "$WORKLOAD" \
+            --solver-rev "$SOLVER_SHA" \
+            --ray-rev "$RAY_SHA" \
+            --build "$BUILD_DESC" \
+            --runner-image "$RUNNER_IMAGE" \
+            --modes $MODES \
+            --repeats "$REPEATS" \
+            --timeout "$TIMEOUT_S" \
+            --progress line \
+            --heartbeat 15 \
+            "${EXTRA_ARGS[@]}" \
+            2>&1 | tee profile-output/profile.log
+
+      - name: 6/6 Publish job summary and upload artifacts
+        if: always()
+        run: |
+          if [ -f profile-output/report.md ]; then
+            cat profile-output/report.md >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f profile-output/progress.json ]; then
+            echo "## Partial Profiling Progress" >> "$GITHUB_STEP_SUMMARY"
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            cat profile-output/progress.json >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-${{ inputs.workload }}-${{ steps.env.outputs.solver_short || 'unknown' }}-run${{ github.run_id }}
+          path: profile-output/
+          if-no-files-found: warn

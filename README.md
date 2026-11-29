@@ -282,6 +282,15 @@ fixture, base against head, and per type for the full solver; the raw CSVs are t
 - **Cost:** while the repository is private, each run uses Actions minutes: two builds and about
   10 minutes of runs per push to a PR.
 
+### Manual profiling workflow
+
+For repeatable corpus timings, stage breakdowns, F-pruning counters, thread scaling, and
+size-scaling exponents (issue #10), run **Actions → Profile → Run workflow**
+(`.github/workflows/profile.yml`, separate from PR and push CI). It streams a live progress
+bar with ETA and heartbeats, publishes a Markdown summary, and uploads raw repeats and
+CSVs as artifacts. See [docs/profiling-workflow.md](docs/profiling-workflow.md) for inputs,
+local reproduction via `tools/profile_runner.py`, and private dissertation corpus guidance.
+
 ## Deviations from the paper
 
 Every reading is recorded with its evidence in spec/03. Three of them change what the
