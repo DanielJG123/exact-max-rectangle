@@ -1946,3 +1946,69 @@ This removes the wrong staircases behind lattice 26 (D's rectangle outside P) an
 - requires the two solvers to be exactly equal;
 - checks every staircase gap against the exact staircase, for every reflex u;
 - exits nonzero on any failure.
+
+## 3.38 A B2 singleton at a structural boundary (issue #85)
+
+The engine omission from 3.33 reproduces on the five-vertex regression ring in
+general position. The synthetic family has area 1 and one closed condition,
+`-(t-r)^2 >= 0`. A reported point must have that exact area and be marked as an
+endpoint with side 0.
+
+| Cut and support | Incremental | Recompute |
+| --- | --- | --- |
+| Ordinary cut at chart 3, t = 3/4 | point | point |
+| Step change at chart 3, t = 2, support retained | point | absent |
+| Same step change, support inserted | absent | absent |
+| Same step change, support invalidated | absent | absent |
+| Rotation start at chart 3, t = 2/3 | absent | absent |
+
+For the real B2 witness from review #13, the independent pattern reference
+reports the box `[0,27/4] x [0,6]` as a singleton of the determining set
+`top=8, right=4, bottom=2, BL edge=0`. The angle is also a step change at top 8.
+Neither direct B2 mode reports those corners. The full and pruned public solvers
+both return those exact corners and area `81/2`. The same checks pass after
+applying `(x,y) -> (3x-2y,2x+3y)`, with area `1053/2`.
+
+### Why C recovers this witness
+
+In chart 0, the local coordinates are `X=x+t*y`, `Y=y-t*x`. For the B2 family,
+`R=X(v)` and `T=Y(u)` with `v=4` and `u=8`. Transforming the corner
+`(R,T)` back to world coordinates gives velocity `(-171/50,891/400)` at
+`t=0`. Its signed cross product with the directed edge into that corner
+(edge 5) is positive, and with the directed edge out (edge 6) is negative. Thus
+edge 5 rules out the B2 continuation just before the angle, and edge 6 rules it
+out just after it. The obstruction is at the top-right corner.
+
+C3 at the same top retains the top and bottom vertex contacts and the
+bottom-left edge contact. It trades the right side contact at vertex 4 for a corner
+contact, setting `R` to the right ray's foot on edge 5 before the event and on
+edge 6 after it. Both exact candidates reach the box at their one-sided ends.
+The production sweep reports IDs `{33,2,0,5}` with side -1 and
+`{33,2,0,6}` with side +1. Other choices of top also give matching C2 and C3
+candidates. The same C3 IDs occur at `t=2/3` in the rotated copy.
+
+Locally, if both incident edges at the top-right contact have strictly positive
+outward normal components in the rectangle's frame, moving its right side
+inward to the first intersection at height `T` makes the whole box respect
+both edge half-planes. This explains the recovery when the rest of the B2
+continuation stays inside and the top and bottom side contacts stay strict.
+It does not cover a simultaneous obstruction at the top-left corner or a
+staircase support that never emits the replacement family.
+
+### Reproduction and limits
+
+Build and run the opt-in experiment with the pinned ray-shooting v0.2.0
+revision `6f3314ac`:
+
+```text
+cmake --build build --target experiment_singletons -j1
+experiment_singletons --structural 0
+```
+
+A positive variation count also perturbs the overhangs at TR and adds exact
+corner contacts at TL. Each reported B2 case is checked by the reference at
+the target angle and by both direct B2 modes. The public comparison detects a
+result smaller than the known feasible rectangle, or disagreement between the
+two public areas. Matching this rectangle does not prove that every orientation
+or every tied optimum is covered. Structural-boundary singleton completeness
+and the earlier spurious E3 results in 3.33 remain open.
