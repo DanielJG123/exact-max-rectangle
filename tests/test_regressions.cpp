@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <map>
 
 using choi::Rational;
 using choi::RealRoot;
@@ -262,6 +263,26 @@ int main() {
                   "issue #3: lattice 26's largest rectangle is not 16.68 in both solvers");
         else
             check(false, "issue #3: lattice 26 throws");
+    }
+    // Issue #59: a type whose every candidate fails the containment check has no entry in the
+    // per-type results, so largest_rectangles_by_type never takes front() of an empty list.
+    {
+        choi::largest_detail::Best best;
+        best.offer("D", choi::RealRoot(choi::Rational(1)),
+                   [] { return std::array<std::pair<choi::RealRoot, choi::RealRoot>, 4>{}; }, [] { return false; });
+        check(best.all().count("D") == 0, "issue #59: an all-rejected type has an entry in the per-type results");
+        // On lattice 26 the per-type API reports every type with a nonempty, valid answer.
+        const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
+        const choi::AllowCollinearScope allow;
+        std::map<std::string, std::vector<choi::Rectangle>> all;
+        std::map<std::string, choi::Rectangle> one;
+        if (no_throw([&] { all = choi::largest_rectangles_by_type_all(P); one = choi::largest_rectangles_by_type(P); }, "issue #59 lattice 26")) {
+            bool nonempty = true;
+            for (const auto& [type, list] : all) nonempty = nonempty && !list.empty();
+            check(nonempty && all.size() == one.size(), "issue #59: lattice 26's per-type results have an empty list");
+            if (const auto it = one.find("D"); it != one.end())
+                check(it->second.area.approx() < 18.6 - 1e-9, "issue #59: lattice 26 reports D's rectangle outside P");
+        }
     }
     // Review 4: the angle of a rectangle far from the origin.
     {
