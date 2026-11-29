@@ -14,6 +14,7 @@
 #include "choi/largest.hpp"
 #include "pattern_reference.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <random>
@@ -146,14 +147,41 @@ static choi::Rectangle canonical_box(const choi::Angle& at, const std::array<cho
     return choi::largest_detail::canonical({"", area, choi::largest_detail::corners(at, box, mirrored)});
 }
 
-static bool step_change_at(const choi::EventMap& M, int top, const choi::Angle& target) {
+// Trace generation on the two adjacent open windows, independently of how
+// the engine processes singletons at their shared angle.
+struct BoundarySupports {
+    bool step_changed = false;
+    bool before = false;
+    bool after = false;
+};
+
+static BoundarySupports boundary_supports(const choi::EventMap& M, const pref::DS& Z,
+                                          const choi::Angle& target) {
+    const int top = Z.sc[pref::T];
     choi::DoubleStaircase ds(M, top);
+    choi::TypeB2 b(M.polygon(), top, choi::DeferredFamilies{});
+    const auto generate = b.generator();
+    auto has_family = [&](const choi::Angle& lo, const choi::Angle& hi) {
+        if (!(lo < hi)) return false;
+        std::vector<choi::Family> fs;
+        generate(ds, choi::angle_between(lo, hi), fs);
+        return std::any_of(fs.begin(), fs.end(), [&](const auto& f) {
+            return f.id[2] == Z.sc[pref::B] && f.id[3] == Z.sc[pref::R] && f.id[4] == Z.cc[pref::BL];
+        });
+    };
+    choi::Angle prev = ds.start();
     while (const auto at = ds.peek()) {
+        const bool match = at->quadrant() == target.quadrant() && at->t == target.t;
+        const bool before = match && has_family(prev, *at);
         ds.clear_changes();
         do { ds.process_next(); } while (ds.peek() && *ds.peek() == *at);
-        if (at->quadrant() == target.quadrant() && at->t == target.t && ds.has_step_changes()) return true;
+        if (match && ds.has_step_changes()) {
+            const auto next = ds.peek();
+            return {true, before, has_family(*at, next ? *next : ds.end())};
+        }
+        prev = *at;
     }
-    return false;
+    return {};
 }
 
 // Perturb the exterior overhangs near TR and TL. BL, the three side contacts, and TR
@@ -176,17 +204,18 @@ static bool b2_boundary_probe(int variations, bool rotated) {
     Z.pattern.subtype = "B2";
     for (int side : {pref::T, pref::R, pref::B}) Z.pattern.sc[side] = 1;
     Z.pattern.cc[pref::BL] = 1;
-    Z.sc = {8, 4, 2, -1};
     Z.cc[pref::BL] = 0;
 
     long tested = 0, isolated = 0, structural = 0, missed_in_b2 = 0, recovered_in_c = 0, below = 0;
     bool control = false;
+    long same_top_c3 = 0, neither_support = 0;
     for (int i = 0; i <= variations; ++i) {
         std::vector<Point> ring{{Rational(-3, 50), Rational(27, 500)}, {Rational(3, 50), Rational(-27, 500)},
             {Rational(1107, 400), 0}, {Rational(177, 25), Rational(-31, 100)},
             {W, Rational(129, 50)}, {Rational(172, 25), Rational(5389, 1000)}, {W, H},
             {Rational(67, 10), Rational(1203, 200)}, {Rational(1809, 400), H},
             {Rational(4, 25), Rational(151, 25)}, {Rational(-4, 25), Rational(159, 25)}};
+        Z.sc = {8, 4, 2, -1};
         if (i > 0) {
             Rational dx(5 + i % 9, 100);
             Rational dy(1 + (i - 1) / 9, 200);
@@ -201,11 +230,15 @@ static bool b2_boundary_probe(int variations, bool rotated) {
                 ring[9].y = H + slope * d;
                 ring[10].y = H - slope * d;
             } else if (i % 3 == 2) {
-                // Two TL edges cut the B2 continuation on opposite sides of t=0.
+                // A steep TL edge and shallow BR edge can obstruct the two
+                // one-sided C3 continuations at the original top contact.
                 const Rational d(4, 25);
-                ring[9].y = H + d;
-                ring[10].y = H - 2 * d;
-                ring.insert(ring.begin() + 10, Point(0, H));
+                const Rational slope = (i / 3) % 2 == 0 ? 2 : 3;
+                ring[9].y = H + slope * d;
+                ring[10].y = H - slope * d;
+                ring[3] = Point(W - d, -d / 2);
+                ring.insert(ring.begin() + 4, Point(W + d, d / 2));
+                Z.sc = {9, 5, 2, -1};
             }
         }
         if (rotated)
@@ -222,7 +255,8 @@ static bool b2_boundary_probe(int variations, bool rotated) {
             })) continue;
         ++isolated;
         const choi::EventMap M(P);
-        if (!step_change_at(M, Z.sc[pref::T], target)) continue;
+        const auto support = boundary_supports(M, Z, target);
+        if (!support.step_changed) continue;
         ++structural;
         bool any_b2 = false;
         for (bool recompute : {false, true}) {
@@ -232,10 +266,12 @@ static bool b2_boundary_probe(int variations, bool rotated) {
         }
         if (any_b2) continue;
         ++missed_in_b2;
+        neither_support += !support.before && !support.after;
         const auto full = choi::largest_rectangle_full(P);
         const auto fast = choi::largest(P);
         std::cout << "variant " << i << (rotated ? " rotated" : " axis-aligned")
-                  << ": reference singleton, no B2 match, public winner "
+                  << ": reference singleton, B2 support " << support.before << '/' << support.after
+                  << ", no B2 match, public winner "
                   << (full ? full->type : "none") << ", area "
                   << (full ? full->area.approx() : 0) << ", exact target "
                   << (full && is_target(*full) ? "yes" : "no") << '\n';
@@ -247,7 +283,7 @@ static bool b2_boundary_probe(int variations, bool rotated) {
         }
 
         const choi::Mirror mirror(P);
-        bool found_c = false;
+        bool found_c = false, found_same_top_c3 = false;
         for (const auto* Q : {&P, &mirror.polygon()}) {
             const bool mirrored = Q != &P;
             const choi::EventMap map(*Q);
@@ -257,6 +293,8 @@ static bool b2_boundary_probe(int variations, bool rotated) {
                 for (const auto& m : c.maxima()) {
                     if (!is_target(canonical_box(m.th, m.box, m.area, mirrored))) continue;
                     found_c = true;
+                    if (!mirrored && u == Z.sc[pref::T] && m.id.front() == choi::cd_detail::C3)
+                        found_same_top_c3 = true;
                     if (i == 0 || std::getenv("CHOI_DEBUG")) {
                         std::cout << "variant " << i << " C " << (mirrored ? "mirror" : "original") << " top "
                                   << (mirrored ? mirror.vertex_to_original(u) : u) << ", id";
@@ -267,12 +305,16 @@ static bool b2_boundary_probe(int variations, bool rotated) {
             }
         }
         recovered_in_c += found_c;
-        if (i == 0) control = found_c && full && fast && is_target(*full) && is_target(*fast);
+        same_top_c3 += found_same_top_c3;
+        if (i == 0)
+            control = !support.before && !support.after && found_c && full && fast && is_target(*full) && is_target(*fast);
     }
     std::cout << (rotated ? "rotated" : "axis-aligned") << ": " << tested << " general-position inputs, "
               << isolated << " reference B2 singletons, " << structural << " at a step change, "
-              << missed_in_b2 << " missed by direct B2 in both modes, " << recovered_in_c
-              << " recovered by C, " << below << " public mismatches\n";
+              << missed_in_b2 << " missed by direct B2 in both modes (" << neither_support
+              << " with no support on either side), " << recovered_in_c
+              << " recovered by C (" << same_top_c3 << " by C3 at the B2 top), "
+              << below << " public mismatches\n";
     return control && below == 0;
 }
 

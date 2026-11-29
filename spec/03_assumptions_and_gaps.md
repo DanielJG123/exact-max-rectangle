@@ -1965,8 +1965,10 @@ endpoint with side 0.
 For the real B2 witness from review #13, the independent pattern reference
 reports the box `[0,27/4] x [0,6]` as a singleton of the determining set
 `top=8, right=4, bottom=2, BL edge=0`. The angle is also a step change at top 8.
-Neither direct B2 mode reports those corners. The full and pruned public solvers
-both return those exact corners and area `81/2`. The same checks pass after
+Neither direct B2 mode reports those corners. Calling the B2 generator on
+both adjacent windows finds no support with those contacts, so changing the
+engine's handling of cuts on existing families would not recover this case.
+The full and pruned public solvers both return those exact corners and area `81/2`. The same checks pass after
 applying `(x,y) -> (3x-2y,2x+3y)`, with area `1053/2`.
 
 ### Why C recovers this witness
@@ -1995,6 +1997,44 @@ continuation stays inside and the top and bottom side contacts stay strict.
 It does not cover a simultaneous obstruction at the top-left corner or a
 staircase support that never emits the replacement family.
 
+The area derivative at the cut is `107541/37600` for the edge-5 C3 branch
+and `-31077/800` for the edge-6 branch. To obtain it, write `s` for
+the slope of the edge through TR and `q` for the bottom contact. At `t=0`,
+`R' = H + (W - u.x)/s`, `L' = -q.x/s_BL`,
+and `(T-B)' = q.x-u.x`. The area factor `1/(1+t^2)` has zero derivative
+there. The feasible branches therefore attain a one-sided maximum at 0.
+
+### Additional corner contacts
+
+One variation places TL on an edge of slope 2 and BR on an edge of slope
+1/2. It preserves general position, the B2 contact pattern and the exact
+rectangle. For the same-top C3 branch the signed outward rate at TL
+is `531/400`, so both edge choices cross the TL edge for positive
+`t`. At BR, using the edge-5 C3 branch, the outward rate is
+`-67827/61100`, so it crosses the BR edge for negative `t`.
+The engine therefore needs another contact set to recover this box. The variation tests that situation
+without enumerating all determining sets.
+Production C2 still reports the exact rectangle. In the original ring, its
+top is vertex 2 at chart 2 and its ID is `{32,5,7,0}`. In the frame of the
+original B2 description, it retains the bottom and right contacts and the
+bottom-left edge, and trades the original top contact for the top-right edge.
+It starts at the cut on the positive side. The mirror sweep reports a matching
+C2 candidate as well.
+
+Steepening the TL contact to slope 3 also obstructs that particular C2
+continuation. The top-right edge has slope `-1/10`, so the C2 top ordinate
+satisfies `T' = (-1/10)*(v.y-H)-W = -801/125`. The outward rate at TL
+on the positive side is then `2367/1000`. On the negative side the
+unchanged right and bottom contacts give a BR outward rate of `-1077/400`.
+This construction tests recovery beyond the two specific C3 and C2 contact
+choices above.
+
+A tempting construction puts polygon vertices at both TL and TR, with
+their wedges cutting both sides of the angle. The resulting ring lies
+outside general position: its original top side contact and the two
+top corners are collinear. Edge-interior corner contacts avoid that
+restriction.
+
 ### Reproduction and limits
 
 Build and run the opt-in experiment with the pinned ray-shooting v0.2.0
@@ -2006,7 +2046,7 @@ experiment_singletons --structural 0
 ```
 
 A positive variation count also perturbs the overhangs at TR and adds exact
-corner contacts at TL. Each reported B2 case is checked by the reference at
+corner contacts at TL and BR. Each reported B2 case is checked by the reference at
 the target angle and by both direct B2 modes. The public comparison detects a
 result smaller than the known feasible rectangle, or disagreement between the
 two public areas. Matching this rectangle does not prove that every orientation
