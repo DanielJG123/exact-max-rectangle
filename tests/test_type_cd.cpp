@@ -144,9 +144,13 @@ int main(int argc, char** argv) {
     const auto t0 = std::chrono::steady_clock::now();
     std::map<int, long> count;  // id[0] -> local maxima checked
     long n = 0, rotations = 0;
-    for (int s = 0; s < polygons; ++s) {
-        if (only_polygon >= 0 && s != only_polygon) continue;
-        const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : notched(1 + (s / 3) % 2, 200 + s);
+    // A selected polygon runs alone, so a huge selector does not loop over every skipped
+    // index; the seed is unsigned, so 200 + s cannot overflow for any advertised count.
+    const int s_first = only_polygon >= 0 ? only_polygon : 0;
+    const int s_last = only_polygon >= 0 ? only_polygon + 1 : polygons;
+    for (int s = s_first; s < s_last; ++s) {
+        const auto ring = s % 3 == 1 ? prs_test::star(12, 200U + static_cast<unsigned>(s), 0.05)
+                                     : notched(1 + (s / 3) % 2, 200U + static_cast<unsigned>(s));
         const prs::SimplePolygon P(ring);
         const choi::Mirror Mi(P);
         for (const prs::SimplePolygon* Q : {&P, &Mi.polygon()}) {

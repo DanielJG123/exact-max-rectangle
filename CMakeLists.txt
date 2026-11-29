@@ -102,6 +102,8 @@ if(CHOI_BUILD_TESTS)
     add_test(NAME test_type_cd_rejects_type COMMAND test_type_cd 3 X)
     add_test(NAME test_type_cd_rejects_count COMMAND test_type_cd three)
     set_tests_properties(test_type_cd_rejects_index test_type_cd_rejects_type test_type_cd_rejects_count PROPERTIES WILL_FAIL TRUE)
+    # Issue #61: the advertised count range holds at its boundary; the selected polygon runs alone.
+    add_test(NAME test_type_cd_boundary_count COMMAND test_type_cd 2147483647 C 2147483646)
     # The heaviest tests run as one entry per polygon (or two halves): the same checks as one
     # run of their default, spread over the cores by ctest -j (issue #8). COST (seconds alone,
     # roughly) makes ctest start the longest first, before it has timings of its own.
