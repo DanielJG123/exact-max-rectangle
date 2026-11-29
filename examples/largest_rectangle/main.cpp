@@ -57,6 +57,7 @@ bool solve(const std::string& name, const std::vector<prs::Point>& ring, const s
                 f << "polygon " << P.vertex(i).x.get_d() << " " << P.vertex(i).y.get_d() << "\n";
             for (int i = 0; i < 4; ++i)
                 f << "rectangle " << r->corners[i].first.approx() << " " << r->corners[i].second.approx() << "\n";
+            f.close();  // check after flushing, so a buffered close failure is caught too
             if (!f) {
                 std::cout << "unexpected: could not write " << plot_path << "\n";
                 return false;
@@ -76,8 +77,10 @@ bool solve(const std::string& name, const std::vector<prs::Point>& ring, const s
         std::cout << (expect_rejection ? "rejected as expected: " : "unexpected rejection: ") << e.what() << "\n";
         return expect_rejection;
     } catch (const std::exception& e) {
-        std::cout << (expect_rejection ? "rejected as expected: " : "unexpected rejection: ") << e.what() << "\n";
-        return expect_rejection;
+        // Only InputError and GeneralPositionError are expected input rejections; any
+        // other exception (an internal solver error, say) is always an unexpected failure.
+        std::cout << "unexpected rejection: " << e.what() << "\n";
+        return false;
     }
 }
 

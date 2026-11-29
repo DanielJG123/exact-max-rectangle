@@ -27,9 +27,10 @@ cmake -S "/path/to/pedestrian-ray-shooting" -B /tmp/prs-build -G Ninja \
   -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
 cmake --install /tmp/prs-build --prefix /tmp/prs-install
 
-# 2. the library itself (tests not needed here)
+# 2. the library itself (tests not needed here); the prefix path reuses step 1's
+# pedestrian-ray-shooting install when the two checkouts are not sibling directories
 cmake -S "/path/to/exact-max-rectangle" -B /tmp/choi-build -G Ninja \
-  -DCHOI_BUILD_TESTS=OFF
+  -DCHOI_BUILD_TESTS=OFF -DCMAKE_PREFIX_PATH="/tmp/prs-install"
 cmake --install /tmp/choi-build --prefix /tmp/choi-install
 
 # 3. this example
@@ -97,8 +98,8 @@ example degenerate or self-intersecting) from the polygon constructor, and
   `choi::AllowCollinearScope` on the calling thread disables the check; results are then
   not validated.
 - `choi::largest_rectangle` returns `std::optional<choi::Rectangle>`: `nullopt` means the
-  polygon contains none of the solver's rectangle types. The example prints a message in
-  that branch instead of failing.
+  polygon contains none of the solver's rectangle types. On the supported examples the
+  example reports that as an unexpected failure and exits nonzero.
 
 ## Optional plot
 
