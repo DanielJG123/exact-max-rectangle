@@ -12,9 +12,7 @@ paper's authors; any errors are its own. It is built as the paper describes:
 
 All arithmetic is exact. Orientations and areas are real algebraic numbers (FLINT `qqbar`),
 and every sign is decided exactly. Input polygons are simple, in boundary order, with no
-three consecutive vertices collinear (non-consecutive collinear vertices, such as corners
-on a shared wall line, are supported; strip straight angles with
-`choi::without_straight_angles`). The paper also covers polygons
+three vertices collinear (the paper's general position). The paper also covers polygons
 with holes and the maximum-perimeter rectangle; neither is implemented here.
 
 **Status: work in progress.** Every type is implemented and tested, and the results
@@ -68,21 +66,20 @@ Status and limits:
   were tried: exact only with extra conditions, and then slower (spec/03 3.36).
 - No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
   contact conditions exclude them, but that is not proved (spec/03 3.19).
-- Simple polygons with non-consecutive collinear vertices (for example rectilinear floor
-  plans, histograms, and lattice polygons) are supported directly through the public API
-  (spec/03 3.39). Consecutive collinear vertices (straight angles) are still rejected by
-  `prs::SimplePolygon`; remove them first with `choi::without_straight_angles(ring)`, which
-  leaves the polygon and its largest rectangle unchanged. `choi::collinear_triple(P)` and
-  `choi::require_general_position(P)` remain available for callers that want to check or
-  enforce strict general position.
+- Input must be in general position: no three vertices collinear. Every entry point checks
+  this first and throws `choi::GeneralPositionError`, naming a collinear triple
+  (`include/choi/general_position.hpp`). Vertices that only lie on the segment between their
+  neighbours can be removed with `choi::without_straight_angles(ring)`, which leaves the
+  polygon, and so its largest rectangle, unchanged. Other collinear vertices (for example
+  several corners of a floor plan on one wall line) remain guarded by default (opt-in via
+  `choi::AllowCollinearScope` for experiments) while isolated structural-boundary
+  completeness remains open (spec/03 3.27, 3.38, 3.39).
 - Output contract for ties and sliding optima (spec/03 3.39): `largest_rectangles` and
-  `largest_all` return every distinct globally largest rectangle in canonical order, and
+  `largest_all` return distinct globally largest rectangles in canonical order, and
   `largest_rectangle` / `largest` return the first in that order. A simple polygon cannot
   have a 1D translation (sliding) continuum of globally largest rectangles; if any
   algebraic family has constant area over an orientation interval, its closed endpoint
   placements are reported.
-- General completeness for isolated singleton rectangles whose determining set is absent
-  from both adjacent structural windows remains open (spec/03 3.38, 3.39).
 
 ## Using it
 

@@ -1,16 +1,16 @@
-// General position utilities (issue #3, issue #83, spec/01 D1, spec/03 3.27, 3.39).
+// General position (issue #3, spec/01 D1, spec/03 3.27): the input check, and a helper for the
+// one common degeneracy that changes nothing.
 //
-// Public entry points in largest.hpp accept every simple polygon accepted by
-// prs::SimplePolygon, including polygons with non-consecutive collinear vertices (such as
-// rectilinear floor plans, histograms, and lattice polygons). pedestrian-ray-shooting still
-// rejects three consecutive collinear vertices (straight angles) when constructing
-// SimplePolygon; without_straight_angles(ring) removes those vertices beforehand without
-// changing the polygon as a point set.
+// The paper assumes general position, and so does this library: no three vertices of the
+// polygon are collinear. pedestrian-ray-shooting rejects three consecutive collinear vertices
+// when the polygon is built; collinear vertices that are not consecutive (four corners of a
+// floor plan on one wall line, say) would reach the solvers. Every entry point of largest.hpp
+// therefore checks the whole polygon first and throws GeneralPositionError, naming a collinear
+// triple, rather than risk a silent wrong answer or an obscure failure deep inside.
 //
-// collinear_triple(P), GeneralPositionError, and require_general_position(P) remain available
-// for callers and tests that want to detect or enforce strict general position (no three
-// vertices collinear). AllowCollinearScope is kept for source compatibility with experiments
-// that toggle require_general_position(P).
+// without_straight_angles(ring) removes vertices that lie on the segment between their
+// neighbours (a straight angle): they add nothing to the polygon as a set, so the largest
+// rectangle is the same. Collinear vertices that are not consecutive cannot be removed this way.
 #pragma once
 
 #include "prs/geometry.hpp"
