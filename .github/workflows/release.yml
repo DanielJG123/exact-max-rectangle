@@ -3,11 +3,20 @@ name: Release
 # Release pipeline for exact-max-rectangle (issues #46 and #48).
 # - Triggers on version tags (vX.Y.Z, vX.Y.Z-rc.N) to build, verify, and publish
 #   a GitHub Release (and optionally PyPI once Python bindings and PyPI OIDC are enabled).
-# - Triggers on workflow_dispatch for dry-run builds and verification without publishing.
+# - Triggers on workflow_dispatch or release-file pull_request for dry-run builds
+#   and verification through bundle assembly without publishing.
 on:
   push:
     tags:
       - 'v*'
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'tools/release_helper.py'
+      - 'CMakeLists.txt'
+      - 'CITATION.cff'
+      - 'tests/package_consumer/**'
+      - 'examples/largest_rectangle/**'
   workflow_dispatch:
     inputs:
       tag:
@@ -46,7 +55,7 @@ jobs:
         run: python3 tools/release_helper.py check-metadata --tag "$INPUT_TAG" --github-output "$GITHUB_OUTPUT"
 
   verify-suite:
-    name: Full CTest suite
+    name: Release CTest suite
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -269,7 +278,6 @@ jobs:
       - name: Generate GitHub changelog excerpt (tag runs)
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then
@@ -319,6 +327,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
@@ -328,8 +337,23 @@ jobs:
               echo "::error::Release $TAG is already published; refusing to modify its assets."
               exit 1
             fi
+            # Reconcile draft assets against the verified bundle so stale assets
+            # from an earlier failed draft are removed before publishing.
+            while IFS= read -r existing_asset; do
+              [ -n "$existing_asset" ] || continue
+              if [ ! -f "bundle/release-assets/$existing_asset" ]; then
+                echo "Removing stale draft asset: $existing_asset"
+                gh release delete-asset "$TAG" "$existing_asset" --yes
+              fi
+            done < <(gh release view "$TAG" --json assets --jq '.assets[].name')
             gh release upload "$TAG" bundle/release-assets/* --clobber
-            gh release edit "$TAG" --notes-file bundle/release-notes.md
+            edit_flags=(--title "$TAG" --notes-file bundle/release-notes.md)
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              edit_flags+=(--prerelease)
+            else
+              edit_flags+=(--prerelease=false)
+            fi
+            gh release edit "$TAG" "${edit_flags[@]}"
           else
             extra_flags=()
             if [ "$IS_PRERELEASE" = "true" ]; then
@@ -341,6 +365,10 @@ jobs:
               --notes-file bundle/release-notes.md \
               "${extra_flags[@]}"
           fi
+          # Confirm the draft's asset list matches the verified bundle exactly before publishing.
+          diff -u \
+            <(cd bundle/release-assets && LC_ALL=C ls -1 | sort) \
+            <(gh release view "$TAG" --json assets --jq '.assets[].name' | LC_ALL=C sort)
           gh release edit "$TAG" --draft=false
 
   publish-pypi:
