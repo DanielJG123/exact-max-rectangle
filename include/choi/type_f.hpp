@@ -556,17 +556,30 @@ class TypeF {
         // so are the sets evaluated. Each worker caches its distance, triangle and extent terms
         // by edges (sets share edge pairs), and the chart bounds go on to evaluate().
         const FieldValue lower_sq = FieldValue::generator(*lower) * FieldValue::generator(*lower);
-        std::vector<Bounded> all;
-        for (const FDS& Z : found) all.push_back({Rational(0), Z, {}, 0});
-        std::vector<BoundCache> caches(static_cast<size_t>(std::max(1, threads)));
-        parallel_for(all.size(), threads, [&](size_t i, int w) { stage_bounds(all[i], lower_sq, caches[static_cast<size_t>(w)]); });
         std::vector<Bounded> order;
-        for (auto& b : all) {
-            if (b.dropped == 0) order.push_back(std::move(b));
-            else (b.dropped == 1 ? stats_.pruned_distance : b.dropped == 2 ? stats_.pruned_triangle : stats_.pruned_charts) += 1;
+        order.reserve(found.size());
+        for (const FDS& Z : found) order.push_back({Rational(0), Z, {}, 0});
+        found.clear();  // release the DS tree before allocating per-worker caches
+        {
+            std::vector<BoundCache> caches(static_cast<size_t>(std::max(1, threads)));
+            parallel_for(order.size(), threads,
+                         [&](size_t i, int w) { stage_bounds(order[i], lower_sq, caches[static_cast<size_t>(w)]); });
+        }  // release per-worker staging caches before compaction, sorting and evaluation
+        size_t keep = 0;
+        for (size_t i = 0; i < order.size(); ++i) {
+            if (order[i].dropped == 0) {
+                if (keep != i) order[keep] = std::move(order[i]);
+                ++keep;
+            } else {
+                (order[i].dropped == 1 ? stats_.pruned_distance
+                 : order[i].dropped == 2 ? stats_.pruned_triangle
+                                         : stats_.pruned_charts) += 1;
+            }
         }
-        const long dropped = static_cast<long>(all.size() - order.size());
+        const long dropped = static_cast<long>(order.size() - keep);
         stats_.pruned += dropped;
+        order.resize(keep);
+        order.shrink_to_fit();
         std::stable_sort(order.begin(), order.end(), [](const Bounded& a, const Bounded& b) { return a.bound > b.bound; });
         if (threads > 1) return run_parallel(order, *lower, threads);
         RealRoot best = *lower;
@@ -850,7 +863,10 @@ class TypeF {
                     const Rational x = (A.x - C.x) * (B.y - C.y) - (A.y - C.y) * (B.x - C.x);
                     if (x * x > m) m = x * x;
                 }
-        if (cache) cache->tri.emplace(std::make_tuple(ec.a, ec.b, ea.a, ea.b, eb.a, eb.b), m);
+        if (cache) {
+            if (cache->tri.size() >= 4096) cache->tri.clear();
+            cache->tri.emplace(std::make_tuple(ec.a, ec.b, ea.a, ea.b, eb.a, eb.b), m);
+        }
         return m;
     }
     // Largest squared positive extent of (points of f) - (points of e) along the axis
