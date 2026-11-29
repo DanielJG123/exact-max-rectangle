@@ -1,0 +1,68 @@
+# General-purpose rectangle corpus
+
+This corpus supports [exact-max-rectangle issue #86](https://github.com/DanielJG123/exact-max-rectangle/issues/86):
+a standalone, reproducible public workload for the exact maximum-area rectangle solver,
+independent of the ProjectMIR dissertation corpus of issue #11 (which stays in
+`tests/corpus/realistic_manifest.json` on the `corpus-issue-11` branch and is reported
+separately). Everything here is assembled and verified from this repository alone.
+
+## Coverage
+
+The manifest has 100 cases: 8 explicit fixtures (7 with an analytic oracle), 3 labelled
+rejection cases, and 89 seeded generated cases. `tools/general_corpus.py rings --tier all`
+regenerates them deterministically and validates every accepted case exactly (simplicity and
+the no-three-collinear-vertices general-position check, on the exact dyadic values of the
+binary64 inputs).
+
+| Profile | Cases | Families |
+| --- | ---: | --- |
+| `smoke` | 11 | axis-aligned fixtures, oblique, narrow passage, coordinate scale, near-collinearity, tied optima, and the 3 rejection cases |
+| `stress` | 89 | convex, star/spiky/mild (n = 16..128), rectilinear staircases, near-rectilinear jitter, near-collinear parabolas, 3-4-5 rotations, coordinate scales 1e-6/1e6 |
+
+Analytic oracles are recorded where the answer is provable: the 4x3 rectangle (12), the
+L-shaped floor plan and its 3-4-5 rotation (10, tied wings), the notched square (12, tied
+strips) and the scale variants. Every other accepted case is checked by exact full/pruned
+agreement and an independent geometric containment check of the reported rectangle. The
+rejection cases (`reject-*`) are labelled and kept out of the rings file; the checker
+confirms each one produces its expected error.
+
+## Assemble
+
+Using Python 3.8 or later, from the repository root:
+
+```sh
+python tools/general_corpus.py rings --tier all --output build/general-corpus
+```
+
+Choose `smoke` for the quick tier or `stress` for the generated families. The command
+writes `general_rings.txt` (POLYGON/RING lines for `tests/choi_benchmark` and
+`tools/benchmark.py`), `general_manifest.json` (per-case provenance, seeds, properties and
+the recorded oracle) and `inventory.csv`. Every accepted case is validated at assembly
+time; a generated draw with a collinear triple is regenerated deterministically until it is
+in scope.
+
+## Run and check
+
+With a configured Release build of the repository (`tests/choi_benchmark` is not part of
+the default build; build it with `cmake --build build --target choi_benchmark`):
+
+```sh
+python tools/general_corpus.py check build/choi_benchmark build/general-corpus --tier smoke
+python tools/general_corpus.py check build/choi_benchmark build/general-corpus --tier stress --timeout 300
+```
+
+The checker runs the solver once per case (full per-type solver and the pruned
+single-thread solver) with a per-case timeout, records every outcome (including errors and
+timeouts) in `results.csv`, and verifies the oracle, the full/pruned agreement and the
+independent containment check. It exits nonzero on any unexpected outcome.
+
+For the profiling tables of issue #10, feed the rings file to the existing benchmark
+runner and summarise it as usual:
+
+```sh
+python tools/benchmark.py run build/choi_benchmark build/general-corpus/general_rings.txt --repeats 3 > results.csv
+python tools/benchmark.py summary results.csv
+```
+
+Report the general-purpose results alongside, but separately from, the office/dissertation
+corpus of issue #11.
