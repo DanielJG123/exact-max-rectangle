@@ -471,8 +471,7 @@ def rect_area(corners):
 
 
 def is_positive_rectangle(corners, rel_tol=1e-6):
-    """Verify corners form a non-degenerate, positive-area rectangle (scale- and
-    translation-invariant)."""
+    """Check that the display corners form a non-degenerate, approximately rectangular quad."""
     if len(corners) != 4:
         return False
     if not all(math.isfinite(x) and math.isfinite(y) for x, y in corners):
@@ -498,7 +497,8 @@ def is_positive_rectangle(corners, rel_tol=1e-6):
         cross = ax * by - ay * bx
         if abs(dot) > eff_tol * la * lb:
             return False
-        if abs(cross) <= eff_tol * la * lb:
+        # The rounding allowance relaxes the right-angle test, never the minimum turn.
+        if not math.isfinite(cross) or abs(cross) <= rel_tol * la * lb:
             return False
         signs.append(1 if cross > 0 else -1)
     return len(set(signs)) == 1
@@ -719,6 +719,11 @@ def evaluate_case_output(case, out, run_err):
 
     if not rows:
         return make_row("malformed", note="empty solver output")
+    for row in rows:
+        if row["case"] != cid:
+            return make_row("malformed", note=f"expected case {cid!r}, got {row['case']!r}")
+    if (case["scope"] == "rejected" or rows[0]["part"] == "error") and len(rows) != 1:
+        return make_row("malformed", note="expected exactly one error row")
 
     if case["scope"] == "rejected":
         row = rows[0]

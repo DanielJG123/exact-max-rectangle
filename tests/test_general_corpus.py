@@ -84,6 +84,12 @@ class GeometryChecksTest(unittest.TestCase):
         # With exact zero corner uncertainty, even 1e-15 is outside.
         self.assertEqual(gc.containment_status(poly, near_box, corner_radius=0), "outside")
 
+    def test_exact_rectangle_at_large_translation(self):
+        offset = float(2**48)
+        rect = [(offset + x, offset + y) for x, y in [(0, 0), (4, 0), (4, 3), (0, 3)]]
+        self.assertTrue(gc.is_positive_rectangle(rect))
+        self.assertEqual(gc.containment_status(rect, rect), "verified")
+
     def test_segments_meet_zero_width_overlap_and_scales(self):
         self.assertTrue(gc.segments_meet_f((1, 3), (3, 3), (2, 2), (2, 6)))
         for s in (1e-9, 1e9):
@@ -264,6 +270,32 @@ class ManifestAndCheckTest(unittest.TestCase):
                 self.assertEqual([r["outcome"] for r in rows], ["ok", "malformed", "ok"])
             finally:
                 gc.run_check_case = orig_run
+
+    def test_check_requires_every_row_to_match_the_case(self):
+        case = next(c for c in gc.fixtures() if c["id"] == "g1-near-collinear")
+        corners = [(1, 1), (3, 1), (3, 2), (1, 2)]
+        matching = make_check_row(case["id"], 0, 2, True, "n/a", True, 2, corners, "E")
+        wrong = make_check_row("other-case", 1, 2, True, "n/a", True, 2, corners, "E")
+        result = gc.evaluate_case_output(case, "\n".join([CHECK_HEADER, matching, wrong]), "")
+        self.assertEqual(result["outcome"], "malformed")
+        self.assertIn("other-case", result["note"])
+
+    def test_rejection_requires_one_error_row_for_the_current_case(self):
+        case = next(c for c in gc.fixtures() if c["id"] == "reject-g1-bowtie")
+        diagnostic = ",4,,error" + "," * 28 + "prs: polygon has zero area"
+        matching = case["id"] + diagnostic
+        valid_output = "\n".join([CHECK_HEADER, matching])
+        self.assertEqual(gc.evaluate_case_output(case, valid_output, "")["outcome"], "ok")
+
+        wrong_case = "\n".join([CHECK_HEADER, "other-case" + diagnostic])
+        self.assertEqual(gc.evaluate_case_output(case, wrong_case, "")["outcome"], "malformed")
+
+        corners = [(1, 1), (3, 1), (3, 2), (1, 2)]
+        success = make_check_row(case["id"], 0, 1, True, "n/a", True, 2, corners, "E")
+        extra_row = "\n".join([CHECK_HEADER, matching, success])
+        result = gc.evaluate_case_output(case, extra_row, "")
+        self.assertEqual(result["outcome"], "malformed")
+        self.assertIn("exactly one error row", result["note"])
 
     def test_missing_expected_error_fails_check(self):
         smoke = {c["id"]: c for c in gc.fixtures()}
