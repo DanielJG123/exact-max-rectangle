@@ -155,6 +155,24 @@ To install the package from a source checkout, configure with
 To produce the release archive from that configuration, run
 `cpack --config build/CPackConfig.cmake -B dist`.
 
+### Releasing
+
+`.github/workflows/release.yml` automates versioned releases (issues #46 and #48):
+
+1. Update the version in `CMakeLists.txt` (`project(choi_exact VERSION X.Y.Z ...)`) and
+   `CITATION.cff` (and `pyproject.toml` once the Python bindings are added).
+2. Push a matching tag `vX.Y.Z` (or `vX.Y.Z-rc.1` for a prerelease). You can also run a
+   dry-run via **Actions -> Release -> Run workflow** without creating a release.
+3. The workflow checks version parity, runs the full CTest suite, builds and verifies the
+   relocatable `exact-max-rectangle-X.Y.Z.tar.gz` CMake package against standalone
+   consumers on Ubuntu and macOS, generates `SHA256SUMS.txt`, and publishes a GitHub
+   Release with install notes and checksums.
+4. Once `pyproject.toml` is present (issue #48), the same workflow automatically builds
+   and tests the Python source distribution and multi-platform wheels (`cibuildwheel`),
+   attaches them to the GitHub Release, and optionally publishes them to PyPI via OIDC
+   Trusted Publishing when the `pypi` GitHub environment is configured and the repository
+   variable `PUBLISH_PYPI` is set to `true`.
+
 ## Building
 
 Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread.
