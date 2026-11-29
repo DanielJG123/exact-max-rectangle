@@ -16,18 +16,19 @@ last solved polygon and rectangle to `largest_rectangle_plot.txt` for the option
 ## Build and run against a local install
 
 Install the library and its ray-shooting dependency, then build this directory with
-`CMAKE_PREFIX_PATH` pointing at both prefixes. GMP, GMPXX, MPFR and FLINT must be
-findable in the consumer's environment (on MSYS2 they are under `mingw64/`; on Debian
-or Ubuntu install `libgmp-dev libmpfr-dev libflint-dev`).
+`CMAKE_PREFIX_PATH` pointing at both prefixes. The library needs FLINT 3 (for
+`flint/qqbar.h`) and MPFR; GMP and GMPXX come through pedestrian-ray-shooting. On
+MSYS2 the development packages are under `mingw64/`; on Debian or Ubuntu install
+`libgmp-dev libmpfr-dev libflint-dev`.
 
 ```sh
 # 1. pedestrian-ray-shooting v0.2 (choi_exact's config requires it)
-cmake -S <ray-shooting checkout> -B /tmp/prs-build -G Ninja \
+cmake -S "/path/to/pedestrian-ray-shooting" -B /tmp/prs-build -G Ninja \
   -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
 cmake --install /tmp/prs-build --prefix /tmp/prs-install
 
 # 2. the library itself (tests not needed here)
-cmake -S <exact-max-rectangle checkout> -B /tmp/choi-build -G Ninja \
+cmake -S "/path/to/exact-max-rectangle" -B /tmp/choi-build -G Ninja \
   -DCHOI_BUILD_TESTS=OFF
 cmake --install /tmp/choi-build --prefix /tmp/choi-install
 
@@ -43,8 +44,9 @@ ctest --test-dir build --output-on-failure
 
 ## Expected output
 
-The program exits 0 only when the known case passes its exact check. A working setup
-prints:
+The program exits 0 only when both supported examples succeed (the exact-area check
+included, and the plot file written cleanly) and both rejection demos are rejected as
+expected. A working setup prints:
 
 ```
 1) a known case: the largest rectangle in a 4x3 rectangle is the polygon itself
@@ -67,15 +69,16 @@ corner 3  (0, 5)
 wrote largest_rectangle_plot.txt for plot.py
 3) rejected input: a degenerate self-intersecting ring (zero area)
 == bowtie (rejected) ==
-rejected: prs: polygon has zero area
+rejected as expected: prs: polygon has zero area
 4) rejected input: three non-consecutive collinear vertices
 == collinear triple (rejected) ==
-rejected: choi: vertices 0, 3 and 5 are collinear; the solver requires general position
-(no three collinear vertices)
+rejected as expected: choi: vertices 0, 3 and 5 are collinear; the solver requires
+general position (no three collinear vertices)
 ```
 
-(The rejection messages are informative, not machine-parsed: edit the rings to see the
-checks in action.)
+A failure prints `unexpected ...` and exits nonzero: for example a solver exception on a
+supported polygon, a missing result, or a plot file that cannot be written. The rejection
+messages are informative, not machine-parsed: edit the rings to see the checks in action.
 
 ## Exact values and what is printed
 
