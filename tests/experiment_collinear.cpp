@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
         Outcome full, fast;
         {
             const choi::AllowCollinearScope allow;
-            full = run_solver([&] { return choi::largest_rectangle(*P); }, failures);
+            full = run_solver([&] { return choi::largest_rectangle_full(*P); }, failures);
             fast = run_solver([&] { return choi::largest(*P, nullptr, 4); }, failures);
         }
         for (Outcome* o : {&full, &fast}) o->consistent = o->rect && within_limit(o->rect->area.approx(), lo, hi);
