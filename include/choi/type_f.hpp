@@ -145,6 +145,37 @@ class TypeF {
     // Tests: generate the DSs the earlier way (separate vertex tables, alignment polynomials
     // rebuilt per gap), the reference for issue #50's generator.
     void set_reference_generation(bool on) { reference_generation_ = on; }
+    // Tests (issue #50): exact generated determining sets and event keys recorded by generate().
+    struct GenerationTrace {
+        struct Case1Event {
+            Angle th;
+            int u, v;
+            bool operator<(const Case1Event& o) const { return std::tie(th, u, v) < std::tie(o.th, o.u, o.v); }
+            bool operator==(const Case1Event& o) const { return th == o.th && u == o.u && v == o.v; }
+        };
+        struct Case2Candidate {
+            bool right_foot;
+            Angle th;
+            int u, p;
+            bool operator<(const Case2Candidate& o) const {
+                return std::tie(right_foot, th, u, p) < std::tie(o.right_foot, o.th, o.u, o.p);
+            }
+            bool operator==(const Case2Candidate& o) const {
+                return right_foot == o.right_foot && th == o.th && u == o.u && p == o.p;
+            }
+        };
+        struct Case2Event {
+            Angle th;
+            int u, p;
+            bool operator<(const Case2Event& o) const { return std::tie(th, u, p) < std::tie(o.th, o.u, o.p); }
+            bool operator==(const Case2Event& o) const { return th == o.th && u == o.u && p == o.p; }
+        };
+        std::vector<Case1Event> case1_events;
+        std::vector<Case2Candidate> case2_candidates;
+        std::vector<Case2Event> case2_events;
+        std::set<FDS> ds;
+    };
+    void set_generation_trace(GenerationTrace* trace) { generation_trace_ = trace; }
 
     // --- Gamma_theta(Z) in chart q ------------------------------------------------
     struct Rect {
@@ -587,6 +618,7 @@ class TypeF {
     // The DSs: candidates from the events of cases (1) and (2), over the full turn.
     std::set<FDS> generate() {
         const auto t_generate = std::chrono::steady_clock::now();
+        if (generation_trace_) *generation_trace_ = GenerationTrace{};
         auto since = [](std::chrono::steady_clock::time_point t0) {
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         };
@@ -680,6 +712,12 @@ class TypeF {
         for (int u = 0; u < n_; ++u) {
             down_left.push_back(down_from(u, left[u]));
             down_right.push_back(down_from(u, right[u]));
+            if (generation_trace_) {
+                for (const auto& [a, p] : down_left.back().cand)
+                    generation_trace_->case2_candidates.push_back({false, a, u, p});
+                for (const auto& [a, p] : down_right.back().cand)
+                    generation_trace_->case2_candidates.push_back({true, a, u, p});
+            }
         }
         // Downward rays from the vertices themselves (for a corner at a vertex).
         std::vector<Pieces> down_vertex(n_);
@@ -746,6 +784,7 @@ class TypeF {
                         if (!edge && !incident(right[u].value_before(a), v) && !incident(right[u].value_after(a), v))
                             continue;
                         ++stats_.case1_events;
+                        if (generation_trace_) generation_trace_->case1_events.push_back({a, u, v});
                         for (bool after : sides())
                         for (const auto& [e1, el] : corner(u, true, a, after))
                             for (const auto& [e2, er] : corner(v, false, a, after)) {
@@ -762,6 +801,7 @@ class TypeF {
                 const int before = D.value_before(a), after = D.value_after(a);
                 if (!incident(before, p) && !incident(after, p)) continue;
                 ++stats_.case2_events;
+                if (generation_trace_) generation_trace_->case2_events.push_back({a, u, p});
                 for (bool aft : sides()) {
                     const int e1 = aft ? left[u].value_after(a) : left[u].value_before(a), el = aft ? after : before;
                     for (const auto& [e2, er] : corner(u, false, a, aft)) {
@@ -772,6 +812,7 @@ class TypeF {
                 }
             }
         stats_.ds = static_cast<long>(found.size());
+        if (generation_trace_) generation_trace_->ds = found;
         stats_.generate_seconds += since(t_generate);
         return found;
     }
@@ -936,6 +977,7 @@ class TypeF {
     mutable Stats stats_;
     bool cross_check_ = false;
     bool reference_generation_ = false;
+    GenerationTrace* generation_trace_ = nullptr;
     mutable std::map<std::pair<FDS, int>, Rect> rect_cache_;
     std::optional<std::set<FDS>> prepared_;
 };
