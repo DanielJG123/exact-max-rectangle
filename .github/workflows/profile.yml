@@ -87,21 +87,13 @@ on:
         required: false
         default: false
         type: boolean
-  # Temporary path-filtered PR trigger so profiling workflow PRs execute a hosted
-  # general-smoke dry run before profile.yml lands on the default branch.
-  pull_request:
-    paths:
-      - '.github/workflows/profile.yml'
-      - 'tools/profile_runner.py'
-      - 'tests/test_profile_runner.py'
-      - 'tests/choi_benchmark.cpp'
 
 permissions:
   contents: read
 
 jobs:
   profile:
-    name: Profile (${{ inputs.workload || 'general-smoke' }}, modes=${{ inputs.modes || 'full 1 4' }}, r=${{ inputs.repeats || '3' }})
+    name: Profile (${{ inputs.workload }}, modes=${{ inputs.modes }}, r=${{ inputs.repeats }})
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:

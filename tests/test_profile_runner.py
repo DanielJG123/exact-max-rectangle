@@ -43,14 +43,24 @@ with open(rings_path, "r", encoding="utf-8") as fh:
             name = line[len("POLYGON "):].strip()
 
 if check_mode:
-    print("case,status,area,type,exact_agree,exact_valid,diagnostic")
+    # Exact native 32-column choi_benchmark --check CSV schema (tests/choi_benchmark.cpp)
+    print(
+        "case,n,reflex,part,opt_index,opt_count,seconds_full,seconds_pruned,"
+        "exact_agree,exact_oracle,exact_valid,"
+        "area,x0,y0,x1,y1,x2,y2,x3,y3,type,"
+        "pruned_area,px0,py0,px1,py1,px2,py2,px3,py3,pruned_type,message"
+    )
     if name == "case-timeout":
         time.sleep(2.5)
         sys.exit(0)
     if name == "case-collinear":
-        print(f"{name},error,,,,,collinear vertices detected")
+        print(f"{name},8,,error" + ("," * 28) + "choi: vertices 0  3 and 5 are collinear; the solver requires general position (no three collinear vertices)")
         sys.exit(0)
-    print(f"{name},ok,12,F,1,1,")
+    print(
+        f"{name},4,0,check,0,1,0.010000,0.005000,true,n/a,true,"
+        "12,0,0,4,0,4,3,0,3,F,"
+        "12,0,0,4,0,4,3,0,3,F,"
+    )
     sys.exit(0)
 
 print("case,n,reflex,part,seconds,area,x0,y0,x1,y1,x2,y2,x3,y3,type")
@@ -545,6 +555,149 @@ class TestProfileRunner(unittest.TestCase):
             report_text = (out_dir / "report.md").read_text(encoding="utf-8")
             self.assertIn("FAILED / INCOMPLETE", report_text)
             self.assertIn("case-timeout", report_text)
+
+    def test_dissertation_stress_tier_permits_zero_reference_intersection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = make_fake_binary(root)
+            # Full corpus with 4 stress cases + core cases, and references covering only core cases
+            corpus = root / "corpus.json"
+            corpus.write_text(
+                json.dumps(
+                    {
+                        "schema": "realistic-corpus-v1",
+                        "projectmir_revision": "deadbeef" * 5,
+                        "cases": [
+                            {
+                                "id": f"core-{i}",
+                                "cohort": "office",
+                                "tier": "core",
+                                "vertices": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 0, "in_scope_expected": True},
+                            }
+                            for i in range(2)
+                        ]
+                        + [
+                            {
+                                "id": f"stress-{i}",
+                                "cohort": "stress",
+                                "tier": "stress",
+                                "vertices": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 0, "in_scope_expected": True},
+                            }
+                            for i in range(4)
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # ProjectMIR reference JSONL covers ONLY core cases (zero intersection with stress tier)
+            (root / "projectmir_reference.jsonl").write_text(
+                json.dumps({"case": "core-0", "method": "E", "status": "solved", "area": 12.0, "rectangle_type": "F"}) + "\n",
+                encoding="utf-8",
+            )
+            out_dir = root / "out_stress"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "profile_runner.py"),
+                    str(fake_bin),
+                    str(corpus),
+                    str(out_dir),
+                    "--workload-name", "dissertation-stress",
+                    "--tier", "stress",
+                    "--expect-profile", "stress",
+                    "--require-projectmir",
+                    "--solver-rev", "abc",
+                    "--ray-rev", "def",
+                    "--build", "Release",
+                    "--modes", "1",
+                    "--repeats", "1",
+                    "--timeout", "5",
+                    "--progress", "none",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            run_meta = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+            self.assertEqual(run_meta["case_count"], 4)
+            self.assertEqual(run_meta["reference_cases"], 0)
+            self.assertEqual(run_meta["reference_file_cases"], 1)
+            report = (out_dir / "report.md").read_text(encoding="utf-8")
+            self.assertIn("0 cases in the selected profile", report)
+
+    def test_check_only_native_schema_accepted_and_scope_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Prefer real choi_benchmark binary if built alongside the repo; otherwise use native-schema stub
+            env_bin = os.environ.get("CHOI_BENCHMARK_BIN")
+            candidates = [
+                Path(env_bin) if env_bin else None,
+                ROOT / "build" / ("choi_benchmark.exe" if os.name == "nt" else "choi_benchmark"),
+            ]
+            real_bin = next((p for p in candidates if p is not None and p.is_file()), None)
+            bench_bin = real_bin if real_bin is not None else make_fake_binary(root)
+
+            corpus = root / "corpus.json"
+            corpus.write_text(
+                json.dumps(
+                    {
+                        "schema": "realistic-corpus-v1",
+                        "projectmir_revision": None,
+                        "cases": [
+                            {
+                                "id": "rect-4x3",
+                                "cohort": "control",
+                                "tier": "core",
+                                "vertices": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 0, "in_scope_expected": True},
+                            },
+                            {
+                                "id": "case-collinear",
+                                "cohort": "office",
+                                "tier": "core",
+                                "vertices": [[0, 0], [6, 0], [6, 4], [4, 4], [4, 2], [2, 2], [2, 6], [0, 6]],
+                                "properties": {"collinear_triples": 1, "in_scope_expected": False},
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            refs = root / "projectmir_reference.jsonl"
+            refs.write_text(
+                json.dumps({"case": "rect-4x3", "method": "E", "status": "solved", "area": 12.0, "rectangle_type": "F"}) + "\n",
+                encoding="utf-8",
+            )
+            check_csv = root / "check-native.csv"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "profile_runner.py"),
+                    str(bench_bin),
+                    str(corpus),
+                    str(root / "out"),
+                    "--check-only",
+                    "--check-output", str(check_csv),
+                    "--solver-rev", "abc",
+                    "--ray-rev", "def",
+                    "--build", "Release",
+                    "--timeout", "30",
+                    "--progress", "none",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            with check_csv.open(encoding="utf-8") as fh:
+                by_id = {r["case"]: r for r in csv.DictReader(fh)}
+            self.assertEqual(by_id["rect-4x3"]["status"], "ok")
+            self.assertEqual(by_id["rect-4x3"]["exact_agree"], "true")
+            self.assertEqual(by_id["rect-4x3"]["exact_valid"], "true")
+            self.assertEqual(by_id["rect-4x3"]["ref_match"], "yes")
+            self.assertEqual(by_id["case-collinear"]["status"], "scope_rejection")
+            self.assertIn("collinear", by_id["case-collinear"]["diagnostic"].lower())
 
 
 if __name__ == "__main__":

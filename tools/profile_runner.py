@@ -219,9 +219,15 @@ def validate_corpus_profile(
             raise ValueError(
                 "dissertation corpus has projectmir_revision=null (looks like a --new-only subset, not the full dissertation corpus)"
             )
-        if not ref_covered:
+        if not references:
             raise ValueError(
-                "dissertation corpus has 0 ProjectMIR reference areas (missing or empty projectmir_reference.jsonl)"
+                "dissertation corpus has no recorded ProjectMIR references (missing or empty projectmir_reference.jsonl)"
+            )
+        # The four #11 stress cases are new fixtures with no ProjectMIR reference areas;
+        # validate provenance independently and only require case intersection on non-stress tiers.
+        if expect_profile != "stress" and not ref_covered:
+            raise ValueError(
+                f"dissertation profile {expect_profile or 'default'!r} has 0 cases covered by projectmir_reference.jsonl"
             )
 
     if expect_profile:
@@ -247,6 +253,7 @@ def validate_corpus_profile(
         "in_scope_cases": len(in_scope_ids),
         "reference_cases": len(ref_covered),
         "reference_in_scope_cases": len(ref_in_scope),
+        "reference_file_cases": len(references),
     }
 
 
@@ -259,7 +266,7 @@ def run_check_only(
     progress_mode: str,
     heartbeat_seconds: float,
 ) -> int:
-    """Run `choi_benchmark --check` per case with timeout and ProjectMIR reference checks."""
+    """Run native `choi_benchmark --check` per case with timeout and ProjectMIR reference checks."""
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     failures = 0
     total = len(cases)
@@ -267,8 +274,8 @@ def run_check_only(
     unicode_chars = supports_unicode(sys.stdout)
     with output_csv.open("w", newline="", encoding="utf-8") as fh, tempfile.TemporaryDirectory() as scratch:
         fields = [
-            "case", "cohort", "vertices", "status", "area", "type", "exact_agree", "exact_valid",
-            "ref_area", "ref_match", "seconds", "diagnostic",
+            "case", "cohort", "vertices", "status", "opt_count", "area", "type",
+            "exact_agree", "exact_valid", "ref_area", "ref_match", "seconds", "diagnostic",
         ]
         writer = csv.DictWriter(fh, fieldnames=fields)
         writer.writeheader()
@@ -288,6 +295,7 @@ def run_check_only(
                 "cohort": case["cohort"],
                 "vertices": len(case["vertices"]),
                 "status": "error",
+                "opt_count": "",
                 "area": "",
                 "type": "",
                 "exact_agree": "",
@@ -303,42 +311,60 @@ def run_check_only(
                 failures += 1
             else:
                 parsed = list(csv.DictReader(io.StringIO(stdout)))
-                err_rows = [r for r in parsed if r.get("status") == "error"]
-                ok_rows = [r for r in parsed if r.get("status") == "ok"]
-                if err_rows and not ok_rows:
-                    msgs = [r.get("diagnostic") or r.get("area") or "" for r in err_rows]
+                # Native choi_benchmark --check schema uses part=check / part=error,
+                # exact_agree=true/false, exact_valid=true/false, and message for errors.
+                err_rows = [r for r in parsed if r.get("part") == "error"]
+                check_rows = [r for r in parsed if r.get("part") == "check"]
+                if not parsed or any(r.get("case") != case["id"] for r in parsed):
+                    row["status"] = "error"
+                    row["diagnostic"] = (stderr.strip() or f"malformed check output (exit={rc})")[:200]
+                    failures += 1
+                elif err_rows and not check_rows:
+                    msgs = [(r.get("message") or "").strip() for r in err_rows]
                     expected_collinear = (case.get("properties") or {}).get("collinear_triples", 0) > 0
                     expected_diag = (case.get("expected_diagnostic") or "").lower()
                     is_scope = (
-                        (expected_collinear and all("collinear" in m.lower() for m in msgs))
+                        (expected_collinear and all("collinear" in m.lower() for m in msgs if m))
                         or (bool(expected_diag) and any(expected_diag in m.lower() for m in msgs))
                     )
                     row["status"] = "scope_rejection" if is_scope else "error"
                     row["diagnostic"] = "; ".join(msgs)
                     if not is_scope:
                         failures += 1
-                elif rc == 0 and ok_rows and all(r.get("case") == case["id"] for r in ok_rows):
-                    first = ok_rows[0]
-                    area = float(first["area"])
-                    agree = all(r.get("exact_agree") == "1" for r in ok_rows)
-                    valid = all(r.get("exact_valid") == "1" for r in ok_rows)
-                    row["area"] = f"{area:.15g}"
+                elif rc == 0 and check_rows and not err_rows:
+                    first = check_rows[0]
+                    try:
+                        area = float(first["area"])
+                        opt_count = int(first["opt_count"])
+                    except (KeyError, TypeError, ValueError):
+                        area = float("nan")
+                        opt_count = 0
+                    agree = all(r.get("exact_agree") == "true" for r in check_rows)
+                    valid = all(r.get("exact_valid") == "true" for r in check_rows)
+                    oracle_ok = all(r.get("exact_oracle") in ("n/a", "ok", "") for r in check_rows)
+                    count_ok = opt_count >= 1 and len(check_rows) == opt_count
+                    area_ok = math.isfinite(area) and area > 0
+                    row["opt_count"] = str(opt_count) if opt_count > 0 else ""
+                    row["area"] = f"{area:.15g}" if area_ok else ""
                     row["type"] = first.get("type") or ""
-                    row["exact_agree"] = "1" if agree else "0"
-                    row["exact_valid"] = "1" if valid else "0"
+                    row["exact_agree"] = "true" if agree else "false"
+                    row["exact_valid"] = "true" if valid else "false"
                     ref_ok = True
                     if ref:
-                        ref_ok = math.isfinite(area) and math.isclose(area, ref["area"], rel_tol=1e-12, abs_tol=0.0)
+                        ref_ok = area_ok and math.isclose(area, ref["area"], rel_tol=1e-12, abs_tol=0.0)
                         row["ref_match"] = "yes" if ref_ok else "NO"
-                    if agree and valid and ref_ok:
+                    if agree and valid and oracle_ok and count_ok and area_ok and ref_ok:
                         row["status"] = "ok"
                     else:
                         row["status"] = "mismatch"
-                        row["diagnostic"] = f"agree={agree} valid={valid} ref_ok={ref_ok}"
+                        row["diagnostic"] = (
+                            f"agree={agree} valid={valid} oracle_ok={oracle_ok} "
+                            f"count_ok={count_ok} area_ok={area_ok} ref_ok={ref_ok}"
+                        )
                         failures += 1
                 else:
                     row["status"] = "error"
-                    row["diagnostic"] = (stderr.strip() or f"exit={rc}")[:200]
+                    row["diagnostic"] = (stderr.strip() or f"unexpected check rows (exit={rc})")[:200]
                     failures += 1
             writer.writerow(row)
             fh.flush()
@@ -1011,6 +1037,13 @@ def write_summary_artifacts(
                 if r["area_match"] == "NO":
                     lines.append(f"| `{r['case']}` | `{r['mode']}` | `{r['choi_area']}` | `{r['projectmir_area']}` | **NO** |")
             lines.append("")
+    elif metadata.get("reference_file_cases", 0) > 0:
+        lines.extend([
+            "## ProjectMIR Reference Area Comparison",
+            "",
+            f"0 cases in the selected profile (`{metadata.get('corpus_profile') or metadata.get('tier', 'all')}`) have recorded ProjectMIR reference areas (expected for the `#11` stress tier; the accompanying `projectmir_reference.jsonl` covers `{metadata.get('reference_file_cases')}` core cases).",
+            "",
+        ])
 
     max_threads = max((int(m) for m in modes if m.isdigit()), default=1)
     avail_cpus = metadata.get("logical_cpus") or 1
@@ -1264,6 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
         "in_scope_cases": profile_summary["in_scope_cases"],
         "reference_cases": profile_summary["reference_cases"],
         "reference_in_scope_cases": profile_summary["reference_in_scope_cases"],
+        "reference_file_cases": profile_summary["reference_file_cases"],
         "reference_jsonl": str(ref_path.resolve()) if (ref_path and ref_path.is_file()) else "",
         "verification": check_info,
         "solver_rev": args.solver_rev,
