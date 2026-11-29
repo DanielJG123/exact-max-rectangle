@@ -6,16 +6,20 @@
 // included) and production types A and F.
 //
 //   experiment_singletons [polygons] [seed]
+//   experiment_singletons --structural [variations]
 //
 // Prints one line per polygon (singletons found by the reference, and the two areas) and
 // exits nonzero if the solvers' area is below the reference's anywhere.
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
 #include "pattern_reference.hpp"
+#include "singleton_boundary_cases.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <random>
+#include <string>
 
 using choi::Rational;
 using choi::RealRoot;
@@ -70,7 +74,191 @@ static std::vector<Point> build(std::mt19937_64& g) {
     return ring;
 }
 
+static choi::Rectangle canonical_box(const choi::Angle& at, const std::array<choi::FieldValue, 4>& box,
+                                     const RealRoot& area, bool mirrored = false) {
+    return choi::largest_detail::canonical({"", area, choi::largest_detail::corners(at, box, mirrored)});
+}
+
+// Trace generation on the two adjacent open windows, independently of how
+// the engine processes singletons at their shared angle.
+struct BoundarySupports {
+    bool step_changed = false;
+    bool before = false;
+    bool after = false;
+};
+
+static BoundarySupports boundary_supports(const choi::EventMap& M, const pref::DS& Z,
+                                          const choi::Angle& target) {
+    const int top = Z.sc[pref::T];
+    choi::DoubleStaircase ds(M, top);
+    choi::TypeB2 b(M.polygon(), top, choi::DeferredFamilies{});
+    const auto generate = b.generator();
+    auto has_family = [&](const choi::Angle& lo, const choi::Angle& hi) {
+        if (!(lo < hi)) return false;
+        std::vector<choi::Family> fs;
+        generate(ds, choi::angle_between(lo, hi), fs);
+        return std::any_of(fs.begin(), fs.end(), [&](const auto& f) {
+            return f.id[2] == Z.sc[pref::B] && f.id[3] == Z.sc[pref::R] && f.id[4] == Z.cc[pref::BL];
+        });
+    };
+    choi::Angle prev = ds.start();
+    while (const auto at = ds.peek()) {
+        const bool match = at->quadrant() == target.quadrant() && at->t == target.t;
+        const bool before = match && has_family(prev, *at);
+        ds.clear_changes();
+        do { ds.process_next(); } while (ds.peek() && *ds.peek() == *at);
+        if (match && ds.has_step_changes()) {
+            const auto next = ds.peek();
+            return {true, before, has_family(*at, next ? *next : ds.end())};
+        }
+        prev = *at;
+    }
+    return {};
+}
+
+// Perturb the exterior overhangs near TR and TL. BL, the three side contacts, and TR
+// stay fixed. A perturbation is useful to this search only if the reference still
+// finds the specified B2 singleton at a structural step change.
+static bool b2_boundary_probe(int variations, bool rotated) {
+    const Rational W(27, 4), H(6), base_area = W * H;
+    const Rational scale = rotated ? 13 : 1;
+    const choi::Angle target(0, rotated ? Rational(2, 3) : Rational(0));
+    const Rational local_width = W * (rotated ? Rational(13, 3) : Rational(1));
+    const Rational local_height = H * (rotated ? Rational(13, 3) : Rational(1));
+    const std::array<choi::FieldValue, 4> box{
+        choi::FieldValue(0), choi::FieldValue(0), choi::FieldValue(local_width), choi::FieldValue(local_height)};
+    const RealRoot area(base_area * scale);
+    const auto want = canonical_box(target, box, area);
+    auto is_target = [&](const choi::Rectangle& r) {
+        return r.area == area && choi::largest_detail::compare_corners(r, want) == 0;
+    };
+    pref::DS Z;
+    Z.pattern.subtype = "B2";
+    for (int side : {pref::T, pref::R, pref::B}) Z.pattern.sc[side] = 1;
+    Z.pattern.cc[pref::BL] = 1;
+    Z.cc[pref::BL] = 0;
+
+    long tested = 0, isolated = 0, structural = 0, missed_in_b2 = 0, recovered_in_c = 0, below = 0;
+    bool control = false;
+    long same_top_c3 = 0, neither_support = 0;
+    for (int i = 0; i <= variations; ++i) {
+        std::vector<Point> ring{{Rational(-3, 50), Rational(27, 500)}, {Rational(3, 50), Rational(-27, 500)},
+            {Rational(1107, 400), 0}, {Rational(177, 25), Rational(-31, 100)},
+            {W, Rational(129, 50)}, {Rational(172, 25), Rational(5389, 1000)}, {W, H},
+            {Rational(67, 10), Rational(1203, 200)}, {Rational(1809, 400), H},
+            {Rational(4, 25), Rational(151, 25)}, {Rational(-4, 25), Rational(159, 25)}};
+        Z.sc = {8, 4, 2, -1};
+        if (i > 0) {
+            Rational dx(5 + i % 9, 100);
+            Rational dy(1 + (i - 1) / 9, 200);
+            dx.canonicalize();
+            dy.canonicalize();
+            ring[5].x = W + dx;
+            ring[7].y = H + dy;
+            if (i % 3 == 1) {
+                // Move the TL supporting edge to the rectangle corner.
+                const Rational d(4, 25);
+                const Rational slope = (i / 3) % 2 == 0 ? 1 : 2;
+                ring[9].y = H + slope * d;
+                ring[10].y = H - slope * d;
+            } else if (i % 3 == 2) {
+                // A steep TL edge and shallow BR edge can obstruct the two
+                // one-sided C3 continuations at the original top contact.
+                const Rational d(4, 25);
+                const Rational slope = (i / 3) % 2 == 0 ? 2 : 3;
+                ring[9].y = H + slope * d;
+                ring[10].y = H - slope * d;
+                ring[3] = Point(W - d, -d / 2);
+                ring.insert(ring.begin() + 4, Point(W + d, d / 2));
+                Z.sc = {9, 5, 2, -1};
+            }
+        }
+        if (rotated)
+            for (auto& p : ring) p = Point(3 * p.x - 2 * p.y, 2 * p.x + 3 * p.y);
+        const prs::SimplePolygon P(ring);
+        if (choi::collinear_triple(P)) continue;
+        ++tested;
+        const pref::Reference ref(P);
+        const auto r = ref.rectangle(Z, target.quadrant());
+        if (!ref.feasible_at(Z, r, target.quadrant(), target.t.rational_value())) continue;
+        const auto known = ref.local_maxima(Z);
+        if (std::none_of(known.begin(), known.end(), [&](const auto& m) {
+                return m.singleton && m.th.quadrant() == target.quadrant() && m.th.t == target.t && m.area == area;
+            })) continue;
+        ++isolated;
+        const choi::EventMap M(P);
+        const auto support = boundary_supports(M, Z, target);
+        if (!support.step_changed) continue;
+        ++structural;
+        bool any_b2 = false;
+        for (bool recompute : {false, true}) {
+            const choi::TypeB2 b(M, Z.sc[pref::T], recompute);
+            for (const auto& m : b.maxima())
+                any_b2 = any_b2 || is_target(canonical_box(m.th, m.box, m.area));
+        }
+        if (any_b2) continue;
+        ++missed_in_b2;
+        neither_support += !support.before && !support.after;
+        const auto full = choi::largest_rectangle_full(P);
+        const auto fast = choi::largest(P);
+        std::cout << "variant " << i << (rotated ? " rotated" : " axis-aligned")
+                  << ": reference singleton, B2 support " << support.before << '/' << support.after
+                  << ", no B2 match, public winner "
+                  << (full ? full->type : "none") << ", area "
+                  << (full ? full->area.approx() : 0) << ", exact target "
+                  << (full && is_target(*full) ? "yes" : "no") << '\n';
+        if (!full || !fast || full->area < area || fast->area < area || !(full->area == fast->area)) {
+            ++below;
+            std::cout << "variant " << i << " PUBLIC MISMATCH against exact feasible area " << (Rational(base_area * scale)).get_d()
+                      << ": full " << (full ? full->area.approx() : 0) << ", pruned " << (fast ? fast->area.approx() : 0) << '\n';
+            for (const auto& p : ring) std::cout << p.x << ' ' << p.y << '\n';
+        }
+
+        const choi::Mirror mirror(P);
+        bool found_c = false, found_same_top_c3 = false;
+        for (const auto* Q : {&P, &mirror.polygon()}) {
+            const bool mirrored = Q != &P;
+            const choi::EventMap map(*Q);
+            for (int u = 0; u < Q->size(); ++u) {
+                if (!Q->is_reflex(u) || !choi::DoubleStaircase::tangent_range(*Q, u)) continue;
+                const choi::TypeC c(map, u);
+                for (const auto& m : c.maxima()) {
+                    if (!is_target(canonical_box(m.th, m.box, m.area, mirrored))) continue;
+                    found_c = true;
+                    if (!mirrored && u == Z.sc[pref::T] && m.id.front() == choi::cd_detail::C3)
+                        found_same_top_c3 = true;
+                    if (i == 0 || std::getenv("CHOI_DEBUG")) {
+                        std::cout << "variant " << i << " C " << (mirrored ? "mirror" : "original") << " top "
+                                  << (mirrored ? mirror.vertex_to_original(u) : u) << ", id";
+                        for (int x : m.id) std::cout << ' ' << x;
+                        std::cout << ", chart " << m.th.quadrant() << ", t " << m.th.t.approx() << ", side " << m.side << '\n';
+                    }
+                }
+            }
+        }
+        recovered_in_c += found_c;
+        same_top_c3 += found_same_top_c3;
+        if (i == 0)
+            control = !support.before && !support.after && found_c && full && fast && is_target(*full) && is_target(*fast);
+    }
+    std::cout << (rotated ? "rotated" : "axis-aligned") << ": " << tested << " general-position inputs, "
+              << isolated << " reference B2 singletons, " << structural << " at a step change, "
+              << missed_in_b2 << " missed by direct B2 in both modes (" << neither_support
+              << " with no support on either side), " << recovered_in_c
+              << " recovered by C (" << same_top_c3 << " by C3 at the B2 top), "
+              << below << " public mismatches\n";
+    return control && below == 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--structural") {
+        const int variations = argc > 2 ? std::atoi(argv[2]) : 0;
+        std::cout << std::unitbuf;
+        const bool engine = choi_test::structural_singletons(std::cout);
+        const bool axis = b2_boundary_probe(variations, false);
+        const bool rotated = b2_boundary_probe(variations, true);
+        return engine && axis && rotated ? 0 : 1;
+    }
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 20;
     const unsigned seed = argc > 2 ? static_cast<unsigned>(std::atoi(argv[2])) : 42;
     std::mt19937_64 g(seed);
