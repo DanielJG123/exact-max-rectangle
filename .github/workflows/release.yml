@@ -1,0 +1,357 @@
+name: Release
+
+# Release pipeline for exact-max-rectangle (issues #46 and #48).
+# - Triggers on version tags (vX.Y.Z, vX.Y.Z-rc.N) to build, verify, and publish
+#   a GitHub Release (and optionally PyPI once Python bindings and PyPI OIDC are enabled).
+# - Triggers on workflow_dispatch for dry-run builds and verification without publishing.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to validate in dry-run mode (defaults to CMakeLists.txt version)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Verify version and release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      has_python: ${{ steps.meta.outputs.has_python }}
+      prs_minor: ${{ steps.meta.outputs.prs_minor }}
+      prs_version: ${{ steps.meta.outputs.prs_version }}
+      prs_git_tag: ${{ steps.meta.outputs.prs_git_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check version parity and packaging metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: python3 tools/release_helper.py check-metadata --tag "$INPUT_TAG" --github-output "$GITHUB_OUTPUT"
+
+  verify-suite:
+    name: Full CTest suite
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON -DCHOI_FAST_TESTS=ON
+      - name: Build
+        run: cmake --build build -j 2
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error -j 2
+
+  package-cpp:
+    name: Build C++ CMake package (#46)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
+      - name: Install pinned pedestrian-ray-shooting to temporary prefix
+        env:
+          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
+        run: |
+          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$RUNNER_TEMP/prs-src"
+          git -C "$RUNNER_TEMP/prs-src" checkout "$PRS_GIT_TAG"
+          cmake -S "$RUNNER_TEMP/prs-src" -B "$RUNNER_TEMP/prs-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
+            -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"
+      - name: Configure and create CPack TGZ archive
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHOI_BUILD_TESTS=OFF \
+            -DPRS_SOURCE_DIR=/nonexistent \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-install"
+          cpack --config build/CPackConfig.cmake -B dist
+      - name: Verify C++ archive layout and relocatability
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 tools/release_helper.py verify-cpp-archive "dist/exact-max-rectangle-${VERSION}.tar.gz" "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpp-package
+          path: dist/exact-max-rectangle-${{ needs.prepare.outputs.version }}.tar.gz
+          if-no-files-found: error
+
+  verify-cpp-package:
+    name: Verify C++ tarball consumer (${{ matrix.os }})
+    needs: [prepare, package-cpp]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cpp-package
+          path: dist
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install gmp mpfr flint ninja
+      - name: Install pinned pedestrian-ray-shooting to clean prefix
+        shell: bash
+        env:
+          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
+        run: |
+          SYS_PREFIX="$(brew --prefix 2>/dev/null || echo /usr)"
+          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$RUNNER_TEMP/prs-src"
+          git -C "$RUNNER_TEMP/prs-src" checkout "$PRS_GIT_TAG"
+          cmake -S "$RUNNER_TEMP/prs-src" -B "$RUNNER_TEMP/prs-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
+            -DCMAKE_PREFIX_PATH="$SYS_PREFIX"
+          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"
+      - name: Extract tarball and test standalone consumers
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          SYS_PREFIX="$(brew --prefix 2>/dev/null || echo /usr)"
+          mkdir -p "$RUNNER_TEMP/extracted"
+          tar -xzf "dist/exact-max-rectangle-${VERSION}.tar.gz" -C "$RUNNER_TEMP/extracted"
+          CHOI_PREFIX="$RUNNER_TEMP/extracted/exact-max-rectangle-${VERSION}"
+          PREFIXES="$CHOI_PREFIX;$RUNNER_TEMP/prs-install;$SYS_PREFIX"
+
+          cmake -S tests/package_consumer -B "$RUNNER_TEMP/consumer-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PREFIXES"
+          cmake --build "$RUNNER_TEMP/consumer-build" -j 1
+          ctest --test-dir "$RUNNER_TEMP/consumer-build" --output-on-failure --no-tests=error
+
+          if [ -f examples/largest_rectangle/CMakeLists.txt ]; then
+            cmake -S examples/largest_rectangle -B "$RUNNER_TEMP/example-build" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PREFIXES"
+            cmake --build "$RUNNER_TEMP/example-build" -j 1
+            ctest --test-dir "$RUNNER_TEMP/example-build" --output-on-failure --no-tests=error
+          fi
+
+  build-python-sdist:
+    name: Build Python sdist (#48)
+    needs: prepare
+    if: needs.prepare.outputs.has_python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and check sdist
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build --sdist --outdir dist
+          twine check dist/*.tar.gz
+      - name: Smoke-test installing sdist against system FLINT/GMP
+        env:
+          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build cmake
+          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$RUNNER_TEMP/prs-src"
+          git -C "$RUNNER_TEMP/prs-src" checkout "$PRS_GIT_TAG"
+          cmake -S "$RUNNER_TEMP/prs-src" -B "$RUNNER_TEMP/prs-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
+          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"
+          python -m venv "$RUNNER_TEMP/sdist-venv"
+          "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install --upgrade pip pytest
+          CMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-install" \
+            "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install dist/*.tar.gz
+          "$RUNNER_TEMP/sdist-venv/bin/python" -c "import exact_max_rectangle"
+          if [ -d tests/python ]; then
+            "$RUNNER_TEMP/sdist-venv/bin/pytest" tests/python
+          elif [ -d python/tests ]; then
+            "$RUNNER_TEMP/sdist-venv/bin/pytest" python/tests
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  build-python-wheels:
+    name: Build Python wheels (${{ matrix.os }}, #48)
+    needs: prepare
+    if: needs.prepare.outputs.has_python == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test wheels with cibuildwheel
+        uses: pypa/cibuildwheel@v2.23.3
+        env:
+          CIBW_OUTPUT_DIR: wheelhouse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  assemble-artifacts:
+    name: Assemble release artifacts and checksums
+    needs:
+      - prepare
+      - verify-suite
+      - package-cpp
+      - verify-cpp-package
+      - build-python-sdist
+      - build-python-wheels
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.verify-suite.result == 'success' &&
+      needs.package-cpp.result == 'success' &&
+      needs.verify-cpp-package.result == 'success' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cpp-package
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.has_python == 'true'
+        with:
+          pattern: python-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate and verify SHA256SUMS.txt
+        run: |
+          (cd release-assets && LC_ALL=C sha256sum *) > SHA256SUMS.txt
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+      - name: Generate GitHub changelog excerpt (tag runs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="$TAG" --jq '.body' > changelog.md || true
+          fi
+      - name: Render release notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRS_VERSION: ${{ needs.prepare.outputs.prs_version }}
+          PRS_MINOR: ${{ needs.prepare.outputs.prs_minor }}
+          HAS_PYTHON: ${{ needs.prepare.outputs.has_python }}
+        run: |
+          python3 tools/release_helper.py render-notes \
+            --tag "$TAG" \
+            --version "$VERSION" \
+            --prs-version "$PRS_VERSION" \
+            --prs-minor "$PRS_MINOR" \
+            --has-python "$HAS_PYTHON" \
+            --assets-dir release-assets \
+            --changelog changelog.md \
+            --output release-notes.md
+          cat release-notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ needs.prepare.outputs.tag }}
+          path: |
+            release-assets/
+            release-notes.md
+          if-no-files-found: error
+
+  publish-github-release:
+    name: Publish GitHub Release
+    needs: [prepare, assemble-artifacts]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-${{ needs.prepare.outputs.tag }}
+          path: bundle
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" bundle/release-assets/* --clobber
+            gh release edit "$TAG" --notes-file bundle/release-notes.md
+          else
+            extra_flags=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              extra_flags+=(--prerelease)
+            fi
+            gh release create "$TAG" bundle/release-assets/* \
+              --title "$TAG" \
+              --notes-file bundle/release-notes.md \
+              "${extra_flags[@]}"
+          fi
+
+  publish-pypi:
+    name: Publish Python packages to PyPI (#48)
+    needs: [prepare, assemble-artifacts, publish-github-release]
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.prepare.outputs.has_python == 'true' &&
+      vars.PUBLISH_PYPI == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/exact-max-rectangle
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: python-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
