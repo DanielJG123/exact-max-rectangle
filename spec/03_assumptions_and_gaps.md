@@ -1875,3 +1875,49 @@ B3, C and F already checked containment at their candidates; B1, B2, D and E tru
 - *Collinear input (lattice 26).* D's rectangle outside P (area 18.6) is rejected, and the answer is the perturbation limit's 16.68 (type C), now a regression. The collinear corpus: 41 of 42 agree with the limit.
 - *General position.* No candidate fails (`test_largest` requires 0). Suite 38 of 38; the corpus output is identical; check mode is the same on all 25 rings; pruned, one thread: 39.9 s against main's 41.8 s, within noise.
 - *Root cause of D's rectangle:* open (spec/collinear_audit.md).
+
+## 3.36 Type E by edge: tried, measured, not merged (issue #2, second step, 2026-11-28)
+
+Issue #2's second step asked for E's families keyed by edge pair, so that a step change keeping
+its oblique edge no longer re-pairs the k overlapping items (3.26). It was built and tested on
+the branch `experiment/e-edge-keyed` (pushed, not merged): the design of C (3.20), families
+with conditions that do not refer to staircase steps, anchors on the edges, contacts and feet,
+and every candidate checked by `RectangleContainment` and the one-sided end check.
+
+**What exactness required.**
+- *u on the top side.* The shots from u test the top side, not that u lies on it; a separate
+  check is needed (10 polygons: 5 rectangles with u outside the side were reported without it).
+- *No overlap filter for a vertex and a segment.* Where such a pair starts or stops overlapping,
+  a corner sits at the segment's end, which is generic. Any filter then gives the incremental
+  and recompute modes different interval ends (test_type_cd: the modes differed at 2 tops
+  of the 10 polygons).
+  Two segments can keep the filter, since a rectangle at their overlap boundary needs B at a
+  vertex height.
+- *The foot conditions.* Without them, an end where a corner reaches a foot (an E3
+  configuration) is also the end of the E3 family there; both families run past it, and
+  nobody reports it. `test_cde_vs_reference 10 -1 type_cd` found 3 such local maxima, unexplained
+  hand-overs, on polygons 3, 5 and 7. With the foot conditions (which refer to the foot edges
+  only) and anchors that record a step's foot flags, all hand-overs there are verified
+  (290, 282 and 59 matched; 17, 24 and 10 hand-overs, all verified; no misses).
+
+**Result: more work, not less.** E families generated (`experiment_type_bounds star N 201 all`,
+all tops), main / edge-keyed: n = 16: 433 / 520; n = 32: 745 / 1,139. `test_type_cd 10 E`:
+111 s / 193 s, under the same load. The families on vertex pairs, now unfiltered, and the
+re-pairing when a step's foot flags change outweigh the saved re-pairings. Before the foot
+conditions the counts were lower (289 at n = 16), but that version lost maxima.
+
+**Decision.** E keeps 3.26's step anchors. Reaching the paper's O(1) per event needs the
+interval J of Section 6 computed ahead from the L lists, so that the ends where a corner
+leaves its segment are known without per-step conditions. That is the derivation issue #2
+marks as open (G5 among it), and with E a small share of the run time it is not worth it now.
+The bound statement stays as it is (3.16, 3.18): above the paper's for E.
+
+**Kept: a fix to the one-sided end check.** `cd_detail::feasible_inside` (C, 3.29 and 3.31)
+widened its window a whole unit past t0 (`rational_strictly_below` and `_above`), so the
+window held most polynomials' other roots, almost every ball test failed, and each one fell
+through 24 halvings, with growing rationals, to an exact isolation. It now uses tight
+rational bounds on t0 (`rational_below`, `rational_above`, 64 bits). The answer cannot change:
+the window still contains t0 and ts. Measured on `test_type_cd 10 C`: 411 maxima with either
+window, 53 s against 334 s.
+- Full suite: 38 of 38 pass (one serial run, 1,785 s). Corpus comparison: 23 cases compared,
+  0 failing, 0 missing.

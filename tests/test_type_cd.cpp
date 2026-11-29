@@ -1,5 +1,7 @@
 // Types C, D (Section 5) and E (Section 6): a self-check until a brute-force reference exists.
 //
+//   test_type_cd [polygons, default 3] [only type: C, D or E] [only polygon]
+//
 // Every reported local maximum must be a rectangle in P with its top side through u, checked
 // exactly at the reported (algebraic) orientation, independently of the staircases: positive
 // sides, u on the closed top side (it reaches a corner at the end of an interval), the area equal to (R - L)(T - B) / (1 + t^2), and no
@@ -80,8 +82,17 @@ static void verify_type(const choi::EventMap& M, int u, const std::string& where
     try {
         const Solver incremental(M, u);
         const Solver recomputed(M, u, /*recompute=*/true);
-        check(same_family_maxima(incremental.maxima(), recomputed.maxima(), [](const auto& m) { return m.id; }),
-              where + ": incremental and recomputed maxima differ");
+        if (!check(same_family_maxima(incremental.maxima(), recomputed.maxima(), [](const auto& m) { return m.id; }),
+                   where + ": incremental and recomputed maxima differ"))
+            for (const auto* side : {&incremental, &recomputed}) {
+                std::cerr << (side == &incremental ? "  incremental:" : "  recomputed:") << "\n";
+                for (const auto& m : side->maxima()) {
+                    std::cerr << "   ";
+                    for (int k : m.id) std::cerr << " " << k;
+                    std::cerr << " at " << m.th.quadrant() << " " << m.th.t.approx() << " area " << m.area.approx()
+                              << (m.endpoint ? " end" : "") << "\n";
+                }
+            }
         for (const auto& m : incremental.maxima()) {
             verify(M.polygon(), u, m, where, n);
             ++count[m.id[0]];
@@ -94,10 +105,12 @@ static void verify_type(const choi::EventMap& M, int u, const std::string& where
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
     const std::string only_type = argc > 2 ? argv[2] : "";
+    const int only_polygon = argc > 3 ? std::atoi(argv[3]) : -1;
     const auto t0 = std::chrono::steady_clock::now();
     std::map<int, long> count;  // id[0] -> local maxima checked
     long n = 0, rotations = 0;
     for (int s = 0; s < polygons; ++s) {
+        if (only_polygon >= 0 && s != only_polygon) continue;
         const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : notched(1 + (s / 3) % 2, 200 + s);
         const prs::SimplePolygon P(ring);
         const choi::Mirror Mi(P);

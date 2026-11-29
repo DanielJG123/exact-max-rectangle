@@ -62,7 +62,8 @@ Status and limits:
   check at an interval end also isolates roots and scans the n vertices and edges, so it
   is linear per endpoint candidate (spec/03 3.31). The
   incremental detection of E still has an O(n^3 log n) upper bound per top contact,
-  above the paper's (spec/03 3.16, 3.18).
+  above the paper's (spec/03 3.16, 3.18). Families keyed by edge, as the paper counts them,
+  were tried: exact only with extra conditions, and then slower (spec/03 3.36).
 - No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
   contact conditions exclude them, but that is not proved (spec/03 3.19).
 - Input must be in general position: no three vertices collinear. Every entry point checks
