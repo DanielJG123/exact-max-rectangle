@@ -76,7 +76,7 @@ int main() {
         for (const auto& p : base) ring.emplace_back(Rational(a * p.x - b * p.y), Rational(b * p.x + a * p.y));
         const prs::SimplePolygon P0(base), P(ring);
         std::optional<choi::Rectangle> r0, r, fast;
-        const bool ok = no_throw([&] { r0 = choi::largest_rectangle(P0); r = choi::largest_rectangle(P); fast = choi::largest(P, nullptr, 2); },
+        const bool ok = no_throw([&] { r0 = choi::largest_rectangle_full(P0); r = choi::largest_rectangle_full(P); fast = choi::largest(P, nullptr, 2); },
                                  "the turned pentagon");
         check(ok, "the turned pentagon throws");
         if (ok) {
@@ -98,7 +98,7 @@ int main() {
         const prs::SimplePolygon P(ring);
         choi::require_general_position(P);
         std::optional<choi::Rectangle> r, fast;
-        if (!no_throw([&] { r = choi::largest_rectangle(P); fast = choi::largest(P, nullptr, 2); }, what)) {
+        if (!no_throw([&] { r = choi::largest_rectangle_full(P); fast = choi::largest(P, nullptr, 2); }, what)) {
             check(false, what + " throws");
             return;
         }
@@ -128,7 +128,7 @@ int main() {
             check(false, "review 3: B3 at top 8 throws");
         // The same ring crashed with a stale foot edge at coincident ray events (a ray from a
         // point outside P).
-        check(no_throw([&] { (void)choi::largest_rectangle(P); (void)choi::largest(P, nullptr, 2); }, "review 3 ring"),
+        check(no_throw([&] { (void)choi::largest_rectangle_full(P); (void)choi::largest(P, nullptr, 2); }, "review 3 ring"),
               "review 3: the solvers throw on the inactive-shape ring");
     }
     // Review 3: a C endpoint where a reflex vertex's edges cut into the rectangle just inside
@@ -174,7 +174,7 @@ int main() {
     // Review 4: the triangle whose F case (2) shot along the foot edge (fixed by #25).
     check(no_throw([] {
               const prs::SimplePolygon P(std::vector<prs::Point>{{0, 0}, {4, -4}, {10, 5}});
-              const auto r = choi::largest_rectangle(P);
+              const auto r = choi::largest_rectangle_full(P);
               const auto f = choi::largest(P, nullptr, 4);
               if (!r || !f || !(r->area == f->area)) throw std::runtime_error("the solvers disagree");
           }, "review 4 triangle"),
@@ -257,7 +257,7 @@ int main() {
         const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
         const choi::AllowCollinearScope allow;
         std::optional<choi::Rectangle> r, f;
-        if (no_throw([&] { r = choi::largest_rectangle(P); f = choi::largest(P, nullptr, 2); }, "issue #3 lattice 26"))
+        if (no_throw([&] { r = choi::largest_rectangle_full(P); f = choi::largest(P, nullptr, 2); }, "issue #3 lattice 26"))
             check(r && f && std::abs(r->area.approx() - 16.68) < 1e-9 && r->area == f->area,
                   "issue #3: lattice 26's largest rectangle is not 16.68 in both solvers");
         else

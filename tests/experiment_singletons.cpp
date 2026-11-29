@@ -104,7 +104,7 @@ int main(int argc, char** argv) {
         const auto by_type = choi::largest_rectangles_by_type(*P);
         for (const char* t : {"A", "F"})
             if (const auto it = by_type.find(t); it != by_type.end() && (!rbest || it->second.area > *rbest)) rbest = it->second.area;
-        const auto full = choi::largest_rectangle(*P);
+        const auto full = choi::largest_rectangle_full(*P);
         const auto fast = choi::largest(*P, nullptr, 2);
         const bool ok = full && fast && rbest && !(full->area < *rbest) && full->area == fast->area;
         singles += here;

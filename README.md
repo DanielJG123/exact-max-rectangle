@@ -87,14 +87,16 @@ Header-only, in namespace `choi` (`include/choi/largest.hpp`):
     r->type;                                         // "A", "B1", ..., "F"
     r->area.approx(); r->angle();                    // doubles, for display
 
-For speed, use the pruned solver, optionally on several threads:
+`largest_rectangle(P)` uses the pruned solver on one thread: it skips work that provably
+cannot beat the best rectangle found so far (spec/08). For several threads:
 
     const auto r = choi::largest(P, nullptr, 4);      // 4 threads; 0: all hardware threads
 
-It returns the same area and type as `largest_rectangle(P)`, for any number of threads; it
-skips work that provably cannot beat the best rectangle found so far (spec/08). On the test
-corpus it takes about 20 s with one thread, against about 50 s for `largest_rectangle`,
-and about 9 s with 6 threads (spec/03 3.22).
+Both return the same rectangle (area, type and corners) for any number of threads, the first
+of every largest rectangle in canonical order. `largest_rectangle_full(P)` gives the same
+rectangle by the full per-type solver, the reference the tests compare with (issue #53). On
+the test corpus the pruned solver takes about 20 s with one thread, against about 50 s for
+the full one, and about 9 s with 6 threads (spec/03 3.22).
 
 When several rectangles have exactly the largest area, `largest_rectangles(P)` (full solver)
 and `largest_all(P, stats, threads)` (pruned) return all of them, each once, in a canonical

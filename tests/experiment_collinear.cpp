@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
         {
             const choi::AllowCollinearScope allow;
             try {
-                const auto r = choi::largest_rectangle(*P);
+                const auto r = choi::largest_rectangle_full(*P);
                 area = r ? r->area.approx() : 0;
                 full = r ? std::to_string(area) + " " + r->type : "none";
             } catch (const std::exception& e) {
