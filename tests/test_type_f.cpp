@@ -313,6 +313,7 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
 }
 
 int main(int argc, char** argv) {
+    long staged_pruned = 0, staged_total = 0;
     check_samples_canonical();
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 8;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // debugging
@@ -393,6 +394,30 @@ int main(int argc, char** argv) {
             }
         check(missing_bc == 0, name + ": " + std::to_string(missing_bc) + " brute-force BCs not found by run()");
         check(!B.best || (gbest && !(*gbest < *B.best)), name + ": run()'s largest area is below the brute force's");
+        // Issue #49: the staged bounds equal the direct ones, and a pruned run with the floor at
+        // the best area keeps every candidate of that area (ties) and finds nothing larger.
+        {
+            choi::TypeF G(R);
+            check(G.staged_bound_mismatches() == 0, name + ": staged bounds differ from area_bound_sq");
+            if (gbest) {
+                choi::TypeF H(R);
+                std::vector<Key> want, have;
+                for (const auto& c : got)
+                    if (!(c.area < *gbest)) want.push_back(canon({c.Z, {c.th.quadrant(), c.th.t}}));
+                for (const auto& c : H.run(nullptr, &*gbest))
+                    if (!(c.area < *gbest)) have.push_back(canon({c.Z, {c.th.quadrant(), c.th.t}}));
+                for (auto* v : {&want, &have}) {
+                    std::sort(v->begin(), v->end(), key_less);
+                    v->erase(std::unique(v->begin(), v->end(), [](const Key& x, const Key& y) { return !key_less(x, y) && !key_less(y, x); }),
+                             v->end());
+                }
+                bool same = want.size() == have.size();
+                for (size_t i = 0; same && i < want.size(); ++i) same = !key_less(want[i], have[i]) && !key_less(have[i], want[i]);
+                check(same, name + ": the pruned run (floor at the best area) loses or adds a best candidate");
+                staged_pruned += H.stats().pruned_distance + H.stats().pruned_triangle + H.stats().pruned_charts;
+                staged_total += H.stats().ds;
+            }
+        }
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "polygons " << polygons << ": brute force " << ds << " DSs (" << feasible_ds << " feasible somewhere), "
@@ -402,6 +427,8 @@ int main(int argc, char** argv) {
     std::cout << "feasibility in run(): " << fchecks << " checks, " << fshots << " shots, " << ffaces
               << " triangles crossed (" << (fshots ? double(ffaces) / double(fshots) : 0.0) << " per shot, at most " << fmax
               << "); cross-checked against the scan at " << all_checks << " checks, " << disagreements << " disagreements\n";
+    std::cout << "staged bounds (issue #49): " << staged_pruned << " of " << staged_total
+              << " DSs dropped before the sort with the floor at the best area\n";
     std::cout << "test_type_f: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

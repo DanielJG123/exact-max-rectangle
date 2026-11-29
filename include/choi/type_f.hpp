@@ -39,6 +39,7 @@
 #include "prs/ray_shooter.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <map>
@@ -374,7 +375,9 @@ class TypeF {
     // above: if given, candidates whose area is below it are dropped before their
     // feasibility is tested (pruned mode, spec/08): the area comparison is filtered and cheap,
     // feasibility is not.
-    std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr, const RealRoot* above = nullptr) const {
+    // charts: the chart bounds (chart_bound_sq) already computed by run(), if any (issue #49).
+    std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr, const RealRoot* above = nullptr,
+                                     const std::array<Rational, 4>* charts = nullptr) const {
         std::vector<FCandidate> out;
         // F1's shape test first: it is a cached rectangle and one evaluation, where feasibility
         // shoots rays; both are exact predicates, so the conjunction is the same (issue #51).
@@ -387,7 +390,8 @@ class TypeF {
         if (above) above_sq = FieldValue::generator(*above) * FieldValue::generator(*above);
         for (int q = 0; q < 4; ++q) {
             // Pruned mode: skip the chart if no rectangle of Z oriented in it can beat *above.
-            if (above_sq && sgn(FieldValue(chart_bound_sq(Z, q)) - *above_sq) < 0) continue;
+            if (above_sq && sgn(FieldValue(charts ? (*charts)[static_cast<size_t>(q)] : chart_bound_sq(Z, q)) - *above_sq) < 0)
+                continue;
             const Frac A = area(Z, q);
             // One evaluation per angle (issue #51): a stationary root can also be a breaking
             // one, and several breaking polynomials can share a root. Each angle's area, its
@@ -452,6 +456,9 @@ class TypeF {
     struct Stats {
         long case1_candidates = 0, case1_events = 0, case2_candidates = 0, case2_events = 0, shots = 0, ds = 0;
         long evaluated = 0, pruned = 0;  // run(stats, lower): DSs evaluated, and skipped by their area bound
+        // Issue #49: of `pruned`, the DSs dropped before the sort by the endpoint-distance bound,
+        // then by the corner-triangle bound, then by the chart bounds (the rest by the loop).
+        long pruned_distance = 0, pruned_triangle = 0, pruned_charts = 0;
         // Feasibility at the candidate orientations: checks, ray shots, triangles crossed by
         // those shots (total and largest), and disagreements with feasible_by_scan (cross-check).
         long feasibility_checks = 0, feasibility_shots = 0, feasibility_faces = 0, feasibility_max_faces = 0,
@@ -560,25 +567,52 @@ class TypeF {
                 for (auto& c : evaluate(Z, stats)) out.push_back(std::move(c));
             return out;
         }
-        // Best first: decreasing bound, so the running best rises early.
-        std::vector<std::pair<Rational, FDS>> order;
-        for (const FDS& Z : found) order.emplace_back(Rational(0), Z);
-        // The bounds use only P's vertices (no cache or counter), so they are computed in
-        // parallel; the sort below is the same either way.
-        parallel_for(order.size(), threads, [&](size_t i, int) { order[i].first = area_bound_sq(order[i].second); });
-        std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        // Best first: decreasing bound, so the running best rises early. The bound is staged
+        // (issue #49): the endpoint-distance bound first, then the corner triangles, then the
+        // charts, each set dropped as soon as one stage puts it strictly below the initial floor
+        // (equal bounds are kept: ties, issue #6). The last stage's value is area_bound_sq, so the
+        // survivors, their bounds and their order are those of computing it for every set, and
+        // so are the sets evaluated. Each worker caches its distance, triangle and extent terms
+        // by edges (sets share edge pairs), and the chart bounds go on to evaluate().
+        const FieldValue lower_sq = FieldValue::generator(*lower) * FieldValue::generator(*lower);
+        std::vector<Bounded> order;
+        order.reserve(found.size());
+        for (const FDS& Z : found) order.push_back({Rational(0), Z, {}, 0});
+        found.clear();  // release the DS tree before allocating per-worker caches
+        {
+            std::vector<BoundCache> caches(static_cast<size_t>(std::max(1, threads)));
+            parallel_for(order.size(), threads,
+                         [&](size_t i, int w) { stage_bounds(order[i], lower_sq, caches[static_cast<size_t>(w)]); });
+        }  // release per-worker staging caches before compaction, sorting and evaluation
+        size_t keep = 0;
+        for (size_t i = 0; i < order.size(); ++i) {
+            if (order[i].dropped == 0) {
+                if (keep != i) order[keep] = std::move(order[i]);
+                ++keep;
+            } else {
+                (order[i].dropped == 1 ? stats_.pruned_distance
+                 : order[i].dropped == 2 ? stats_.pruned_triangle
+                                         : stats_.pruned_charts) += 1;
+            }
+        }
+        const long dropped = static_cast<long>(order.size() - keep);
+        stats_.pruned += dropped;
+        order.resize(keep);
+        order.shrink_to_fit();
+        std::stable_sort(order.begin(), order.end(), [](const Bounded& a, const Bounded& b) { return a.bound > b.bound; });
         if (threads > 1) return run_parallel(order, *lower, threads);
         RealRoot best = *lower;
-        FieldValue best_sq = FieldValue::generator(best) * FieldValue::generator(best);
+        FieldValue best_sq = lower_sq;
         long evaluated_here = 0;  // this run's (stats_ accumulates over runs; review 4)
-        for (const auto& [bound, Z] : order) {
+        for (const auto& [bound, Z, charts, unused] : order) {
+            (void)unused;
             if (sgn(FieldValue(bound) - best_sq) < 0) {  // sorted: every later bound is smaller too
                 stats_.pruned += static_cast<long>(order.size()) - evaluated_here;
                 break;
             }
             ++stats_.evaluated;
             ++evaluated_here;
-            for (auto& c : evaluate(Z, stats, &best)) {
+            for (auto& c : evaluate(Z, stats, &best, &charts)) {
                 if (c.area > best) {
                     best = c.area;
                     best_sq = FieldValue::generator(best) * FieldValue::generator(best);
@@ -761,6 +795,117 @@ class TypeF {
     }
 
    public:
+    // A DS with its bound (squared area) and its chart bounds, as run() stages them (issue #49).
+    // dropped: 0 if it survives, else the stage that put it below the floor (1 distance, 2
+    // triangle, 3 charts).
+    struct Bounded {
+        Rational bound;
+        FDS Z;
+        std::array<Rational, 4> charts;
+        int dropped;
+    };
+    // A worker's cache of the bound terms, by edges: they depend on P's vertices only, and many
+    // DSs share their edge pairs (issue #49).
+    struct BoundCache {
+        std::map<std::pair<int, int>, Rational> far;
+        std::map<std::tuple<int, int, int>, Rational> tri, extent;
+    };
+    // The largest squared distance between points of edges e and f (at endpoints).
+    Rational far_sq(int e, int f, BoundCache* c = nullptr) const {
+        if (e > f) std::swap(e, f);
+        if (c)
+            if (const auto it = c->far.find({e, f}); it != c->far.end()) return it->second;
+        Rational m = 0;
+        for (int a : {e, P_.next(e)})
+            for (int b : {f, P_.next(f)}) {
+                const prs::Point &A = P_.vertex(a), &B = P_.vertex(b);
+                const Rational d = (A.x - B.x) * (A.x - B.x) + (A.y - B.y) * (A.y - B.y);
+                if (d > m) m = d;
+            }
+        if (c) c->far.emplace(std::make_pair(e, f), m);
+        return m;
+    }
+    // With corner c between corners a and b (c the right angle), the area is |cross(a - c,
+    // b - c)|: affine in each corner along its edge, so its absolute value is largest at
+    // endpoints of the three edges. Symmetric in ea and eb.
+    Rational tri_sq(int ec, int ea, int eb, BoundCache* cache = nullptr) const {
+        if (ea > eb) std::swap(ea, eb);
+        if (cache)
+            if (const auto it = cache->tri.find({ec, ea, eb}); it != cache->tri.end()) return it->second;
+        Rational m = 0;
+        for (int c : {ec, P_.next(ec)})
+            for (int a : {ea, P_.next(ea)})
+                for (int b : {eb, P_.next(eb)}) {
+                    const prs::Point &C = P_.vertex(c), &A = P_.vertex(a), &B = P_.vertex(b);
+                    const Rational x = (A.x - C.x) * (B.y - C.y) - (A.y - C.y) * (B.x - C.x);
+                    if (x * x > m) m = x * x;
+                }
+        if (cache) {
+            if (cache->tri.size() >= 4096) cache->tri.clear();
+            cache->tri.emplace(std::make_tuple(ec, ea, eb), m);
+        }
+        return m;
+    }
+    // Largest squared positive extent of (points of f) - (points of e) along the axis
+    // directions from k to k + 1 quarter turns, or -1 if never positive.
+    Rational extent_sq(int e, int f, int k, BoundCache* cache = nullptr) const {
+        static const int ax[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};  // u at q pi / 2, ...
+        k = ((k % 4) + 4) % 4;
+        if (cache)
+            if (const auto it = cache->extent.find({e, f, k}); it != cache->extent.end()) return it->second;
+        const int* u0 = ax[k];
+        const int* u1 = ax[(k + 1) % 4];
+        Rational m = -1;
+        for (int a : {e, P_.next(e)})
+            for (int b : {f, P_.next(f)}) {
+                const prs::Point &A = P_.vertex(a), &B = P_.vertex(b);
+                const Rational dx = B.x - A.x, dy = B.y - A.y;
+                const Rational p0 = dx * u0[0] + dy * u0[1], p1 = dx * u1[0] + dy * u1[1];
+                Rational v;  // squared largest positive projection, or -1
+                if (p0 >= 0 && p1 >= 0) v = dx * dx + dy * dy;
+                else if (p0 > 0 || p1 > 0) v = p0 > p1 ? p0 * p0 : p1 * p1;
+                else v = -1;
+                if (v > m) m = v;
+            }
+        if (cache) cache->extent.emplace(std::make_tuple(e, f, k), m);
+        return m;
+    }
+    // The staged bound of one DS (see run()): stops at the first stage strictly below floor_sq.
+    void stage_bounds(Bounded& b, const FieldValue& floor_sq, BoundCache& cache) const {
+        const FDS& Z = b.Z;
+        auto below = [&](const Rational& x) { return sgn(FieldValue(x) - floor_sq) < 0; };
+        Rational w = far_sq(Z.e1, Z.e2, &cache), h = far_sq(Z.e1, Z.el, &cache);
+        if (Z.f2()) {
+            w = std::min(w, far_sq(Z.el, Z.er, &cache));
+            h = std::min(h, far_sq(Z.e2, Z.er, &cache));
+        }
+        Rational bound = w * h;
+        if (below(bound)) {
+            b.dropped = 1;
+            return;
+        }
+        bound = std::min(bound, tri_sq(Z.e1, Z.e2, Z.el, &cache));
+        if (Z.f2()) {
+            bound = std::min(bound, tri_sq(Z.e2, Z.e1, Z.er, &cache));
+            bound = std::min(bound, tri_sq(Z.er, Z.e2, Z.el, &cache));
+            bound = std::min(bound, tri_sq(Z.el, Z.er, Z.e1, &cache));
+        }
+        if (below(bound)) {
+            b.dropped = 2;
+            return;
+        }
+        Rational charts = 0;
+        for (int q = 0; q < 4; ++q) {
+            b.charts[static_cast<size_t>(q)] = chart_bound_sq(Z, q, &cache);
+            charts = std::max(charts, b.charts[static_cast<size_t>(q)]);
+        }
+        bound = std::min(bound, charts);
+        if (below(bound)) {
+            b.dropped = 3;
+            return;
+        }
+        b.bound = bound;
+    }
     // An upper bound on the squared area of every rectangle of Z oriented in chart q, theta in
     // [q pi/2, (q + 1) pi/2], in rationals; 0 if no such rectangle has a positive width and
     // height. The width is (TR - TL) . u(theta) and the height (TL - BL) . v(theta), with u, v
@@ -769,31 +914,11 @@ class TypeF {
     // u is an axis vector); and over the corners' edges the largest value is at endpoints.
     // F2 also bounds the width by the bottom side (BR - BL) and the height by the right side
     // (TR - BR).
-    Rational chart_bound_sq(const FDS& Z, int q) const {
-        static const int ax[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};  // u at q pi / 2, ...
-        // Largest squared positive extent of (points of f) - (points of e) along the axis
-        // directions from k to k + 1 quarter turns, or -1 if never positive.
-        auto extent_sq = [&](int e, int f, int k) {
-            const int* u0 = ax[((k % 4) + 4) % 4];
-            const int* u1 = ax[((k + 1) % 4 + 4) % 4];
-            Rational m = -1;
-            for (int a : {e, P_.next(e)})
-                for (int b : {f, P_.next(f)}) {
-                    const prs::Point &A = P_.vertex(a), &B = P_.vertex(b);
-                    const Rational dx = B.x - A.x, dy = B.y - A.y;
-                    const Rational p0 = dx * u0[0] + dy * u0[1], p1 = dx * u1[0] + dy * u1[1];
-                    Rational v;  // squared largest positive projection, or -1
-                    if (p0 >= 0 && p1 >= 0) v = dx * dx + dy * dy;
-                    else if (p0 > 0 || p1 > 0) v = p0 > p1 ? p0 * p0 : p1 * p1;
-                    else v = -1;
-                    if (v > m) m = v;
-                }
-            return m;
-        };
-        Rational w = extent_sq(Z.e1, Z.e2, q), h = extent_sq(Z.el, Z.e1, q + 1);  // TR - TL along u; TL - BL along v
+    Rational chart_bound_sq(const FDS& Z, int q, BoundCache* cache = nullptr) const {
+        Rational w = extent_sq(Z.e1, Z.e2, q, cache), h = extent_sq(Z.el, Z.e1, q + 1, cache);  // TR - TL along u; TL - BL along v
         if (Z.f2()) {
-            w = std::min(w, extent_sq(Z.el, Z.er, q));      // BR - BL along u
-            h = std::min(h, extent_sq(Z.er, Z.e2, q + 1));  // TR - BR along v
+            w = std::min(w, extent_sq(Z.el, Z.er, q, cache));      // BR - BL along u
+            h = std::min(h, extent_sq(Z.er, Z.e2, q + 1, cache));  // TR - BR along v
         }
         if (w < 0 || h < 0) return 0;
         return w * h;
@@ -803,35 +928,11 @@ class TypeF {
     // largest distance between points of e1 and e2, which is attained at endpoints. Likewise
     // the height and e1, el; for F2 also the bottom side (el, er) and the right side (e2, er).
     Rational area_bound_sq(const FDS& Z) const {
-        auto far_sq = [&](int e, int f) {
-            Rational m = 0;
-            for (int a : {e, P_.next(e)})
-                for (int b : {f, P_.next(f)}) {
-                    const prs::Point &A = P_.vertex(a), &B = P_.vertex(b);
-                    const Rational d = (A.x - B.x) * (A.x - B.x) + (A.y - B.y) * (A.y - B.y);
-                    if (d > m) m = d;
-                }
-            return m;
-        };
         Rational w = far_sq(Z.e1, Z.e2), h = far_sq(Z.e1, Z.el);
         if (Z.f2()) {
             w = std::min(w, far_sq(Z.el, Z.er));
             h = std::min(h, far_sq(Z.e2, Z.er));
         }
-        // Tighter: with corner c between corners a and b (c the right angle), the area is
-        // |cross(a - c, b - c)|. That is affine in each corner along its edge, so its
-        // absolute value is largest at endpoints of the three edges.
-        auto tri_sq = [&](int ec, int ea, int eb) {
-            Rational m = 0;
-            for (int c : {ec, P_.next(ec)})
-                for (int a : {ea, P_.next(ea)})
-                    for (int b : {eb, P_.next(eb)}) {
-                        const prs::Point &C = P_.vertex(c), &A = P_.vertex(a), &B = P_.vertex(b);
-                        const Rational x = (A.x - C.x) * (B.y - C.y) - (A.y - C.y) * (B.x - C.x);
-                        if (x * x > m) m = x * x;
-                    }
-            return m;
-        };
         Rational bound = w * h;
         bound = std::min(bound, tri_sq(Z.e1, Z.e2, Z.el));  // top-left corner between TR and BL
         if (Z.f2()) {
@@ -845,6 +946,22 @@ class TypeF {
         return std::min(bound, charts);
     }
     const Stats& stats() const { return stats_; }
+    // Tests (issue #49): the number of DSs whose staged bound (floor 0, so nothing is dropped)
+    // or chart bounds differ from area_bound_sq and chart_bound_sq computed without caches.
+    long staged_bound_mismatches() {
+        const std::set<FDS> found = generate();
+        BoundCache cache;
+        const FieldValue zero(0);
+        long bad = 0;
+        for (const FDS& Z : found) {
+            Bounded b{Rational(0), Z, {}, 0};
+            stage_bounds(b, zero, cache);
+            bool same = b.dropped == 0 && b.bound == area_bound_sq(Z);
+            for (int q = 0; q < 4; ++q) same = same && b.charts[static_cast<size_t>(q)] == chart_bound_sq(Z, q);
+            bad += !same;
+        }
+        return bad;
+    }
     // Experiment: also take the DSs just after each event (CHOI_F_BOTH_SIDES=1).
     static std::vector<bool> sides() {
         static const bool both = std::getenv("CHOI_F_BOTH_SIDES") != nullptr;
@@ -875,8 +992,7 @@ class TypeF {
     }
     // The best-first loop of run() on several threads. Item i is order[i]; its candidates are
     // stored under i and concatenated in order, so the result's order is the serial loop's.
-    std::vector<FCandidate> run_parallel(const std::vector<std::pair<Rational, FDS>>& order, const RealRoot& lower,
-                                         int threads) {
+    std::vector<FCandidate> run_parallel(const std::vector<Bounded>& order, const RealRoot& lower, int threads) {
         Incumbent incumbent;
         incumbent.offer(lower);
         const int t = std::max(1, threads);
@@ -895,11 +1011,11 @@ class TypeF {
             const unsigned before = v.seen;
             incumbent.refresh(v.best, v.seen);
             if (!v.best_sq || v.seen != before) v.best_sq = FieldValue::generator(*v.best) * FieldValue::generator(*v.best);
-            const auto& [bound, Z] = order[i];
-            if (sgn(FieldValue(bound) - *v.best_sq) < 0) return;  // as the serial loop's stop
+            const Bounded& b = order[i];
+            if (sgn(FieldValue(b.bound) - *v.best_sq) < 0) return;  // as the serial loop's stop
             evaluated[i] = 1;
             const RealRoot above = *v.best;
-            found[i] = evaluate(Z, nullptr, &above);
+            found[i] = evaluate(b.Z, nullptr, &above, &b.charts);
             for (const auto& c : found[i])
                 if (c.area > *v.best) incumbent.offer(c.area);
         });
