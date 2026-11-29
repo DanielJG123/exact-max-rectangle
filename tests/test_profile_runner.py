@@ -763,8 +763,15 @@ class TestProfileRunner(unittest.TestCase):
         self.assertNotIn("inputs.run_checks ||", wf)
         self.assertNotIn("inputs.include_assembly_counters ||", wf)
         self.assertIn("workflow_dispatch:", wf)
+        self.assertIn("workflow_call:", wf)
         self.assertIn("release:", wf)
         self.assertNotIn("pull_request:", wf)
+        # Ensure release.yml explicitly invokes profile.yml's public smoke baseline after publish
+        rel = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("profile-release-smoke:", rel)
+        self.assertIn("needs: [prepare, publish-github-release]", rel)
+        self.assertIn("uses: ./.github/workflows/profile.yml", rel)
+        self.assertIn("workload: general-smoke", rel)
 
 
 if __name__ == "__main__":

@@ -312,11 +312,13 @@ fixture, base against head, and per type for the full solver; the raw CSVs are t
 
 For repeatable corpus timings, stage breakdowns, F-pruning counters, thread scaling, and
 size-scaling exponents (issue #10), run **Actions → Profile → Run workflow**
-(`.github/workflows/profile.yml`, also triggered automatically when a GitHub Release is
-published; separate from PR and push CI). It streams a live progress
-bar with ETA and heartbeats, publishes a Markdown summary, and uploads raw repeats and
-CSVs as artifacts. See [docs/profiling-workflow.md](docs/profiling-workflow.md) for inputs,
-local reproduction via `tools/profile_runner.py`, and private dissertation corpus guidance.
+(`.github/workflows/profile.yml`, separate from PR and push CI). Automated tag releases in
+`.github/workflows/release.yml` also invoke its public `general-smoke` baseline via
+`workflow_call` after publishing the GitHub Release (larger and dissertation runs remain
+manual). It streams a live progress bar with ETA and heartbeats, publishes a Markdown
+summary, and uploads raw repeats and CSVs as artifacts. See
+[docs/profiling-workflow.md](docs/profiling-workflow.md) for inputs, local reproduction via
+`tools/profile_runner.py`, and private dissertation corpus guidance.
 
 ## Deviations from the paper
 

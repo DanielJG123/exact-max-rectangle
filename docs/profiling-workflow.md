@@ -2,8 +2,13 @@
 
 The `.github/workflows/profile.yml` workflow collects repeatable solver timings,
 `LargestStats` stage breakdowns, per-type timings, F-pruning counters, scaling
-exponents, and assembly operation counters via manual `workflow_dispatch` or
-automatically when a GitHub Release is published (`release: [published]`).
+exponents, and assembly operation counters via manual `workflow_dispatch`.
+On releases, the public `general-smoke` baseline also runs automatically:
+`.github/workflows/release.yml` invokes `profile.yml` via `workflow_call`
+(`profile-release-smoke`) after `publish-github-release` succeeds (since GitHub
+does not fire `release.published` for releases published with `github.token`),
+and maintainer-published UI releases trigger `release: [published]` directly.
+Larger stress/scaling workloads and dissertation runs stay strictly manual.
 It stays separate from PR and push CI.
 
 ## Launching from GitHub Actions
