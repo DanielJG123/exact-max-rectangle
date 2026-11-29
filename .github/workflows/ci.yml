@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -17,6 +18,15 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Record tested revision
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          echo "Event: $GITHUB_EVENT_NAME"
+          echo "Tested checkout: $(git rev-parse HEAD)"
+          if [ -n "$PR_HEAD_SHA" ]; then
+            echo "PR head: $PR_HEAD_SHA"
+          fi
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
@@ -46,6 +56,33 @@ jobs:
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/choi-relocated;$RUNNER_TEMP/prs-install;$(brew --prefix 2>/dev/null || echo /usr)"
           cmake --build "$RUNNER_TEMP/choi-consumer" -j1
           ctest --test-dir "$RUNNER_TEMP/choi-consumer" --output-on-failure --no-tests=error
+      - name: Upload CTest logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-logs-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            build/Testing/Temporary/LastTest.log
+            build/Testing/Temporary/LastTestsFailed.log
+            ${{ runner.temp }}/choi-consumer/Testing/Temporary/LastTest.log
+            ${{ runner.temp }}/choi-consumer/Testing/Temporary/LastTestsFailed.log
+
+  full-ctest-suite:
+    # Keep the required PR check distinct from push and manual checks.
+    name: ${{ github.event_name == 'pull_request' && 'Full CTest suite' || 'CTest suite result' }}
+    needs: test
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a successful test matrix
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          if [ "$TEST_RESULT" != success ]; then
+            echo "::error::The test matrix finished with result $TEST_RESULT"
+            exit 1
+          fi
 
   # Windows smoke (issue #78): the MinGW toolchain and its runtime DLLs stay first on PATH
   # because every step runs in the MSYS2 UCRT64 shell. A small representative subset of the
@@ -55,20 +92,21 @@ jobs:
   # Local reproduction, in an MSYS2 UCRT64 shell from the repository root:
   #   pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja \
   #       mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-mpfr mingw-w64-ucrt-x86_64-flint
+  #   prefix="$(cygpath -m "$MINGW_PREFIX")"
   #   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON \
-  #       -DCMAKE_PREFIX_PATH="C:/msys64/ucrt64"
+  #       -DCMAKE_PREFIX_PATH="$prefix"
   #   cmake --build build -j1 --target test_algebraic test_general_position test_area_bounds \
   #       test_staircase test_order_labels test_type_a
   #   ctest --test-dir build --no-tests=error \
   #       -R "^(test_algebraic|test_general_position|test_area_bounds|test_staircase|test_order_labels|test_type_a)$" \
   #       --output-on-failure
   #   cmake -S build/_deps/prs-src -B prs-build -G Ninja -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
-  #       -DCMAKE_PREFIX_PATH="C:/msys64/ucrt64"
+  #       -DCMAKE_PREFIX_PATH="$prefix"
   #   cmake --install prs-build --prefix prs-install
   #   cmake --install build --prefix choi-install && mv choi-install choi-relocated
-  #   ROOT="$(pwd -W)"
+  #   ROOT="$(pwd -W)"  # $prefix as above
   #   cmake -S tests/package_consumer -B choi-consumer -G Ninja \
-  #       -DCMAKE_PREFIX_PATH="$ROOT/choi-relocated;$ROOT/prs-install;C:/msys64/ucrt64"
+  #       -DCMAKE_PREFIX_PATH="$ROOT/choi-relocated;$ROOT/prs-install;$prefix"
   #   cmake --build choi-consumer -j1
   #   ctest --test-dir choi-consumer --no-tests=error --output-on-failure
   windows-smoke:
@@ -91,7 +129,9 @@ jobs:
             mingw-w64-ucrt-x86_64-mpfr
             mingw-w64-ucrt-x86_64-flint
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH="C:/msys64/ucrt64"
+        run: |
+          prefix="$(cygpath -m "$MINGW_PREFIX")"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH="$prefix"
       - name: Build smoke tests
         run: cmake --build build -j1 --target test_algebraic test_general_position test_area_bounds test_staircase test_order_labels test_type_a
       - name: Test smoke
@@ -102,12 +142,13 @@ jobs:
           # (this also tests exactly the pinned version). Native CMake wants Windows-style
           # absolute prefixes, so use the workspace path from pwd -W.
           ROOT="$(pwd -W)"
+          prefix="$(cygpath -m "$MINGW_PREFIX")"
           cmake -S build/_deps/prs-src -B prs-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF -DCMAKE_PREFIX_PATH="C:/msys64/ucrt64"
+            -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF -DCMAKE_PREFIX_PATH="$prefix"
           cmake --install prs-build --prefix prs-install
           cmake --install build --prefix choi-install
           mv choi-install choi-relocated
           cmake -S tests/package_consumer -B choi-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$ROOT/choi-relocated;$ROOT/prs-install;C:/msys64/ucrt64"
+            -DCMAKE_PREFIX_PATH="$ROOT/choi-relocated;$ROOT/prs-install;$prefix"
           cmake --build choi-consumer -j1
           ctest --test-dir choi-consumer --no-tests=error --output-on-failure
