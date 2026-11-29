@@ -11,6 +11,7 @@
 // Output: one line per polygon; a summary of the failures by message.
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
+#include "choi/maintained_staircase.hpp"
 #include "polygons.hpp"
 
 #include <cmath>
@@ -62,6 +63,43 @@ static std::vector<Point> perturbed(const std::vector<Point>& ring, double eps, 
     return out;
 }
 
+// The staircase layer on collinear input: for every reflex u, the maintained staircase must
+// equal the one built exactly at a rational orientation inside every gap between its events.
+// Returns (gaps checked, gaps wrong); a rotation that throws counts as one wrong gap.
+static std::pair<long, long> check_staircases(const prs::SimplePolygon& P) {
+    const choi::EventMap M(P);
+    long checked = 0, wrong = 0;
+    for (int u = 0; u < P.size(); ++u) {
+        if (!P.is_reflex(u)) continue;
+        try {
+            choi::MaintainedStaircase S(M, u);
+            choi::Angle prev = S.start();
+            for (;;) {
+                const auto nx = S.peek();
+                const choi::Angle until = nx ? *nx : S.end();
+                if (prev < until) {
+                    const choi::Angle s = choi::angle_between(prev, until);
+                    if (s.t.is_rational()) {
+                        const auto R = choi::staircase(P, M.V(u), u, s.quadrant(), s.t.rational_value());
+                        const auto mine = S.steps();
+                        bool same = mine.size() == R.steps.size();
+                        for (size_t i = 0; same && i < mine.size(); ++i)
+                            same = mine[i].a == R.steps[i].a && mine[i].b == R.steps[i].b && mine[i].oblique == R.steps[i].oblique;
+                        ++checked;
+                        wrong += !same;
+                    }
+                }
+                if (!nx) break;
+                prev = until;
+                while (S.peek() && *S.peek() == until) S.process_next();
+            }
+        } catch (const std::exception&) {
+            ++wrong;
+        }
+    }
+    return {checked, wrong};
+}
+
 int main(int argc, char** argv) {
     const int generated = argc > 1 ? std::atoi(argv[1]) : 8;
     const unsigned seed = argc > 2 ? static_cast<unsigned>(std::atoi(argv[2])) : 1;
@@ -82,7 +120,8 @@ int main(int argc, char** argv) {
         }
     }
     std::map<std::string, int> failures;
-    int answered = 0, consistent = 0;
+    int tested = 0, consistent = 0, answered_full = 0, answered_fast = 0, agree_full = 0, agree_fast = 0, solvers_equal = 0;
+    long staircase_gaps = 0, staircase_wrong = 0;
     for (const auto& [name, ring0] : corpus) {
         const auto ring = choi::without_straight_angles(ring0);
         std::optional<prs::SimplePolygon> P;
@@ -92,6 +131,7 @@ int main(int argc, char** argv) {
             std::cout << name << ": not a simple polygon (" << e.what() << ")\n";
             continue;
         }
+        ++tested;
         // The perturbation limit.
         double lo = 1e300, hi = -1e300;
         for (double eps : {1e-3, 1e-5, 1e-7})
@@ -104,39 +144,63 @@ int main(int argc, char** argv) {
                 } catch (const std::exception&) {
                 }
             }
-        std::string full, fast;
-        double area = -1;
-        {
+        // Each solver separately (issue #60): its answer, and its agreement with the limit. Both
+        // must answer, agree with the limit, and agree with each other exactly.
+        struct Outcome {
+            std::string text;
+            std::optional<choi::RealRoot> area;
+            bool answered = false;
+        };
+        auto run = [&](auto solve) {
+            Outcome o;
             const choi::AllowCollinearScope allow;
             try {
-                const auto r = choi::largest_rectangle(*P);
-                area = r ? r->area.approx() : 0;
-                full = r ? std::to_string(area) + " " + r->type : "none";
+                const auto r = solve();
+                if (r) {
+                    o.area = r->area;
+                    o.answered = true;
+                    o.text = std::to_string(r->area.approx()) + " " + r->type;
+                } else {
+                    o.text = "NO RECTANGLE";
+                }
             } catch (const std::exception& e) {
-                full = std::string("THROWS ") + e.what();
+                o.text = std::string("THROWS ") + e.what();
                 ++failures[e.what()];
             }
-            try {
-                const auto r = choi::largest(*P, nullptr, 4);
-                fast = r ? std::to_string(r->area.approx()) + " " + r->type : "none";
-            } catch (const std::exception& e) {
-                fast = std::string("THROWS ") + e.what();
-                ++failures[e.what()];
-            }
-        }
-        const bool ok = area >= 0 && lo <= hi && std::abs(area - lo) <= 1e-4 * std::max(1.0, area) &&
-                        std::abs(area - hi) <= 1e-4 * std::max(1.0, area);
-        answered += area >= 0;
+            return o;
+        };
+        const Outcome full = run([&] { return choi::largest_rectangle(*P); });
+        const Outcome fast = run([&] { return choi::largest(*P, nullptr, 4); });
+        auto agrees = [&](const Outcome& o) {
+            if (!o.answered || !(lo <= hi)) return false;
+            const double a = o.area->approx();
+            return std::abs(a - lo) <= 1e-4 * std::max(1.0, a) && std::abs(a - hi) <= 1e-4 * std::max(1.0, a);
+        };
+        const auto [gaps, bad_gaps] = check_staircases(*P);
+        staircase_gaps += gaps;
+        staircase_wrong += bad_gaps;
+        const bool same = full.answered && fast.answered && *full.area == *fast.area;
+        const bool ok = agrees(full) && agrees(fast) && same;
+        answered_full += full.answered;
+        answered_fast += fast.answered;
+        agree_full += agrees(full);
+        agree_fast += agrees(fast);
+        solvers_equal += same;
         consistent += ok;
-        std::cout << name << " (n " << P->size() << "): full " << full << "; pruned " << fast << "; perturbed [" << lo << ", "
-                  << hi << "]" << (area >= 0 ? (ok ? " consistent" : " INCONSISTENT") : "") << std::endl;
-        if (area >= 0 && !ok) {
+        const double area = full.answered ? full.area->approx() : -1;
+        std::cout << name << " (n " << P->size() << "): full " << full.text << "; pruned " << fast.text << "; perturbed [" << lo << ", "
+                  << hi << "]" << (ok ? " consistent" : " INCONSISTENT") << (full.answered && fast.answered && !same ? " (solvers differ)" : "")
+                  << "; staircases " << gaps - bad_gaps << "/" << gaps << (bad_gaps ? " WRONG" : "") << std::endl;
+        if (!ok) {
             std::cout << "  ring:";
             for (const auto& p : ring) std::cout << " (" << p.x << ", " << p.y << ")";
             std::cout << std::endl;
         }
     }
-    std::cout << "experiment_collinear: " << corpus.size() << " polygons, " << answered << " answered, " << consistent
-              << " consistent with the perturbation limit\n";
+    std::cout << "experiment_collinear: " << tested << " polygons; full solver answered " << answered_full << ", agrees with the limit "
+              << agree_full << "; pruned answered " << answered_fast << ", agrees " << agree_fast << "; equal exactly " << solvers_equal
+              << "; consistent (both agree and are equal) " << consistent << "; staircase gaps " << staircase_gaps << ", wrong "
+              << staircase_wrong << "\n";
     for (const auto& [what, k] : failures) std::cout << "  " << k << " x " << what << "\n";
+    return consistent == tested && staircase_wrong == 0 ? 0 : 1;
 }

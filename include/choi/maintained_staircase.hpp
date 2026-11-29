@@ -34,6 +34,7 @@
 #pragma once
 
 #include "choi/event_map.hpp"
+#include "choi/general_position.hpp"
 #include "choi/infinitesimal.hpp"
 #include "choi/order_labels.hpp"
 #include "choi/staircase.hpp"
@@ -71,6 +72,7 @@ class MaintainedStaircase {
         long hinge_ray_outside = 0;  // a hinge query whose ray leaves P at once (coincident events only)
         long coincident = 0;         // candidates popped at the orientation of a change already made
         long rebuilt = 0;            // staircases rebuilt at degenerate ray events (issue #3; 0 in general position)
+        long recovered = 0;          // of which after a handler's check failed (issue #3; collinear input only)
     };
 
     // The orientations (start, end) over which S_theta(u) is defined.
@@ -95,6 +97,7 @@ class MaintainedStaircase {
         }
         if (until && *until < end_) end_ = *until;
         now_ = start_;
+        collinear_input_ = collinear_triple(P_).has_value();  // issue #3: O(n^2 log n), once
         // Initial staircase, just after the start (Lemma 12: "initially we construct S(u)").
         const auto S0 = staircase(P_, M_.V(u_), u_, start_.quadrant(), Infinitesimal::after(start_.t.rational_value()));
         le_ = S0.left_edge;
@@ -153,6 +156,7 @@ class MaintainedStaircase {
         if (!peek()) return false;
         const QEntry e = *Q_.begin();
         Q_.erase(Q_.begin());
+        if (!(e.c.th == now_)) applied_here_ = 0;
         same_angle_ = e.c.th == now_ ? same_angle_ + 1 : 0;
         if (same_angle_ > 50 + 10 * n_) unexpected("candidates at one orientation do not settle");
         now_ = e.c.th;
@@ -173,9 +177,29 @@ class MaintainedStaircase {
                 schedule_ray(e.c.src, &e.c);
             }
         } catch (const std::domain_error& err) {
-            unexpected(std::string(src_name(e.c.src)) + " event: " + err.what());
+            if (!collinear_input_) unexpected(std::string(src_name(e.c.src)) + " event: " + err.what());
+            changed = recover(e);
+        } catch (const std::logic_error&) {
+            // Collinear input (issue #3): a handler's check that general position guarantees
+            // failed. The staircase is rebuilt exactly just after now instead. The checks fire
+            // before a handler changes anything, so the tree is still consistent.
+            if (!collinear_input_) throw;
+            changed = recover(e);
         }
         (changed ? stats_.accepted : stats_.rejected)[e.c.src]++;
+        // Coincident changes (issue #3, spec/03 3.36): after the last candidate at an orientation
+        // where two or more events changed the staircase, it is rebuilt exactly for the gap that
+        // follows. The handlers' rules assume coincident changes are independent; a merge and a
+        // ray event at one angle broke that in general position (a lattice polygon), and
+        // collinear vertices break it more often. On collinear input every orientation with two
+        // or more candidates is rebuilt. Single events keep the local rules.
+        if (changed) ++applied_here_;
+        const bool group_ends = !(peek() && *peek() == now_);
+        const bool coincident = applied_here_ >= 2 || (collinear_input_ && same_angle_ > 0);
+        if (group_ends && coincident && !(has_rebuilt_ && rebuilt_at_ == now_)) {
+            rebuild_after_now();
+            changed = true;
+        }
         if (trace()) {
             std::cerr << "  u " << u_ << " @" << now_.approx() << " " << src_name(e.c.src) << " #" << e.c.idx
                       << (changed ? " applied:" : " dropped:");
@@ -737,6 +761,13 @@ class MaintainedStaircase {
     }
 
     bool handle_ray_event(const Cand& c) {
+        // A ray from u through q and another vertex at once (u, q and that vertex collinear,
+        // issue #3): the local rules assume one vertex per ray and can leave a wrong staircase
+        // without failing a check, so the staircase is rebuilt just after the event instead.
+        {
+            const int qv = (c.src == RayEta ? M_.met_leftward(u_) : M_.met_downward(u_))[static_cast<size_t>(c.idx)].v;
+            if (collinear_with_u(qv)) return rebuild_after_now();
+        }
         if (c.src == RayEta) {
             const int q = M_.met_leftward(u_)[static_cast<size_t>(c.idx)].v;
             Node* x = first_node();
@@ -807,13 +838,53 @@ class MaintainedStaircase {
     // from scratch, as the constructor does at the start: the infinitesimal after the
     // event's (rational) angle resolves the coincidence. O(n), at such events only. The other
     // ray candidates at this angle are then skipped (the rebuilt staircase includes them).
+    // After a handler's check failed on collinear input: rebuild, and keep the ray queue going.
+    template <class Entry>
+    bool recover(const Entry& e) {
+        ++stats_.recovered;
+        rebuild_after_now();
+        if (!e.owner) schedule_ray(e.c.src, &e.c);
+        return true;
+    }
+    // The first queued candidate strictly after now, if before the end.
+    std::optional<Angle> peek_after_now() const {
+        for (auto it = Q_.begin(); it != Q_.end(); ++it)
+            if (now_ < it->c.th) return it->c.th < end_ ? std::optional<Angle>(it->c.th) : std::nullopt;
+        return std::nullopt;
+    }
+    // Whether another vertex lies on the line through u and q (exact; O(n), cached per q).
+    bool collinear_with_u(int q) const {
+        if (collinear_.empty()) collinear_.assign(static_cast<size_t>(n_), -1);
+        char& c = collinear_[static_cast<size_t>(q)];
+        if (c < 0) {
+            c = 0;
+            for (int w = 0; w < n_ && !c; ++w)
+                if (w != u_ && w != q && prs::orient(P_.vertex(u_), P_.vertex(q), P_.vertex(w)) == 0) c = 1;
+        }
+        return c == 1;
+    }
+    // The staircase is constant on the open gap after now (up to the next queued candidate), so
+    // it is built exactly at a rational orientation inside that gap; this also works when now
+    // is irrational.
     bool rebuild_after_now() {
-        if (!now_.t.is_rational()) unexpected("a degenerate ray event at an irrational angle");
-        const auto S = staircase(P_, M_.V(u_), u_, now_.quadrant(), Infinitesimal::after(now_.t.rational_value()));
-        le_ = S.left_edge;
-        de_ = S.down_edge;
+        const auto nx = peek_after_now();
+        const Angle until = nx ? *nx : end_;
+        if (!(now_ < until)) return true;  // the rotation ends here: no gap to rebuild for
+        // Just after now: exactly, by an infinitesimal after a rational now (no event can lie
+        // in between); for an irrational now, at a rational inside the gap up to the next
+        // queued candidate.
+        const Angle s = angle_between(now_, until);
+        if (!now_.t.is_rational() && !s.t.is_rational()) unexpected("no rational orientation after a degenerate event");
         std::vector<Step> fresh;
-        for (const auto& st : S.steps) fresh.push_back({st.a, st.b, st.oblique});
+        auto take = [&](const auto& S) {
+            le_ = S.left_edge;
+            de_ = S.down_edge;
+            for (const auto& st : S.steps) fresh.push_back({st.a, st.b, st.oblique});
+        };
+        if (now_.t.is_rational())
+            take(staircase(P_, M_.V(u_), u_, now_.quadrant(), Infinitesimal::after(now_.t.rational_value())));
+        else
+            take(staircase(P_, M_.V(u_), u_, s.quadrant(), s.t.rational_value()));
         const std::vector<Node*> old(T_.begin(), T_.end());
         replace(old, fresh);
         ++stats_.rebuilt;
@@ -893,6 +964,9 @@ class MaintainedStaircase {
     std::vector<Step> removed_, added_;  // change log for clients (cleared by them)
     int last_src_ = 0;  // source of the last change
     bool started_ = false;  // the initial staircase is built
+    bool collinear_input_ = false;  // P has three collinear vertices (issue #3)
+    long applied_here_ = 0;         // changes applied at the current orientation
+    mutable std::vector<char> collinear_;  // per vertex q: u, q and another vertex collinear (-1 unknown)
     Angle rebuilt_at_;      // the last rebuild (issue #3), if has_rebuilt_
     bool has_rebuilt_ = false;
     long same_angle_ = 0;   // candidates popped at the current orientation so far
