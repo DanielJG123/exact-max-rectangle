@@ -244,6 +244,25 @@ star-shaped polygons: `star`, `spiky` (deep notches) and `mild` (nearly convex).
 area and type). Times from different sessions or machines are not comparable without care
 (spec/03 3.17); run with nothing else heavy on the machine and use `--repeats`.
 
+**In pull requests** (`.github/workflows/pr-performance.yml`, issue #54), CI builds
+`choi_benchmark` for the PR's base and head on one Ubuntu runner, each with its own CMake and so
+its own pinned ray-shooting version. It runs both on `tests/bench/pr_rings.txt`: ten small
+fixtures (random stars, office-style outlines and skewed convex shapes, whose answers cover
+types B1, B2, C, E and F). It runs the full per-type solver and the pruned `largest()` on one
+thread, three times each, interleaved. The run's summary page shows the median seconds per
+fixture, base against head, and per type for the full solver; the raw CSVs are the
+`pr-performance` artifact.
+- **Answers first:** if any fixture's area or type differs between base and head, or between
+  runs, the summary says so first, since the timings then compare different work.
+- **Informational:** the job reports and never blocks. A runner's timings vary by a few percent
+  from run to run, so read a change of a few percent as noise.
+- **To reproduce:** build both revisions' `choi_benchmark`, run
+  `choi_benchmark tests/bench/pr_rings.txt 1` (full) and `... 1 1` (pruned, one thread) as
+  `results/<base|head>-<full|pruned>-<k>.csv`, add `results/environment.txt` with `base <sha>`
+  and `head <sha>` lines, then run `python tools/compare_pr_benchmark.py results`.
+- **Cost:** while the repository is private, each run uses Actions minutes: two builds and about
+  10 minutes of runs per push to a PR.
+
 ## Deviations from the paper
 
 Every reading is recorded with its evidence in spec/03. Three of them change what the
