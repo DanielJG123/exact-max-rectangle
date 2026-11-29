@@ -377,9 +377,10 @@ class TypeF {
     // feasibility is not.
     // charts: the chart bounds (chart_bound_sq) already computed by run(), if any (issue #49).
     std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr, const RealRoot* above = nullptr,
-                                     const std::array<Rational, 4>* charts = nullptr) const {
+                                     const std::array<Rational, 4>* charts = nullptr,
+                                     std::optional<bool> diagonal_disjoint = std::nullopt) const {
         std::vector<FCandidate> out;
-        if (diagonal_sums_disjoint(Z)) {  // no rectangle of Z exists (issue #52)
+        if (diagonal_disjoint ? *diagonal_disjoint : diagonal_sums_disjoint(Z)) {  // no rectangle of Z exists (issue #52)
             ++st().diagonal_skips;
             return out;
         }
@@ -436,9 +437,10 @@ class TypeF {
     struct Stats {
         long case1_candidates = 0, case1_events = 0, case2_candidates = 0, case2_events = 0, shots = 0, ds = 0;
         long evaluated = 0, pruned = 0;  // run(stats, lower): DSs evaluated, and skipped by their area bound
-        // Issue #49: of `pruned`, the DSs dropped before the sort by the endpoint-distance bound,
-        // then by the corner-triangle bound, then by the chart bounds (the rest by the loop).
-        long pruned_distance = 0, pruned_triangle = 0, pruned_charts = 0;
+        // Issue #49/#52: of `pruned`, the DSs dropped before the sort by F2 diagonal-sum
+        // disjointness, then the endpoint-distance bound, then the corner-triangle bound, then
+        // the chart bounds (the rest by the loop).
+        long pruned_diagonal = 0, pruned_distance = 0, pruned_triangle = 0, pruned_charts = 0;
         long diagonal_skips = 0;  // issue #52: F2 DSs that evaluate() skipped by their diagonal sums
         // Feasibility at the candidate orientations: checks, ray shots, triangles crossed by
         // those shots (total and largest), and disagreements with feasible_by_scan (cross-check).
@@ -558,7 +560,7 @@ class TypeF {
         const FieldValue lower_sq = FieldValue::generator(*lower) * FieldValue::generator(*lower);
         std::vector<Bounded> order;
         order.reserve(found.size());
-        for (const FDS& Z : found) order.push_back({Rational(0), Z, {}, 0});
+        for (const FDS& Z : found) order.push_back({Rational(0), Z, {}, Bounded::Kept, false});
         found.clear();  // release the DS tree before allocating per-worker caches
         {
             std::vector<BoundCache> caches(static_cast<size_t>(std::max(1, threads)));
@@ -567,13 +569,17 @@ class TypeF {
         }  // release per-worker staging caches before compaction, sorting and evaluation
         size_t keep = 0;
         for (size_t i = 0; i < order.size(); ++i) {
-            if (order[i].dropped == 0) {
+            if (order[i].dropped == Bounded::Kept) {
                 if (keep != i) order[keep] = std::move(order[i]);
                 ++keep;
             } else {
-                (order[i].dropped == 1 ? stats_.pruned_distance
-                 : order[i].dropped == 2 ? stats_.pruned_triangle
-                                         : stats_.pruned_charts) += 1;
+                switch (order[i].dropped) {
+                    case Bounded::Diagonal: ++stats_.pruned_diagonal; break;
+                    case Bounded::Distance: ++stats_.pruned_distance; break;
+                    case Bounded::Triangle: ++stats_.pruned_triangle; break;
+                    case Bounded::Charts: ++stats_.pruned_charts; break;
+                    case Bounded::Kept: break;
+                }
             }
         }
         const long dropped = static_cast<long>(order.size() - keep);
@@ -585,15 +591,14 @@ class TypeF {
         RealRoot best = *lower;
         FieldValue best_sq = lower_sq;
         long evaluated_here = 0;  // this run's (stats_ accumulates over runs; review 4)
-        for (const auto& [bound, Z, charts, unused] : order) {
-            (void)unused;
-            if (sgn(FieldValue(bound) - best_sq) < 0) {  // sorted: every later bound is smaller too
+        for (const auto& b : order) {
+            if (sgn(FieldValue(b.bound) - best_sq) < 0) {  // sorted: every later bound is smaller too
                 stats_.pruned += static_cast<long>(order.size()) - evaluated_here;
                 break;
             }
             ++stats_.evaluated;
             ++evaluated_here;
-            for (auto& c : evaluate(Z, stats, &best, &charts)) {
+            for (auto& c : evaluate(b.Z, stats, &best, &b.charts, b.diagonal_disjoint)) {
                 if (c.area > best) {
                     best = c.area;
                     best_sq = FieldValue::generator(best) * FieldValue::generator(best);
@@ -777,13 +782,16 @@ class TypeF {
 
    public:
     // A DS with its bound (squared area) and its chart bounds, as run() stages them (issue #49).
-    // dropped: 0 if it survives, else the stage that put it below the floor (1 distance, 2
-    // triangle, 3 charts).
+    // dropped: Kept if it survives, else the stage that put it below the floor.
+    // diagonal_disjoint: cached result of diagonal_sums_disjoint(Z) carried through staging and
+    // evaluation (issue #52).
     struct Bounded {
+        enum DropStage { Kept = 0, Diagonal = 1, Distance = 2, Triangle = 3, Charts = 4 };
         Rational bound;
         FDS Z;
         std::array<Rational, 4> charts;
-        int dropped;
+        DropStage dropped = Kept;
+        bool diagonal_disjoint = false;
     };
     // A worker's cache of the bound terms, by edges: they depend on P's vertices only, and many
     // DSs share their edge pairs (issue #49).
@@ -897,10 +905,11 @@ class TypeF {
     void stage_bounds(Bounded& b, const FieldValue& floor_sq, BoundCache& cache) const {
         const FDS& Z = b.Z;
         auto below = [&](const Rational& x) { return sgn(FieldValue(x) - floor_sq) < 0; };
-        if (diagonal_sums_disjoint(Z)) {  // no rectangle at all (issue #52): bound 0, in every chart
+        b.diagonal_disjoint = diagonal_sums_disjoint(Z);
+        if (b.diagonal_disjoint) {  // no rectangle at all (issue #52): bound 0, in every chart
             b.bound = 0;
             b.charts.fill(Rational(0));
-            if (below(b.bound)) b.dropped = 1;
+            if (below(b.bound)) b.dropped = Bounded::Diagonal;
             return;
         }
         const Ends tl = top_left(Z), e2 = edge_ends(Z.e2), el = edge_ends(Z.el);
@@ -911,7 +920,7 @@ class TypeF {
         }
         Rational bound = w * h;
         if (below(bound)) {
-            b.dropped = 1;
+            b.dropped = Bounded::Distance;
             return;
         }
         bound = std::min(bound, tri_sq(tl, e2, el, &cache));
@@ -921,17 +930,17 @@ class TypeF {
             bound = std::min(bound, tri_sq(Z.el, Z.er, Z.e1, &cache));
         }
         if (below(bound)) {
-            b.dropped = 2;
+            b.dropped = Bounded::Triangle;
             return;
         }
         Rational charts = 0;
         for (int q = 0; q < 4; ++q) {
-            b.charts[static_cast<size_t>(q)] = chart_bound_sq(Z, q, &cache);
+            b.charts[static_cast<size_t>(q)] = chart_bound_sq(Z, q, &cache, true);
             charts = std::max(charts, b.charts[static_cast<size_t>(q)]);
         }
         bound = std::min(bound, charts);
         if (below(bound)) {
-            b.dropped = 3;
+            b.dropped = Bounded::Charts;
             return;
         }
         b.bound = bound;
@@ -944,8 +953,8 @@ class TypeF {
     // u is an axis vector); and over the corners' edges the largest value is at endpoints.
     // F2 also bounds the width by the bottom side (BR - BL) and the height by the right side
     // (TR - BR).
-    Rational chart_bound_sq(const FDS& Z, int q, BoundCache* cache = nullptr) const {
-        if (diagonal_sums_disjoint(Z)) return 0;  // no rectangle of Z at all (issue #52)
+    Rational chart_bound_sq(const FDS& Z, int q, BoundCache* cache = nullptr, bool diagonal_checked = false) const {
+        if (!diagonal_checked && diagonal_sums_disjoint(Z)) return 0;  // no rectangle of Z at all (issue #52)
         const Ends tl = top_left(Z);
         Rational w = extent_sq(tl, edge_ends(Z.e2), q, cache), h = extent_sq(edge_ends(Z.el), tl, q + 1, cache);  // TR - TL along u; TL - BL along v
         if (Z.f2()) {
@@ -976,7 +985,7 @@ class TypeF {
         }
         // Every orientation is in one of the four charts.
         Rational charts = 0;
-        for (int q = 0; q < 4; ++q) charts = std::max(charts, chart_bound_sq(Z, q));
+        for (int q = 0; q < 4; ++q) charts = std::max(charts, chart_bound_sq(Z, q, nullptr, true));
         return std::min(bound, charts);
     }
     const Stats& stats() const { return stats_; }
@@ -988,9 +997,10 @@ class TypeF {
         const FieldValue zero(0);
         long bad = 0;
         for (const FDS& Z : found) {
-            Bounded b{Rational(0), Z, {}, 0};
+            Bounded b{Rational(0), Z, {}, Bounded::Kept, false};
             stage_bounds(b, zero, cache);
-            bool same = b.dropped == 0 && b.bound == area_bound_sq(Z);
+            bool same = b.dropped == Bounded::Kept && b.bound == area_bound_sq(Z) &&
+                        b.diagonal_disjoint == diagonal_sums_disjoint(Z);
             for (int q = 0; q < 4; ++q) same = same && b.charts[static_cast<size_t>(q)] == chart_bound_sq(Z, q);
             bad += !same;
         }
@@ -1050,7 +1060,7 @@ class TypeF {
             if (sgn(FieldValue(b.bound) - *v.best_sq) < 0) return;  // as the serial loop's stop
             evaluated[i] = 1;
             const RealRoot above = *v.best;
-            found[i] = evaluate(b.Z, nullptr, &above, &b.charts);
+            found[i] = evaluate(b.Z, nullptr, &above, &b.charts, b.diagonal_disjoint);
             for (const auto& c : found[i])
                 if (c.area > *v.best) incumbent.offer(c.area);
         });
