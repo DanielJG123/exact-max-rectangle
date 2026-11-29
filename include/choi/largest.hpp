@@ -191,20 +191,25 @@ class Best {
     void offer(const std::string& type, const RealRoot& area,
                const std::function<std::array<std::pair<RealRoot, RealRoot>, 4>()>& corners,
                const std::function<bool()>& valid = {}) {
-        auto& list = best_[type];
-        const int c = list.empty() ? 1 : compare(area, list.front().area);
+        // The type's list is created only for a candidate that passes the check, so a type
+        // whose candidates are all rejected has no entry (issue #59: an empty list reached
+        // largest_rectangles_by_type's front()).
+        const auto it = best_.find(type);
+        const int c = it == best_.end() || it->second.empty() ? 1 : compare(area, it->second.front().area);
         if (c < 0) return;
         if (valid && !valid()) {
             ++invalid_candidates();
             return;
         }
+        auto& list = it == best_.end() ? best_[type] : it->second;
         if (c > 0) list.clear();
         list.push_back(Rectangle{type, area, corners()});
     }
-    // Per type, its distinct largest rectangles in canonical order.
+    // Per type, its distinct largest rectangles in canonical order; every list is nonempty.
     std::map<std::string, std::vector<Rectangle>> all() const {
         std::map<std::string, std::vector<Rectangle>> out;
-        for (const auto& [type, list] : best_) out.emplace(type, canonical_optima(list));
+        for (const auto& [type, list] : best_)
+            if (!list.empty()) out.emplace(type, canonical_optima(list));
         return out;
     }
 
