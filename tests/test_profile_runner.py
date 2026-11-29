@@ -56,6 +56,16 @@ if check_mode:
     if name == "case-collinear":
         print(f"{name},8,,error" + ("," * 28) + "choi: vertices 0  3 and 5 are collinear; the solver requires general position (no three collinear vertices)")
         sys.exit(0)
+    if name == "case-empty-err":
+        print(f"{name},8,,error" + ("," * 28))
+        sys.exit(0)
+    if name == "case-exit2-collinear":
+        print(f"{name},8,,error" + ("," * 28) + "choi: vertices 0  3 and 5 are collinear")
+        sys.exit(2)
+    if name == "case-two-err":
+        print(f"{name},8,,error" + ("," * 28) + "choi: vertices 0  3 and 5 are collinear")
+        print(f"{name},8,,error" + ("," * 28) + "choi: second error")
+        sys.exit(0)
     print(
         f"{name},4,0,check,0,1,0.010000,0.005000,true,n/a,true,"
         "12,0,0,4,0,4,3,0,3,F,"
@@ -698,6 +708,63 @@ class TestProfileRunner(unittest.TestCase):
             self.assertEqual(by_id["rect-4x3"]["ref_match"], "yes")
             self.assertEqual(by_id["case-collinear"]["status"], "scope_rejection")
             self.assertIn("collinear", by_id["case-collinear"]["diagnostic"].lower())
+
+    def test_check_only_rejects_empty_error_message_and_nonzero_exit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = make_fake_binary(root)
+            for cid in ("case-empty-err", "case-exit2-collinear", "case-two-err"):
+                corpus = root / f"{cid}.json"
+                corpus.write_text(
+                    json.dumps(
+                        {
+                            "cases": [
+                                {
+                                    "id": cid,
+                                    "cohort": "office",
+                                    "tier": "core",
+                                    "vertices": [[0, 0], [6, 0], [6, 4], [4, 4], [4, 2], [2, 2], [2, 6], [0, 6]],
+                                    "properties": {"collinear_triples": 1, "in_scope_expected": False},
+                                }
+                            ]
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                out_csv = root / f"{cid}.csv"
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "tools" / "profile_runner.py"),
+                        str(fake_bin),
+                        str(corpus),
+                        str(root / "out"),
+                        "--check-only",
+                        "--check-output", str(out_csv),
+                        "--solver-rev", "abc",
+                        "--ray-rev", "def",
+                        "--build", "Release",
+                        "--timeout", "5",
+                        "--progress", "none",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(proc.returncode, 1, f"{cid}: expected failure exit code 1, got {proc.returncode}")
+                with out_csv.open(encoding="utf-8") as fh:
+                    rows = list(csv.DictReader(fh))
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["status"], "error", f"{cid}: expected error, got {rows[0]['status']}")
+
+    def test_workflow_boolean_inputs_and_triggers(self) -> None:
+        wf = (ROOT / ".github" / "workflows" / "profile.yml").read_text(encoding="utf-8")
+        self.assertIn("INPUT_RUN_CHECKS: ${{ inputs.run_checks }}", wf)
+        self.assertIn("INPUT_INCLUDE_ASM: ${{ inputs.include_assembly_counters }}", wf)
+        self.assertNotIn("inputs.run_checks ||", wf)
+        self.assertNotIn("inputs.include_assembly_counters ||", wf)
+        self.assertIn("workflow_dispatch:", wf)
+        self.assertIn("release:", wf)
+        self.assertNotIn("pull_request:", wf)
 
 
 if __name__ == "__main__":

@@ -1,17 +1,22 @@
 name: Profile
 
-# Manually triggered profiling workflow (issue #10).
+# Profiling workflow (issue #10): manual workflow_dispatch and release published.
+# Separate from PR and push CI.
 # - Uses a fixed runner image label (ubuntu-24.04) and full Release builds.
 # - Builds before timing, runs one benchmark process at a time, interleaves modes
 #   across repeats, streams a live progress bar with ETA and 15s heartbeats, and
 #   always uploads raw repeats, summaries, logs, and Markdown report as artifacts.
 # - A single exact-check timeout never skips independent timing; check failure status
 #   is preserved in report.md/run.json and fails the job after artifacts are uploaded.
+# - On published releases, automatically runs the public general-smoke baseline on
+#   the released tag. Manual workflow_dispatch supports all workloads and switches.
 # - Public general-purpose, scaling, and standalone realistic-new-only workloads run
 #   on hosted CI. Full dissertation-preassembled runs require cleared inputs with
 #   validated profile/size/ProjectMIR reference coverage (every branch of a public
 #   repository is public; run private dissertation data locally or in a private repo).
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       solver_ref:
@@ -93,7 +98,7 @@ permissions:
 
 jobs:
   profile:
-    name: Profile (${{ inputs.workload }}, modes=${{ inputs.modes }}, r=${{ inputs.repeats }})
+    name: Profile (${{ inputs.workload || 'general-smoke' }}, modes=${{ inputs.modes || 'full 1 4' }}, r=${{ inputs.repeats || '3' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -105,7 +110,7 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.solver_ref || github.sha }}
+          ref: ${{ inputs.solver_ref || github.event.release.tag_name || github.sha }}
           path: solver
           persist-credentials: false
 
@@ -144,9 +149,18 @@ jobs:
           MODES: ${{ inputs.modes || 'full 1 4' }}
           REPEATS: ${{ inputs.repeats || '3' }}
           TIMEOUT_S: ${{ inputs.timeout_seconds || '120' }}
-          RUN_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_checks || 'true' }}
-          INCLUDE_ASM: ${{ github.event_name == 'workflow_dispatch' && inputs.include_assembly_counters || 'true' }}
+          INPUT_RUN_CHECKS: ${{ inputs.run_checks }}
+          INPUT_INCLUDE_ASM: ${{ inputs.include_assembly_counters }}
         run: |
+          # Assign typed boolean inputs directly on workflow_dispatch so `false` never
+          # falls back to `'true'` under GitHub Actions `&& ... || 'true'` evaluation.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            RUN_CHECKS="$INPUT_RUN_CHECKS"
+            INCLUDE_ASM="$INPUT_INCLUDE_ASM"
+          else
+            RUN_CHECKS="true"
+            INCLUDE_ASM="true"
+          fi
           mkdir -p profile-output
           SOLVER_SHA="$(git -C solver rev-parse HEAD)"
           SOLVER_SHORT="$(git -C solver rev-parse --short HEAD)"

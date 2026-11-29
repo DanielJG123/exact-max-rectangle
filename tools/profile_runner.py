@@ -309,6 +309,12 @@ def run_check_only(
                 row["status"] = "timeout"
                 row["diagnostic"] = f"timed out after {timeout:.0f}s"
                 failures += 1
+            elif rc != 0:
+                # Honor child exit status before classifying CSV rows: a non-zero exit
+                # is always an error, never an expected scope rejection.
+                row["status"] = "error"
+                row["diagnostic"] = (stderr.strip() or f"child exited with code {rc}")[:200]
+                failures += 1
             else:
                 parsed = list(csv.DictReader(io.StringIO(stdout)))
                 # Native choi_benchmark --check schema uses part=check / part=error,
@@ -321,17 +327,18 @@ def run_check_only(
                     failures += 1
                 elif err_rows and not check_rows:
                     msgs = [(r.get("message") or "").strip() for r in err_rows]
+                    msg = msgs[0] if len(err_rows) == 1 and len(parsed) == 1 else ""
                     expected_collinear = (case.get("properties") or {}).get("collinear_triples", 0) > 0
                     expected_diag = (case.get("expected_diagnostic") or "").lower()
-                    is_scope = (
-                        (expected_collinear and all("collinear" in m.lower() for m in msgs if m))
-                        or (bool(expected_diag) and any(expected_diag in m.lower() for m in msgs))
+                    is_scope = bool(msg) and (
+                        (expected_collinear and "collinear" in msg.lower())
+                        or (bool(expected_diag) and expected_diag in msg.lower())
                     )
                     row["status"] = "scope_rejection" if is_scope else "error"
-                    row["diagnostic"] = "; ".join(msgs)
+                    row["diagnostic"] = "; ".join(m for m in msgs if m) or "empty error diagnostic"
                     if not is_scope:
                         failures += 1
-                elif rc == 0 and check_rows and not err_rows:
+                elif check_rows and not err_rows:
                     first = check_rows[0]
                     try:
                         area = float(first["area"])
@@ -622,13 +629,14 @@ def run_one(
     if rc or not rows or any(row.get("case") != case["id"] for row in rows):
         return dict(record, status="error")
 
-    errors = [row.get("area", "") or "" for row in rows if row.get("part") == "error"]
+    errors = [(row.get("area", "") or "").strip() for row in rows if row.get("part") == "error"]
     if errors:
+        msg = errors[0] if len(errors) == 1 and len(rows) == 1 else ""
         expected_collinear = (case.get("properties") or {}).get("collinear_triples", 0) > 0
         expected_diag = (case.get("expected_diagnostic") or "").lower()
-        is_scope = (
-            (expected_collinear and all("collinear" in msg.lower() for msg in errors))
-            or (bool(expected_diag) and any(expected_diag in msg.lower() for msg in errors))
+        is_scope = bool(msg) and (
+            (expected_collinear and "collinear" in msg.lower())
+            or (bool(expected_diag) and expected_diag in msg.lower())
         )
         return dict(record, status=("scope_rejection" if is_scope else "error"), diagnostics=errors)
 

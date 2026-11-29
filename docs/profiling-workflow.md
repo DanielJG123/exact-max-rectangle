@@ -2,7 +2,8 @@
 
 The `.github/workflows/profile.yml` workflow collects repeatable solver timings,
 `LargestStats` stage breakdowns, per-type timings, F-pruning counters, scaling
-exponents, and assembly operation counters on demand via `workflow_dispatch`.
+exponents, and assembly operation counters via manual `workflow_dispatch` or
+automatically when a GitHub Release is published (`release: [published]`).
 It stays separate from PR and push CI.
 
 ## Launching from GitHub Actions
