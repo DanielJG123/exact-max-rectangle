@@ -8,7 +8,8 @@
 //
 //   experiment_collinear [generated polygons] [seed]
 //
-// Output: one line per polygon; a summary of the failures by message.
+// Output: one line per polygon; per solver, how many answered, agree with the perturbation limit,
+// found nothing or threw; how many exact areas the two solvers share; the failures by message.
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
 #include "polygons.hpp"
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <random>
 #include <string>
 
@@ -62,6 +64,41 @@ static std::vector<Point> perturbed(const std::vector<Point>& ring, double eps, 
     return out;
 }
 
+// One solver's outcome on a polygon (issue #60: the agreement used to rest on the full solver
+// alone, so a pruned solver that threw or disagreed could still count as consistent).
+struct Outcome {
+    std::optional<choi::Rectangle> rect;  // the rectangle, if it answered
+    std::string error;                    // the exception's message, if it threw
+    bool consistent = false;              // it answered, and its area is the perturbation limit's
+    std::string show() const {
+        if (!error.empty()) return "THROWS " + error;
+        return rect ? std::to_string(rect->area.approx()) + " " + rect->type : "none";
+    }
+};
+struct Totals {
+    long answered = 0, consistent = 0, none = 0, errors = 0;
+    void add(const Outcome& o) {
+        answered += o.rect.has_value();
+        consistent += o.consistent;
+        none += !o.rect && o.error.empty();
+        errors += !o.error.empty();
+    }
+};
+template <class Solve>
+static Outcome run_solver(const Solve& solve, std::map<std::string, int>& failures) {
+    Outcome o;
+    try {
+        o.rect = solve();
+    } catch (const std::exception& e) {
+        o.error = e.what();
+        ++failures[e.what()];
+    }
+    return o;
+}
+static bool within_limit(double area, double lo, double hi) {
+    return lo <= hi && std::abs(area - lo) <= 1e-4 * std::max(1.0, area) && std::abs(area - hi) <= 1e-4 * std::max(1.0, area);
+}
+
 int main(int argc, char** argv) {
     const int generated = argc > 1 ? std::atoi(argv[1]) : 8;
     const unsigned seed = argc > 2 ? static_cast<unsigned>(std::atoi(argv[2])) : 1;
@@ -82,7 +119,8 @@ int main(int argc, char** argv) {
         }
     }
     std::map<std::string, int> failures;
-    int answered = 0, consistent = 0;
+    Totals totals[2];  // full, pruned
+    long agreements = 0, disagreements = 0;
     for (const auto& [name, ring0] : corpus) {
         const auto ring = choi::without_straight_angles(ring0);
         std::optional<prs::SimplePolygon> P;
@@ -104,39 +142,39 @@ int main(int argc, char** argv) {
                 } catch (const std::exception&) {
                 }
             }
-        std::string full, fast;
-        double area = -1;
+        // Each solver's outcome, judged on its own (issue #60): it answered (a rectangle), found
+        // none, or threw; and, if it answered, whether its area is the perturbation limit's.
+        Outcome full, fast;
         {
             const choi::AllowCollinearScope allow;
-            try {
-                const auto r = choi::largest_rectangle(*P);
-                area = r ? r->area.approx() : 0;
-                full = r ? std::to_string(area) + " " + r->type : "none";
-            } catch (const std::exception& e) {
-                full = std::string("THROWS ") + e.what();
-                ++failures[e.what()];
-            }
-            try {
-                const auto r = choi::largest(*P, nullptr, 4);
-                fast = r ? std::to_string(r->area.approx()) + " " + r->type : "none";
-            } catch (const std::exception& e) {
-                fast = std::string("THROWS ") + e.what();
-                ++failures[e.what()];
-            }
+            full = run_solver([&] { return choi::largest_rectangle(*P); }, failures);
+            fast = run_solver([&] { return choi::largest(*P, nullptr, 4); }, failures);
         }
-        const bool ok = area >= 0 && lo <= hi && std::abs(area - lo) <= 1e-4 * std::max(1.0, area) &&
-                        std::abs(area - hi) <= 1e-4 * std::max(1.0, area);
-        answered += area >= 0;
-        consistent += ok;
-        std::cout << name << " (n " << P->size() << "): full " << full << "; pruned " << fast << "; perturbed [" << lo << ", "
-                  << hi << "]" << (area >= 0 ? (ok ? " consistent" : " INCONSISTENT") : "") << std::endl;
-        if (area >= 0 && !ok) {
+        for (Outcome* o : {&full, &fast}) o->consistent = o->rect && within_limit(o->rect->area.approx(), lo, hi);
+        // Both answered: their exact areas must be equal.
+        const bool both = full.rect && fast.rect;
+        const bool agree = both && full.rect->area == fast.rect->area;
+        totals[0].add(full);
+        totals[1].add(fast);
+        agreements += agree;
+        disagreements += both && !agree;
+        const bool ok = full.consistent && fast.consistent && agree;
+        std::cout << name << " (n " << P->size() << "): full " << full.show() << "; pruned " << fast.show() << "; perturbed ["
+                  << lo << ", " << hi << "]" << (ok ? " consistent" : " INCONSISTENT")
+                  << (both && !agree ? " (the solvers disagree)" : "") << std::endl;
+        if (!ok) {
             std::cout << "  ring:";
             for (const auto& p : ring) std::cout << " (" << p.x << ", " << p.y << ")";
             std::cout << std::endl;
         }
     }
-    std::cout << "experiment_collinear: " << corpus.size() << " polygons, " << answered << " answered, " << consistent
-              << " consistent with the perturbation limit\n";
+    std::cout << "experiment_collinear: " << corpus.size() << " polygons\n";
+    for (int w = 0; w < 2; ++w) {
+        const auto& t = totals[w];
+        std::cout << "  " << (w == 0 ? "full  " : "pruned") << ": " << t.answered << " answered (" << t.consistent
+                  << " consistent with the perturbation limit), " << t.none << " no rectangle, " << t.errors << " threw\n";
+    }
+    std::cout << "  both answered: " << agreements + disagreements << ", exactly equal areas " << agreements
+              << ", different " << disagreements << "\n";
     for (const auto& [what, k] : failures) std::cout << "  " << k << " x " << what << "\n";
 }
