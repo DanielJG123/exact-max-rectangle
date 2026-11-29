@@ -109,6 +109,10 @@ several types is labelled with the earliest of them (A, B1, ..., F). `largest_re
 `prs::exact(double)` turns a double into an exact rational. `tests/test_largest.cpp` checks
 the returned corners independently (a rectangle, its area, inside P).
 
+A runnable example with build instructions and an optional plot lives in
+`examples/largest_rectangle/` (issue #79): it solves the 4x3 rectangle (exact area 12)
+and an L-shaped floor plan against an installed package.
+
 ## Installing the C++ package
 
 The versioned `exact-max-rectangle-<version>.tar.gz` archive is a relocatable CMake
