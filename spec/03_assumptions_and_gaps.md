@@ -1912,7 +1912,8 @@ leaves its segment are known without per-step conditions. That is the derivation
 marks as open (G5 among it), and with E a small share of the run time it is not worth it now.
 The bound statement stays as it is (3.16, 3.18): above the paper's for E.
 
-**Kept: a fix to the one-sided end check.** `cd_detail::feasible_inside` (C, 3.29 and 3.31)
+**Kept: a fix to the one-sided end check.** `TypeC::feasible_inside` (a private member of
+`TypeC`; sharing it from `cd_detail` was deferred) (C, 3.29 and 3.31)
 widened its window a whole unit past t0 (`rational_strictly_below` and `_above`), so the
 window held most polynomials' other roots, almost every ball test failed, and each one fell
 through 24 halvings, with growing rationals, to an exact isolation. It now uses tight
