@@ -31,6 +31,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       has_python: ${{ steps.meta.outputs.has_python }}
+      py_version: ${{ steps.meta.outputs.py_version }}
       prs_minor: ${{ steps.meta.outputs.prs_minor }}
       prs_version: ${{ steps.meta.outputs.prs_version }}
       prs_git_tag: ${{ steps.meta.outputs.prs_git_tag }}
@@ -268,6 +269,7 @@ jobs:
       - name: Generate GitHub changelog excerpt (tag runs)
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then
@@ -281,6 +283,7 @@ jobs:
           PRS_VERSION: ${{ needs.prepare.outputs.prs_version }}
           PRS_MINOR: ${{ needs.prepare.outputs.prs_minor }}
           HAS_PYTHON: ${{ needs.prepare.outputs.has_python }}
+          PY_VERSION: ${{ needs.prepare.outputs.py_version }}
         run: |
           python3 tools/release_helper.py render-notes \
             --tag "$TAG" \
@@ -288,6 +291,7 @@ jobs:
             --prs-version "$PRS_VERSION" \
             --prs-minor "$PRS_MINOR" \
             --has-python "$HAS_PYTHON" \
+            --py-version "$PY_VERSION" \
             --assets-dir release-assets \
             --changelog changelog.md \
             --output release-notes.md
@@ -318,7 +322,12 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          # Never clobber or edit a published release; build up a draft, then publish it.
+          if gh release view "$TAG" --json isDraft --jq .isDraft > state.txt 2>/dev/null; then
+            if [ "$(cat state.txt)" != "true" ]; then
+              echo "::error::Release $TAG is already published; refusing to modify its assets."
+              exit 1
+            fi
             gh release upload "$TAG" bundle/release-assets/* --clobber
             gh release edit "$TAG" --notes-file bundle/release-notes.md
           else
@@ -327,15 +336,20 @@ jobs:
               extra_flags+=(--prerelease)
             fi
             gh release create "$TAG" bundle/release-assets/* \
+              --draft \
               --title "$TAG" \
               --notes-file bundle/release-notes.md \
               "${extra_flags[@]}"
           fi
+          gh release edit "$TAG" --draft=false
 
   publish-pypi:
     name: Publish Python packages to PyPI (#48)
     needs: [prepare, assemble-artifacts, publish-github-release]
+    # Disabled until #48 provides verified package metadata and installed-wheel smoke
+    # tests. Remove `false &&` once those land.
     if: >-
+      false &&
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') &&
       needs.prepare.outputs.has_python == 'true' &&

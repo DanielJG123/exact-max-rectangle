@@ -27,6 +27,28 @@ PYPROJECT_VERSION_RE = re.compile(
 )
 
 
+PYPROJECT_STATIC_VERSION_RE = re.compile(
+    r"(?ms)^\[project\]\s.*?^version\s*=\s*[\"']([^\"']+)[\"']"
+)
+
+
+def pep440_version(tag: str) -> str:
+    """Map vX.Y.Z[-pre] to its normalized PEP 440 version (e.g. v1.0.0-rc.1 -> 1.0.0rc1)."""
+    m = SEMVER_TAG_RE.match(tag)
+    if not m:
+        raise SystemExit(f"error: release tag '{tag}' must match vX.Y.Z or vX.Y.Z-prerelease")
+    base, pre = m.group(1), m.group(2)
+    if not pre:
+        return base
+    pm = re.fullmatch(r"(alpha|a|beta|b|rc|c|pre|preview)[.-]?(\d+)", pre)
+    if not pm:
+        raise SystemExit(
+            f"error: prerelease '{pre}' has no PEP 440 equivalent (use a/b/rc, e.g. -rc.1)"
+        )
+    kind = {"alpha": "a", "a": "a", "beta": "b", "b": "b"}.get(pm.group(1), "rc")
+    return f"{base}{kind}{int(pm.group(2))}"
+
+
 def parse_cmake(root: pathlib.Path) -> tuple[str, str, str, str]:
     text = (root / "CMakeLists.txt").read_text(encoding="utf-8")
     m_ver = CMAKE_VERSION_RE.search(text)
@@ -62,14 +84,7 @@ def cmd_check_metadata(args: argparse.Namespace) -> int:
 
     pyproject = root / "pyproject.toml"
     has_python = pyproject.is_file()
-    if has_python:
-        py_text = pyproject.read_text(encoding="utf-8")
-        m_py = PYPROJECT_VERSION_RE.search(py_text)
-        if m_py and m_py.group(1) != cmake_version:
-            raise SystemExit(
-                f"error: pyproject.toml version ({m_py.group(1)}) does not match "
-                f"CMakeLists.txt version ({cmake_version})"
-            )
+    py_text = pyproject.read_text(encoding="utf-8") if has_python else ""
 
     tag = (args.tag or "").strip()
     if tag:
@@ -87,10 +102,25 @@ def cmd_check_metadata(args: argparse.Namespace) -> int:
         tag = f"v{cmake_version}"
         is_prerelease = False
 
+    py_version = pep440_version(tag)
+    if has_python:
+        m_py = PYPROJECT_STATIC_VERSION_RE.search(py_text)
+        if not m_py:
+            raise SystemExit(
+                "error: pyproject.toml must declare a static [project] version "
+                "(dynamic versions are not accepted for releases)"
+            )
+        if m_py.group(1) != py_version:
+            raise SystemExit(
+                f"error: pyproject.toml version ({m_py.group(1)}) does not match the "
+                f"PEP 440 version for tag '{tag}' ({py_version})"
+            )
+
     outputs = {
         "version": cmake_version,
         "tag": tag,
         "is_prerelease": "true" if is_prerelease else "false",
+        "py_version": py_version,
         "has_python": "true" if has_python else "false",
         "prs_minor": prs_minor,
         "prs_version": prs_version,
@@ -194,7 +224,7 @@ Prebuilt wheels ({len(wheels)}) and source distribution ({len(sdists)}) are atta
 Install from PyPI (once published) or directly from the attached wheel/sdist:
 
 ```sh
-pip install exact-max-rectangle=={args.version}
+pip install exact-max-rectangle=={args.py_version or args.version}
 ```
 
 Prebuilt wheels bundle FLINT 3, MPFR, and GMP (LGPL); license texts are included inside the wheels."""
@@ -240,6 +270,7 @@ def main() -> int:
     p_notes.add_argument("--assets-dir", required=True)
     p_notes.add_argument("--output", required=True)
     p_notes.add_argument("--has-python", default="false")
+    p_notes.add_argument("--py-version", default="")
     p_notes.add_argument("--changelog", default="")
     p_notes.set_defaults(func=cmd_render_notes)
 
