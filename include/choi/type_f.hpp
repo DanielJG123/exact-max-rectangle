@@ -376,10 +376,12 @@ class TypeF {
     // feasibility is not.
     std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr, const RealRoot* above = nullptr) const {
         std::vector<FCandidate> out;
+        // F1's shape test first: it is a cached rectangle and one evaluation, where feasibility
+        // shoots rays; both are exact predicates, so the conjunction is the same (issue #51).
         auto valid = [&](int q, const RealRoot& t) {
             const SweepTimer timer(stats ? &stats->sign_seconds : nullptr);
             if (stats) ++stats->evaluations;
-            return feasible(Z, q, t) && active(Z, q, t);
+            return active(Z, q, t) && feasible(Z, q, t);
         };
         std::optional<FieldValue> above_sq;
         if (above) above_sq = FieldValue::generator(*above) * FieldValue::generator(*above);
@@ -387,28 +389,50 @@ class TypeF {
             // Pruned mode: skip the chart if no rectangle of Z oriented in it can beat *above.
             if (above_sq && sgn(FieldValue(chart_bound_sq(Z, q)) - *above_sq) < 0) continue;
             const Frac A = area(Z, q);
-            auto too_small = [&](const RealRoot& t) {
-                if (!above || sign_at(A.D, t) == 0) return false;
-                return value_at(A, t).below(*above);  // equal areas are kept (ties, issue #6)
+            // One evaluation per angle (issue #51): a stationary root can also be a breaking
+            // one, and several breaking polynomials can share a root. Each angle's area, its
+            // pruning test and its validity are computed once; both classifications are kept.
+            struct AtAngle {
+                bool small = false;
+                std::optional<bool> ok;
+                std::optional<RealRoot> area;
+            };
+            std::map<RealRoot, AtAngle> seen;
+            auto at = [&](const RealRoot& t) -> AtAngle& {
+                auto [it, fresh] = seen.try_emplace(t);
+                if (fresh) {
+                    AtAngle& a = it->second;
+                    // equal areas are kept (ties, issue #6)
+                    a.small = above && sign_at(A.D, t) != 0 && value_at(A, t).below(*above);
+                }
+                return it->second;
+            };
+            auto take = [&](const Angle& x, bool bc) {
+                AtAngle& a = at(x.t);
+                if (a.small) return;
+                if (!a.ok) a.ok = valid(q, x.t);
+                if (!*a.ok) return;
+                if (!a.area) a.area = value_at(A, x.t).to_root();
+                out.push_back({Z, x, *a.area, bc});
             };
             const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
             std::vector<RealRoot> g_roots;  // isolated once, for sign_before
             if (!g.empty()) g_roots = RealRoot::real_roots(g);
-            if (!g.empty())
-                for (const auto& x : roots_in_quadrant(g, q)) {
-                    // A root at a chart boundary (t = 0) is a candidate too: sign_before samples
-                    // t < 0, where the chart's parametrisation is that of the same family on the
-                    // previous chart (review 4: a stationary F2 maximum at t = 0 was skipped as
-                    // "measure zero").
-                    if (!(sign_before(g, x.t, g_roots) > 0 && sign_after(g, x.t) < 0)) continue;
-                    if (too_small(x.t) || !valid(q, x.t)) continue;
-                    out.push_back({Z, x, value_at(A, x.t).to_root(), false});
-                }
+            // The chart's stationary roots: the stored roots at t >= 0, which is what
+            // roots_in_quadrant would isolate again (issue #51); the negative ones stay for
+            // sign_before at t = 0.
+            const RealRoot t0(Rational(0));
+            for (const RealRoot& r : g_roots) {
+                if (r < t0) continue;
+                // A root at a chart boundary (t = 0) is a candidate too: sign_before samples
+                // t < 0, where the chart's parametrisation is that of the same family on the
+                // previous chart (review 4: a stationary F2 maximum at t = 0 was skipped as
+                // "measure zero").
+                if (!(sign_before(g, r, g_roots) > 0 && sign_after(g, r) < 0)) continue;
+                take(Angle(q, r), false);
+            }
             for (const Poly& p : bc_polys(Z, q))
-                for (const auto& x : isolate_condition_angles(p, q, stats)) {
-                    if (too_small(x.t) || !valid(q, x.t)) continue;
-                    out.push_back({Z, x, value_at(A, x.t).to_root(), true});
-                }
+                for (const auto& x : isolate_condition_angles(p, q, stats)) take(x, true);
         }
         return out;
     }
