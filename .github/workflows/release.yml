@@ -255,6 +255,8 @@ jobs:
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -315,7 +317,14 @@ jobs:
   publish-github-release:
     name: Publish GitHub Release
     needs: [prepare, assemble-artifacts]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # Explicit always() + direct needs checks: GitHub Actions' implicit success()
+    # treats skipped transitive ancestors (build-python-*) as not-successful.
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.assemble-artifacts.result == 'success' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -377,8 +386,14 @@ jobs:
     # Run the public general-smoke profiling baseline after release publication succeeds.
     # Invoked explicitly via workflow_call because GitHub does not trigger downstream
     # release.published workflows from releases published with github.token.
+    # Explicit always() + direct needs checks avoid transitive skip from build-python-*.
     # Larger stress/scaling and dissertation profiling runs remain strictly manual.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.publish-github-release.result == 'success' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
     uses: ./.github/workflows/profile.yml
@@ -398,6 +413,10 @@ jobs:
     # tests. Remove `false &&` once those land.
     if: >-
       false &&
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.assemble-artifacts.result == 'success' &&
+      needs.publish-github-release.result == 'success' &&
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v') &&
       needs.prepare.outputs.has_python == 'true' &&
