@@ -23,13 +23,17 @@ FAKE_BENCH_SCRIPT = r'''
 import sys, time
 
 args = sys.argv[1:]
+check_mode = False
 emit_stats = False
-if args and args[0] == "--stats":
+if args and args[0] == "--check":
+    check_mode = True
+    args = args[1:]
+elif args and args[0] == "--stats":
     emit_stats = True
     args = args[1:]
 
 rings_path = args[0]
-pruned = len(args) >= 3
+pruned = (not check_mode) and len(args) >= 3
 threads = int(args[2]) if pruned else 1
 
 name = ""
@@ -37,6 +41,17 @@ with open(rings_path, "r", encoding="utf-8") as fh:
     for line in fh:
         if line.startswith("POLYGON "):
             name = line[len("POLYGON "):].strip()
+
+if check_mode:
+    print("case,status,area,type,exact_agree,exact_valid,diagnostic")
+    if name == "case-timeout":
+        time.sleep(2.5)
+        sys.exit(0)
+    if name == "case-collinear":
+        print(f"{name},error,,,,,collinear vertices detected")
+        sys.exit(0)
+    print(f"{name},ok,12,F,1,1,")
+    sys.exit(0)
 
 print("case,n,reflex,part,seconds,area,x0,y0,x1,y1,x2,y2,x3,y3,type")
 
@@ -258,6 +273,278 @@ class TestProfileRunner(unittest.TestCase):
             self.assertEqual(cohorts["office"]["scope_rejection_cases"], "1")
             self.assertEqual(cohorts["stress"]["timeout_cases"], "1")
             self.assertEqual(cohorts["stress"]["error_cases"], "1")
+
+    def test_projectmir_reference_match_and_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = make_fake_binary(root)
+            corpus = root / "corpus.json"
+            corpus.write_text(
+                json.dumps(
+                    {
+                        "schema": "realistic-corpus-v1",
+                        "projectmir_revision": "deadbeef" * 5,
+                        "cases": [
+                            {
+                                "id": f"case-{i}",
+                                "cohort": "office",
+                                "tier": "core",
+                                "vertices": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 0, "in_scope_expected": True},
+                            }
+                            for i in range(12)
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            refs = root / "projectmir_reference.jsonl"
+            # Matching reference for case-0 (fake binary returns area 12)
+            refs.write_text(
+                json.dumps({"case": "case-0", "method": "E", "status": "solved", "area": 12.0, "rectangle_type": "F"}) + "\n",
+                encoding="utf-8",
+            )
+            out_ok = root / "out_ok"
+            proc_ok = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "profile_runner.py"),
+                    str(fake_bin),
+                    str(corpus),
+                    str(out_ok),
+                    "--workload-name", "dissertation-smoke",
+                    "--expect-profile", "smoke",
+                    "--require-projectmir",
+                    "--solver-rev", "abc",
+                    "--ray-rev", "def",
+                    "--build", "Release",
+                    "--modes", "1",
+                    "--repeats", "1",
+                    "--timeout", "5",
+                    "--progress", "none",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_ok.returncode, 0, proc_ok.stderr + proc_ok.stdout)
+            with (out_ok / "projectmir_comparison.csv").open(encoding="utf-8") as fh:
+                crows = list(csv.DictReader(fh))
+            self.assertEqual(len(crows), 1)
+            self.assertEqual(crows[0]["area_match"], "yes")
+            self.assertIn("1 matched", (out_ok / "report.md").read_text(encoding="utf-8"))
+
+            # Now write a disagreeing ProjectMIR area -> must fail nonzero and mark NO
+            refs.write_text(
+                json.dumps({"case": "case-0", "method": "E", "status": "solved", "area": 99.0, "rectangle_type": "F"}) + "\n",
+                encoding="utf-8",
+            )
+            out_bad = root / "out_bad"
+            proc_bad = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "profile_runner.py"),
+                    str(fake_bin),
+                    str(corpus),
+                    str(out_bad),
+                    "--workload-name", "dissertation-smoke",
+                    "--expect-profile", "smoke",
+                    "--require-projectmir",
+                    "--solver-rev", "abc",
+                    "--ray-rev", "def",
+                    "--build", "Release",
+                    "--modes", "1",
+                    "--repeats", "1",
+                    "--timeout", "5",
+                    "--progress", "none",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_bad.returncode, 1)
+            with (out_bad / "projectmir_comparison.csv").open(encoding="utf-8") as fh:
+                crows = list(csv.DictReader(fh))
+            self.assertEqual(crows[0]["area_match"], "NO")
+
+    def test_dissertation_profile_validation_rejects_new_only_and_wrong_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = make_fake_binary(root)
+            # --new-only bundle has projectmir_revision = null -> rejected by --require-projectmir
+            corpus = root / "corpus.json"
+            corpus.write_text(
+                json.dumps(
+                    {
+                        "schema": "realistic-corpus-v1",
+                        "projectmir_revision": None,
+                        "cases": [
+                            {
+                                "id": "case-0",
+                                "cohort": "office",
+                                "tier": "core",
+                                "vertices": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 0},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "profile_runner.py"),
+                    str(fake_bin),
+                    str(corpus),
+                    str(root / "out"),
+                    "--require-projectmir",
+                    "--expect-profile", "smoke",
+                    "--solver-rev", "abc",
+                    "--ray-rev", "def",
+                    "--build", "Release",
+                    "--modes", "1",
+                    "--repeats", "1",
+                    "--progress", "none",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("projectmir_revision=null", proc.stderr)
+
+            # With non-null projectmir_revision + reference but wrong case count for smoke (1 != 12)
+            corpus.write_text(
+                json.dumps(
+                    {
+                        "schema": "realistic-corpus-v1",
+                        "projectmir_revision": "deadbeef" * 5,
+                        "cases": [
+                            {
+                                "id": "case-0",
+                                "cohort": "office",
+                                "tier": "core",
+                                "vertices": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 0},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root / "projectmir_reference.jsonl").write_text(
+                json.dumps({"case": "case-0", "method": "E", "status": "solved", "area": 12.0}) + "\n",
+                encoding="utf-8",
+            )
+            proc2 = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "profile_runner.py"),
+                    str(fake_bin),
+                    str(corpus),
+                    str(root / "out2"),
+                    "--require-projectmir",
+                    "--expect-profile", "smoke",
+                    "--solver-rev", "abc",
+                    "--ray-rev", "def",
+                    "--build", "Release",
+                    "--modes", "1",
+                    "--repeats", "1",
+                    "--progress", "none",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(proc2.returncode, 0)
+            self.assertIn("expected 12 cases, found 1", proc2.stderr)
+
+    def test_check_timeout_preserves_status_while_collecting_timings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = make_fake_binary(root)
+            corpus = root / "corpus.json"
+            corpus.write_text(
+                json.dumps(
+                    {
+                        "cases": [
+                            {
+                                "id": "case-ok",
+                                "cohort": "general",
+                                "vertices": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 0},
+                            },
+                            {
+                                "id": "case-timeout",
+                                "cohort": "general",
+                                "vertices": [[0, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 0},
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            check_csv = root / "check-results.csv"
+            # Step 4 (--check-only): one case times out -> exits 1 but flushes both rows
+            p_chk = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "profile_runner.py"),
+                    str(fake_bin),
+                    str(corpus),
+                    str(root / "out"),
+                    "--check-only",
+                    "--check-output", str(check_csv),
+                    "--solver-rev", "abc",
+                    "--ray-rev", "def",
+                    "--build", "Release",
+                    "--timeout", "0.4",
+                    "--progress", "none",
+                    "--heartbeat", "0",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p_chk.returncode, 1)
+            self.assertTrue(check_csv.is_file())
+
+            # Step 5 (timing): continues despite check failure, collects timings for passing case-ok,
+            # and prominently retains the failed/incomplete verification status in run.json & report.md.
+            out_dir = root / "out"
+            p_run = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "profile_runner.py"),
+                    str(fake_bin),
+                    str(corpus),
+                    str(out_dir),
+                    "--overwrite",
+                    "--workload-name", "stress-check-timeout",
+                    "--solver-rev", "abc",
+                    "--ray-rev", "def",
+                    "--build", "Release",
+                    "--modes", "1",
+                    "--repeats", "1",
+                    "--timeout", "0.4",
+                    "--check-exit-code", str(p_chk.returncode),
+                    "--check-results-csv", str(check_csv),
+                    "--progress", "none",
+                    "--heartbeat", "0",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p_run.returncode, 1)
+            with (out_dir / "summary.csv").open(encoding="utf-8") as fh:
+                by_id = {r["case"]: r for r in csv.DictReader(fh)}
+            # Unrelated passing case still got full timing results!
+            self.assertEqual(by_id["case-ok"]["solved"], "1")
+            self.assertTrue(float(by_id["case-ok"]["median_s"]) > 0)
+            self.assertEqual(by_id["case-timeout"]["timeout"], "1")
+            # Verification failure/incomplete status is retained in run.json and report.md
+            run_meta = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+            self.assertEqual(run_meta["verification"]["exit_code"], 1)
+            report_text = (out_dir / "report.md").read_text(encoding="utf-8")
+            self.assertIn("FAILED / INCOMPLETE", report_text)
+            self.assertIn("case-timeout", report_text)
 
 
 if __name__ == "__main__":

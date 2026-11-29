@@ -84,7 +84,17 @@ def ring_text(case: dict[str, Any]) -> str:
     return f"POLYGON {case['id']}\nRING {coords}\n"
 
 
-def load_cases(input_path: Path, tier: str | None = None, include_rejected: bool = False) -> tuple[list[dict[str, Any]], str]:
+EXPECTED_DISSERTATION_COUNTS = {
+    "smoke": 12,
+    "core": 55,
+    "stress": 4,
+    "all": 59,
+}
+
+
+def load_cases(
+    input_path: Path, tier: str | None = None, include_rejected: bool = False
+) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
     """Load cases from a JSON manifest/corpus or plain POLYGON/RING text file."""
     text = input_path.read_text(encoding="utf-8")
     if input_path.suffix.lower() == ".json":
@@ -92,6 +102,12 @@ def load_cases(input_path: Path, tier: str | None = None, include_rejected: bool
         raw_cases = payload["cases"]
         is_general = any("scope" in c for c in raw_cases)
         source_kind = "general_manifest" if is_general else "corpus_json"
+        corpus_meta: dict[str, Any] = {
+            "schema": payload.get("schema") or "",
+            "profile": payload.get("profile") or "",
+            "projectmir_revision": payload.get("projectmir_revision"),
+            "raw_case_count": len(raw_cases),
+        }
         cases: list[dict[str, Any]] = []
         for c in raw_cases:
             if tier and tier != "all" and c.get("tier") and c.get("tier") != tier:
@@ -108,10 +124,15 @@ def load_cases(input_path: Path, tier: str | None = None, include_rejected: bool
                     "scope": str(c.get("scope") or "accepted"),
                     "vertices": [[float(pt[0]), float(pt[1])] for pt in c["vertices"]],
                     "properties": dict(c.get("properties") or {}),
-                    "expected_diagnostic": c.get("expected_diagnostic") or "",
+                    "expected_diagnostic": c.get("expected_diagnostic") or c.get("expected_error") or "",
                 }
             )
-        return cases, source_kind
+        corpus_meta["in_scope_cases"] = sum(
+            1
+            for c in cases
+            if c["properties"].get("in_scope_expected", c["properties"].get("in_scope", c["properties"].get("collinear_triples", 0) == 0))
+        )
+        return cases, source_kind, corpus_meta
 
     # Plain POLYGON / RING file
     cases = []
@@ -138,7 +159,197 @@ def load_cases(input_path: Path, tier: str | None = None, include_rejected: bool
                     "expected_diagnostic": "",
                 }
             )
-    return cases, "rings_txt"
+    corpus_meta = {
+        "schema": "rings_txt",
+        "profile": tier or "",
+        "projectmir_revision": None,
+        "raw_case_count": len(cases),
+        "in_scope_cases": len(cases),
+    }
+    return cases, "rings_txt", corpus_meta
+
+
+def load_projectmir_references(ref_path: Path | None) -> dict[str, dict[str, Any]]:
+    """Load recorded ProjectMIR exact areas (method E, status solved) from JSONL."""
+    if ref_path is None or not ref_path.is_file():
+        return {}
+    refs: dict[str, dict[str, Any]] = {}
+    for line_no, line in enumerate(ref_path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get("method") != "E" or row.get("status") != "solved":
+            continue
+        cid = str(row["case"])
+        area = float(row["area"])
+        if not math.isfinite(area) or area <= 0:
+            raise ValueError(f"{ref_path}:{line_no}: invalid reference area for {cid!r}: {area!r}")
+        if cid in refs and not math.isclose(refs[cid]["area"], area, rel_tol=1e-12, abs_tol=0.0):
+            raise ValueError(f"{ref_path}:{line_no}: conflicting reference areas for {cid!r}")
+        refs[cid] = {
+            "area": area,
+            "rectangle_type": str(row.get("rectangle_type") or ""),
+        }
+    return refs
+
+
+def validate_corpus_profile(
+    cases: list[dict[str, Any]],
+    corpus_meta: dict[str, Any],
+    references: dict[str, dict[str, Any]],
+    expect_profile: str | None,
+    require_projectmir: bool,
+) -> dict[str, Any]:
+    """Validate corpus profile, size, and ProjectMIR reference coverage."""
+    case_ids = {c["id"] for c in cases}
+    ref_covered = sorted(case_ids & set(references))
+    in_scope_ids = {
+        c["id"]
+        for c in cases
+        if c["properties"].get("in_scope_expected", c["properties"].get("in_scope", c["properties"].get("collinear_triples", 0) == 0))
+    }
+    ref_in_scope = sorted(in_scope_ids & set(references))
+
+    if require_projectmir:
+        if corpus_meta.get("schema") != "realistic-corpus-v1":
+            raise ValueError(
+                f"expected realistic-corpus-v1 schema for preassembled dissertation corpus, got {corpus_meta.get('schema')!r}"
+            )
+        if not corpus_meta.get("projectmir_revision"):
+            raise ValueError(
+                "dissertation corpus has projectmir_revision=null (looks like a --new-only subset, not the full dissertation corpus)"
+            )
+        if not ref_covered:
+            raise ValueError(
+                "dissertation corpus has 0 ProjectMIR reference areas (missing or empty projectmir_reference.jsonl)"
+            )
+
+    if expect_profile:
+        recorded_profile = corpus_meta.get("profile") or ""
+        if recorded_profile and recorded_profile != expect_profile:
+            raise ValueError(f"corpus profile mismatch: file declares {recorded_profile!r}, expected {expect_profile!r}")
+        if expect_profile == "core" and any(c.get("tier") and c["tier"] != "core" for c in cases):
+            raise ValueError("core profile contains non-core cases")
+        if expect_profile == "stress" and any(c.get("tier") and c["tier"] != "stress" for c in cases):
+            raise ValueError("stress profile contains non-stress cases")
+        if require_projectmir and expect_profile in EXPECTED_DISSERTATION_COUNTS:
+            want = EXPECTED_DISSERTATION_COUNTS[expect_profile]
+            if len(cases) != want:
+                raise ValueError(
+                    f"dissertation profile {expect_profile!r} expected {want} cases, found {len(cases)}"
+                )
+
+    return {
+        "schema": corpus_meta.get("schema") or "",
+        "profile": expect_profile or corpus_meta.get("profile") or "",
+        "projectmir_revision": corpus_meta.get("projectmir_revision"),
+        "case_count": len(cases),
+        "in_scope_cases": len(in_scope_ids),
+        "reference_cases": len(ref_covered),
+        "reference_in_scope_cases": len(ref_in_scope),
+    }
+
+
+def run_check_only(
+    binary: Path,
+    cases: list[dict[str, Any]],
+    references: dict[str, dict[str, Any]],
+    output_csv: Path,
+    timeout: float,
+    progress_mode: str,
+    heartbeat_seconds: float,
+) -> int:
+    """Run `choi_benchmark --check` per case with timeout and ProjectMIR reference checks."""
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    failures = 0
+    total = len(cases)
+    started_all = time.perf_counter()
+    unicode_chars = supports_unicode(sys.stdout)
+    with output_csv.open("w", newline="", encoding="utf-8") as fh, tempfile.TemporaryDirectory() as scratch:
+        fields = [
+            "case", "cohort", "vertices", "status", "area", "type", "exact_agree", "exact_valid",
+            "ref_area", "ref_match", "seconds", "diagnostic",
+        ]
+        writer = csv.DictWriter(fh, fieldnames=fields)
+        writer.writeheader()
+        fh.flush()
+        case_file = Path(scratch) / "case.txt"
+        for idx, case in enumerate(cases, start=1):
+            case_file.write_text(ring_text(case), encoding="ascii")
+            timed_out, rc, elapsed, stdout, stderr = run_process_with_heartbeat(
+                [str(binary), "--check", str(case_file)],
+                timeout=timeout,
+                heartbeat_seconds=heartbeat_seconds,
+            )
+            ref = references.get(case["id"])
+            ref_area_s = f"{ref['area']:.15g}" if ref else ""
+            row: dict[str, Any] = {
+                "case": case["id"],
+                "cohort": case["cohort"],
+                "vertices": len(case["vertices"]),
+                "status": "error",
+                "area": "",
+                "type": "",
+                "exact_agree": "",
+                "exact_valid": "",
+                "ref_area": ref_area_s,
+                "ref_match": "",
+                "seconds": f"{elapsed:.3f}",
+                "diagnostic": "",
+            }
+            if timed_out:
+                row["status"] = "timeout"
+                row["diagnostic"] = f"timed out after {timeout:.0f}s"
+                failures += 1
+            else:
+                parsed = list(csv.DictReader(io.StringIO(stdout)))
+                err_rows = [r for r in parsed if r.get("status") == "error"]
+                ok_rows = [r for r in parsed if r.get("status") == "ok"]
+                if err_rows and not ok_rows:
+                    msgs = [r.get("diagnostic") or r.get("area") or "" for r in err_rows]
+                    expected_collinear = (case.get("properties") or {}).get("collinear_triples", 0) > 0
+                    expected_diag = (case.get("expected_diagnostic") or "").lower()
+                    is_scope = (
+                        (expected_collinear and all("collinear" in m.lower() for m in msgs))
+                        or (bool(expected_diag) and any(expected_diag in m.lower() for m in msgs))
+                    )
+                    row["status"] = "scope_rejection" if is_scope else "error"
+                    row["diagnostic"] = "; ".join(msgs)
+                    if not is_scope:
+                        failures += 1
+                elif rc == 0 and ok_rows and all(r.get("case") == case["id"] for r in ok_rows):
+                    first = ok_rows[0]
+                    area = float(first["area"])
+                    agree = all(r.get("exact_agree") == "1" for r in ok_rows)
+                    valid = all(r.get("exact_valid") == "1" for r in ok_rows)
+                    row["area"] = f"{area:.15g}"
+                    row["type"] = first.get("type") or ""
+                    row["exact_agree"] = "1" if agree else "0"
+                    row["exact_valid"] = "1" if valid else "0"
+                    ref_ok = True
+                    if ref:
+                        ref_ok = math.isfinite(area) and math.isclose(area, ref["area"], rel_tol=1e-12, abs_tol=0.0)
+                        row["ref_match"] = "yes" if ref_ok else "NO"
+                    if agree and valid and ref_ok:
+                        row["status"] = "ok"
+                    else:
+                        row["status"] = "mismatch"
+                        row["diagnostic"] = f"agree={agree} valid={valid} ref_ok={ref_ok}"
+                        failures += 1
+                else:
+                    row["status"] = "error"
+                    row["diagnostic"] = (stderr.strip() or f"exit={rc}")[:200]
+                    failures += 1
+            writer.writerow(row)
+            fh.flush()
+            if progress_mode != "none":
+                bar = render_bar(idx, total, unicode_chars=unicode_chars)
+                print(
+                    f"[check] {bar} ({idx}/{total}) | elapsed {format_duration(time.perf_counter() - started_all)} | "
+                    f"{case['id']} -> {row['status']}" + (f" (ref={row['ref_match']})" if row["ref_match"] else ""),
+                    flush=True,
+                )
+    return 1 if failures else 0
 
 
 def interleaved_order(modes: list[str], rep_index: int) -> list[str]:
@@ -462,6 +673,27 @@ def fmt_opt(val: float | None, digits: int = 6) -> str:
     return f"{val:.{digits}f}"
 
 
+def summarize_check_csv(check_csv: Path | None) -> dict[str, Any]:
+    """Read general_corpus.py check or profile_runner --check-only CSV to surface failures."""
+    if check_csv is None or not check_csv.is_file():
+        return {"present": False, "rows": 0, "unexpected": []}
+    with check_csv.open(encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    unexpected: list[dict[str, str]] = []
+    for r in rows:
+        status = (r.get("status") or "").strip().lower()
+        ok_statuses = {"ok", "rejected", "rejected_ok", "scope_rejection"}
+        if status not in ok_statuses:
+            unexpected.append(
+                {
+                    "case": r.get("case") or r.get("id") or "",
+                    "status": r.get("status") or "unknown",
+                    "detail": (r.get("diagnostic") or r.get("error") or r.get("message") or "")[:160],
+                }
+            )
+    return {"present": True, "rows": len(rows), "unexpected": unexpected}
+
+
 def write_summary_artifacts(
     output_dir: Path,
     metadata: dict[str, Any],
@@ -469,14 +701,16 @@ def write_summary_artifacts(
     modes: list[str],
     all_records: list[dict[str, Any]],
     progress: ProgressReporter,
+    references: dict[str, dict[str, Any]] | None = None,
+    check_info: dict[str, Any] | None = None,
     assembly_text: str = "",
 ) -> dict[str, Any]:
-    """Compute and write summary.csv, per_type_summary.csv, cohort_summary.csv, scaling_summary.csv, report.md."""
+    """Compute and write summary.csv, per_type_summary.csv, cohort_summary.csv, scaling_summary.csv, projectmir_comparison.csv, report.md."""
+    references = references or {}
+    check_info = check_info or {}
     by_case_mode: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for rec in all_records:
         by_case_mode.setdefault((rec["case"], rec["mode"]), []).append(rec)
-
-    case_lookup = {c["id"]: c for c in cases}
 
     # Precompute 1-thread medians for speedup column
     med_1t: dict[str, float] = {}
@@ -494,12 +728,13 @@ def write_summary_artifacts(
             "median_s", "min_s", "max_s", "spread_s",
             "setup_median_s", "a_to_e_median_s", "f_gen_median_s", "f_eval_median_s",
             "f_evaluated", "f_pruned", "f_pruned_pct", "speedup_vs_1t",
-            "area", "type",
+            "area", "type", "ref_area", "ref_match",
         ]
         writer = csv.DictWriter(fh, fieldnames=fieldnames)
         writer.writeheader()
         for c in cases:
             cid = c["id"]
+            ref = references.get(cid)
             for mode in modes:
                 rows = by_case_mode.get((cid, mode), [])
                 solved_rows = [r for r in rows if r["status"] == "solved"]
@@ -522,6 +757,15 @@ def write_summary_artifacts(
                 speedup = None
                 if med_s and med_s > 0 and cid in med_1t and mode != "full":
                     speedup = med_1t[cid] / med_s
+
+                ref_area_s = f"{ref['area']:.15g}" if ref else ""
+                ref_match_s = ""
+                if ref and solved_rows:
+                    all_ok = all(
+                        math.isfinite(r["area"]) and math.isclose(r["area"], ref["area"], rel_tol=1e-12, abs_tol=0.0)
+                        for r in solved_rows
+                    )
+                    ref_match_s = "yes" if all_ok else "NO"
 
                 row_obj = {
                     "case": cid,
@@ -547,6 +791,8 @@ def write_summary_artifacts(
                     "speedup_vs_1t": fmt_opt(speedup, 3),
                     "area": f"{solved_rows[0]['area']:.15g}" if solved_rows else "",
                     "type": solved_rows[0]["type"] if solved_rows else "",
+                    "ref_area": ref_area_s,
+                    "ref_match": ref_match_s,
                 }
                 writer.writerow(row_obj)
                 summary_rows.append(
@@ -562,6 +808,46 @@ def write_summary_artifacts(
                         "_f_eval_s": stage_med("f_evaluate"),
                     }
                 )
+
+    # projectmir_comparison.csv (when ProjectMIR reference areas are available)
+    ref_rows: list[dict[str, Any]] = []
+    if references:
+        ref_mode = "1" if "1" in modes else modes[0]
+        with (output_dir / "projectmir_comparison.csv").open("w", newline="", encoding="utf-8") as fh:
+            fields = ["case", "cohort", "vertices", "mode", "status", "choi_area", "projectmir_area", "area_match", "choi_type", "projectmir_type"]
+            writer = csv.DictWriter(fh, fieldnames=fields)
+            writer.writeheader()
+            for c in cases:
+                cid = c["id"]
+                if cid not in references:
+                    continue
+                ref = references[cid]
+                sub = [r for r in summary_rows if r["case"] == cid and r["mode"] == ref_mode]
+                srow = sub[0] if sub else None
+                status = "missing"
+                if srow:
+                    if srow["solved"] > 0:
+                        status = "solved"
+                    elif srow["scope_rejection"] > 0:
+                        status = "scope_rejection"
+                    elif srow["timeout"] > 0:
+                        status = "timeout"
+                    elif srow["error"] > 0:
+                        status = "error"
+                crow = {
+                    "case": cid,
+                    "cohort": c["cohort"],
+                    "vertices": len(c["vertices"]),
+                    "mode": ref_mode,
+                    "status": status,
+                    "choi_area": srow["area"] if srow else "",
+                    "projectmir_area": f"{ref['area']:.15g}",
+                    "area_match": srow["ref_match"] if srow else "",
+                    "choi_type": srow["type"] if srow else "",
+                    "projectmir_type": ref.get("rectangle_type", ""),
+                }
+                writer.writerow(crow)
+                ref_rows.append(crow)
 
     # per_type_summary.csv (when full mode is present)
     has_full = "full" in modes
@@ -675,10 +961,56 @@ def write_summary_artifacts(
         f"| Machine / CPU | `{metadata.get('machine', '')}` / `{metadata.get('cpu', '')}` |",
         f"| Logical CPUs | `{metadata.get('logical_cpus', '')}` |",
         f"| Modes (interleaved) | `{', '.join(modes)}` × `{metadata.get('repeats', '')}` repeats (timeout `{metadata.get('timeout', '')}s`) |",
+        f"| Corpus profile / size | `{metadata.get('corpus_profile', '') or metadata.get('tier', 'all')}` ({metadata.get('case_count', 0)} cases, {metadata.get('in_scope_cases', 0)} in general-position scope, {metadata.get('reference_cases', 0)} with ProjectMIR reference areas) |",
+        f"| ProjectMIR revision | `{metadata.get('projectmir_revision') or 'none'}` |",
         f"| Input SHA-256 | `{metadata.get('corpus_sha256', '')}` |",
         f"| Binary SHA-256 | `{metadata.get('binary_sha256', '')}` |",
         "",
     ]
+
+    # Exact verification status (never silently dropped if a check case timed out or failed)
+    check_rc = check_info.get("exit_code")
+    if check_rc is not None:
+        check_summary = check_info.get("summary") or {}
+        unexpected_checks = check_summary.get("unexpected") or []
+        if check_rc == 0:
+            lines.extend([
+                f"> [!NOTE]\n> **Exact verification (`--check`):** PASSED (`{check_summary.get('rows', 0)}` checked cases, 0 unexpected outcomes).",
+                "",
+            ])
+        else:
+            lines.extend([
+                f"> [!CAUTION]\n> **Exact verification (`--check`):** FAILED / INCOMPLETE (exit `{check_rc}`, `{len(unexpected_checks)}` unexpected/timed-out case(s) out of `{check_summary.get('rows', 0)}`). Independent timing results were still collected below.",
+                "",
+            ])
+            if unexpected_checks:
+                lines.extend([
+                    "| Check Case | Status | Detail |",
+                    "| --- | --- | --- |",
+                ])
+                for item in unexpected_checks:
+                    lines.append(f"| `{item['case']}` | `{item['status']}` | {item['detail']} |")
+                lines.append("")
+
+    if ref_rows:
+        matched = sum(1 for r in ref_rows if r["area_match"] == "yes")
+        mismatched = sum(1 for r in ref_rows if r["area_match"] == "NO")
+        checked_n = matched + mismatched
+        lines.extend([
+            "## ProjectMIR Reference Area Comparison",
+            "",
+            f"Compared `{checked_n}` solved cases against recorded ProjectMIR exact areas (`rel_tol = 1e-12`): **{matched} matched**, **{mismatched} mismatched** (out of `{len(ref_rows)}` reference cases in this corpus; full table in `projectmir_comparison.csv`).",
+            "",
+        ])
+        if mismatched:
+            lines.extend([
+                "| Case | Mode | Solver Area | ProjectMIR Area | Match |",
+                "| --- | --- | ---: | ---: | --- |",
+            ])
+            for r in ref_rows:
+                if r["area_match"] == "NO":
+                    lines.append(f"| `{r['case']}` | `{r['mode']}` | `{r['choi_area']}` | `{r['projectmir_area']}` | **NO** |")
+            lines.append("")
 
     max_threads = max((int(m) for m in modes if m.isdigit()), default=1)
     avail_cpus = metadata.get("logical_cpus") or 1
@@ -845,6 +1177,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--heartbeat", type=float, default=15.0, help="seconds between live heartbeat updates (0 disables)")
     parser.add_argument("--assembly-binary", type=Path, default=None, help="optional experiment_assembly executable")
     parser.add_argument("--assembly-timeout", type=float, default=600.0, help="timeout in seconds for experiment_assembly")
+    parser.add_argument("--reference-jsonl", type=Path, default=None, help="ProjectMIR reference JSONL (auto-detected next to corpus.json if present)")
+    parser.add_argument("--no-auto-reference", action="store_true", help="do not auto-load sibling projectmir_reference.jsonl")
+    parser.add_argument("--expect-profile", choices=("smoke", "core", "stress", "all"), default=None, help="validate corpus profile/tier composition before running")
+    parser.add_argument("--require-projectmir", action="store_true", help="require full ProjectMIR-backed realistic-corpus-v1 (rejects --new-only)")
+    parser.add_argument("--check-only", action="store_true", help="run choi_benchmark --check per case and write check-results.csv instead of timing")
+    parser.add_argument("--check-output", type=Path, default=None, help="CSV output path for --check-only (defaults to <output>/check-results.csv)")
+    parser.add_argument("--check-exit-code", type=int, default=None, help="exit code of a prior exact verification step to record in report.md")
+    parser.add_argument("--check-results-csv", type=Path, default=None, help="CSV from a prior exact verification step to summarize in report.md")
     parser.add_argument("--summary-file", type=Path, default=None, help="append Markdown report here (e.g. $GITHUB_STEP_SUMMARY)")
     parser.add_argument("--overwrite", action="store_true", help="allow writing into an existing output directory")
     args = parser.parse_args(argv)
@@ -859,7 +1199,7 @@ def main(argv: list[str] | None = None) -> int:
 
     binary = args.binary.resolve(strict=True)
     input_path = args.input.resolve(strict=True)
-    cases, source_kind = load_cases(input_path, tier=args.tier, include_rejected=args.include_rejected)
+    cases, source_kind, corpus_meta = load_cases(input_path, tier=args.tier, include_rejected=args.include_rejected)
 
     known = {c["id"] for c in cases}
     if len(known) != len(cases):
@@ -873,14 +1213,59 @@ def main(argv: list[str] | None = None) -> int:
     if not cases:
         parser.error("no cases selected")
 
+    ref_path: Path | None = args.reference_jsonl
+    if ref_path is None and not args.no_auto_reference and input_path.suffix.lower() == ".json":
+        sibling = input_path.parent / "projectmir_reference.jsonl"
+        if sibling.is_file():
+            ref_path = sibling
+    try:
+        references = load_projectmir_references(ref_path)
+        profile_summary = validate_corpus_profile(
+            cases=cases,
+            corpus_meta=corpus_meta,
+            references=references,
+            expect_profile=args.expect_profile,
+            require_projectmir=args.require_projectmir,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    if args.check_only:
+        out_csv = args.check_output or (args.output / "check-results.csv")
+        return run_check_only(
+            binary=binary,
+            cases=cases,
+            references=references,
+            output_csv=out_csv,
+            timeout=args.timeout,
+            progress_mode=args.progress,
+            heartbeat_seconds=args.heartbeat,
+        )
+
     if args.output.exists() and not args.overwrite:
         parser.error(f"output directory already exists: {args.output} (pass --overwrite to reuse)")
     args.output.mkdir(parents=True, exist_ok=True)
+
+    check_info: dict[str, Any] = {}
+    if args.check_exit_code is not None or args.check_results_csv is not None:
+        check_info = {
+            "exit_code": args.check_exit_code if args.check_exit_code is not None else 0,
+            "csv": str(args.check_results_csv) if args.check_results_csv else "",
+            "summary": summarize_check_csv(args.check_results_csv),
+        }
 
     metadata = {
         "workload_name": args.workload_name,
         "source_kind": source_kind,
         "tier": args.tier or "all",
+        "corpus_schema": profile_summary["schema"],
+        "corpus_profile": profile_summary["profile"],
+        "projectmir_revision": profile_summary["projectmir_revision"],
+        "in_scope_cases": profile_summary["in_scope_cases"],
+        "reference_cases": profile_summary["reference_cases"],
+        "reference_in_scope_cases": profile_summary["reference_in_scope_cases"],
+        "reference_jsonl": str(ref_path.resolve()) if (ref_path and ref_path.is_file()) else "",
+        "verification": check_info,
         "solver_rev": args.solver_rev,
         "ray_rev": args.ray_rev,
         "build": args.build,
@@ -942,7 +1327,24 @@ def main(argv: list[str] | None = None) -> int:
                         heartbeat_seconds=args.heartbeat,
                         on_heartbeat=hb,
                     )
-                    full_rec = dict(rec, case=case["id"], cohort=case["cohort"], mode=mode, repeat=rep + 1)
+                    ref = references.get(case["id"])
+                    ref_match = ""
+                    if ref and rec["status"] == "solved":
+                        ok_ref = math.isfinite(rec["area"]) and math.isclose(
+                            rec["area"], ref["area"], rel_tol=1e-12, abs_tol=0.0
+                        )
+                        ref_match = "yes" if ok_ref else "NO"
+                        if not ok_ref:
+                            failures = True
+                    full_rec = dict(
+                        rec,
+                        case=case["id"],
+                        cohort=case["cohort"],
+                        mode=mode,
+                        repeat=rep + 1,
+                        ref_area=(ref["area"] if ref else None),
+                        ref_match=ref_match,
+                    )
                     all_records.append(full_rec)
                     raw_fh.write(json.dumps(full_rec, allow_nan=False) + "\n")
                     raw_fh.flush()
@@ -950,7 +1352,16 @@ def main(argv: list[str] | None = None) -> int:
                         failures = True
                     progress.update(case["id"], mode, rep + 1, args.repeats, full_rec)
             # Flush partial summaries after every case so timeouts/cancellations keep complete tables.
-            write_summary_artifacts(args.output, metadata, cases, args.modes, all_records, progress)
+            write_summary_artifacts(
+                args.output,
+                metadata,
+                cases,
+                args.modes,
+                all_records,
+                progress,
+                references=references,
+                check_info=check_info,
+            )
 
     assembly_text = ""
     if args.assembly_binary:
@@ -977,7 +1388,17 @@ def main(argv: list[str] | None = None) -> int:
                 assembly_text += f"\n[experiment_assembly exited with code {rc}]\n"
             (args.output / "assembly_counters.txt").write_text(assembly_text, encoding="utf-8")
 
-    summary_info = write_summary_artifacts(args.output, metadata, cases, args.modes, all_records, progress, assembly_text=assembly_text)
+    summary_info = write_summary_artifacts(
+        args.output,
+        metadata,
+        cases,
+        args.modes,
+        all_records,
+        progress,
+        references=references,
+        check_info=check_info,
+        assembly_text=assembly_text,
+    )
     if args.summary_file:
         with args.summary_file.open("a", encoding="utf-8") as sfh:
             sfh.write(summary_info["report_md"] + "\n")

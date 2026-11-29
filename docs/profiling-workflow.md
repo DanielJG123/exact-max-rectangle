@@ -12,15 +12,15 @@ Open **Actions → Profile → Run workflow** (or use `gh workflow run profile.y
 | Input | Default | Purpose |
 | --- | --- | --- |
 | `solver_ref` | `""` (branch head) | Git ref/SHA of `exact-max-rectangle` to build and profile |
-| `workload` | `general-smoke` | `general-smoke` (11 cases), `general-stress` (89 cases), `general-all` (100 cases), `scaling-smoke`, `scaling-full`, or `dissertation-corpus` |
+| `workload` | `general-smoke` | `general-smoke` (11 cases), `general-stress` (89 cases), `general-all` (100 cases), `scaling-smoke`, `scaling-full`, `realistic-new-only` (explicit standalone `#11` `--new-only` subset, 0 ProjectMIR references), or `dissertation-preassembled` (validated preassembled `#11` profile with `projectmir_reference.jsonl`) |
 | `modes` | `full 1 4` | Interleaved solver modes (`full` = per-type `largest_rectangles_by_type`; integers = pruned `largest()` thread counts) |
 | `repeats` | `3` | Interleaved repeats per `(case, mode)` for median, min, max, and spread |
 | `timeout_seconds` | `120` | Per-invocation timeout (use `300`+ for stress runs) |
-| `run_checks` | `true` | Run `tools/general_corpus.py check` before timing on general workloads |
+| `run_checks` | `true` | Run exact verification (`general_corpus.py check` for general workloads, or `profile_runner.py --check-only` with `choi_benchmark --check` + ProjectMIR area checks for realistic/dissertation workloads). A single check timeout never skips independent timing; check failure status is retained in `report.md` and fails the job after artifacts upload |
 | `include_assembly_counters` | `true` | Also run `experiment_assembly` for steady operation counts |
-| `corpus_ref` | `""` | Git ref for `dissertation-corpus` only (e.g. a private branch with `corpus.json` or `corpus-issue-11`) |
-| `corpus_tier` | `smoke` | `smoke`, `core`, or `all` (used only for `dissertation-corpus`) |
-| `confirm_corpus_cleared` | `false` | Privacy guard: must be `true` to run `dissertation-corpus` on a public repository |
+| `corpus_ref` | `""` | Git ref for `realistic-new-only` (e.g. `#11` source ref) or a cleared `dissertation-preassembled` profile. Note: every branch of a public repository is public; never place private dissertation inputs on a branch of a public repository |
+| `corpus_tier` | `smoke` | `smoke`, `core`, `stress`, or `all` (validated against expected size and ProjectMIR coverage for `dissertation-preassembled`) |
+| `confirm_corpus_cleared` | `false` | Privacy guard: must be `true` to run `dissertation-preassembled` on a public repository |
 
 ### Example CLI dispatches
 
@@ -61,12 +61,15 @@ Each run uploads `profile-<workload>-<short_sha>-run<run_id>` containing:
 - `cohort_summary.csv`: grouped latency and speedup per cohort/family (separating office-style cases from non-office/stress cases and general-purpose families).
 - `scaling_summary.csv`: per-family size medians and fitted power-law exponent `alpha` (`t ~ n^alpha`) when multiple sizes are present.
 - `assembly_counters.txt`: `experiment_assembly` operation counters (when enabled).
-- `check-results-<tier>.csv`: exact verification output from `tools/general_corpus.py check` (when enabled).
+- `projectmir_comparison.csv`: solver vs recorded ProjectMIR exact areas (`rel_tol = 1e-12`) whenever `projectmir_reference.jsonl` is present alongside `corpus.json`.
+- `check-results-<tier>.csv` & `check_status.txt`: exact verification output (`general_corpus.py check` or `profile_runner.py --check-only`). If any check case times out or fails, independent timing still runs for all cases, and the failure status is retained in `report.md` and enforced at the end of the job.
 - `report.md`, `progress.json`, `profile.log`: human-readable summary and full console log.
 
 ## Local & Private Reproduction
 
-The exact same runner works locally (with an interactive in-place terminal progress bar on TTYs) for idle-machine measurements, private dissertation corpus runs, and `perf` / VTune hot-spot captures:
+Every branch of a public repository is public. Keep private dissertation corpora (#11) out of
+public repository branches and run the exact same runner locally or in a separate private
+repository (with an interactive in-place terminal progress bar on TTYs):
 
 ```sh
 # 1. Build Release benchmark targets (no CHOI_FAST_TESTS)

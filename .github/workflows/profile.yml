@@ -1,14 +1,16 @@
 name: Profile
 
 # Manually triggered profiling workflow (issue #10).
-# Separate from PR and push CI: triggered exclusively via workflow_dispatch.
 # - Uses a fixed runner image label (ubuntu-24.04) and full Release builds.
 # - Builds before timing, runs one benchmark process at a time, interleaves modes
 #   across repeats, streams a live progress bar with ETA and 15s heartbeats, and
 #   always uploads raw repeats, summaries, logs, and Markdown report as artifacts.
-# - Public general-purpose and scaling workloads run on hosted CI by default.
-#   Dissertation corpus runs are guarded on public repositories unless explicitly
-#   confirmed cleared (otherwise run tools/profile_runner.py in a private environment).
+# - A single exact-check timeout never skips independent timing; check failure status
+#   is preserved in report.md/run.json and fails the job after artifacts are uploaded.
+# - Public general-purpose, scaling, and standalone realistic-new-only workloads run
+#   on hosted CI. Full dissertation-preassembled runs require cleared inputs with
+#   validated profile/size/ProjectMIR reference coverage (every branch of a public
+#   repository is public; run private dissertation data locally or in a private repo).
 on:
   workflow_dispatch:
     inputs:
@@ -18,7 +20,7 @@ on:
         default: ''
         type: string
       workload:
-        description: 'Workload to run (general-smoke is the quick default)'
+        description: 'Workload (general-smoke is the quick default)'
         required: true
         default: 'general-smoke'
         type: choice
@@ -28,7 +30,8 @@ on:
           - general-all
           - scaling-smoke
           - scaling-full
-          - dissertation-corpus
+          - realistic-new-only
+          - dissertation-preassembled
       modes:
         description: 'Solver modes to interleave (full = per-type, integers = pruned threads)'
         required: true
@@ -55,7 +58,7 @@ on:
         default: '120'
         type: string
       run_checks:
-        description: 'Run exact correctness checks before timing (general workloads)'
+        description: 'Run exact verification checks (and ProjectMIR area checks if present)'
         required: false
         default: true
         type: boolean
@@ -65,31 +68,40 @@ on:
         default: true
         type: boolean
       corpus_ref:
-        description: 'Git ref with realistic_corpus.py (only for dissertation-corpus)'
+        description: 'Git ref for realistic-new-only (#11 branch) or cleared dissertation-preassembled'
         required: false
         default: ''
         type: string
       corpus_tier:
-        description: 'Dissertation corpus profile (only for dissertation-corpus)'
+        description: 'Profile tier for realistic-new-only or dissertation-preassembled'
         required: false
         default: 'smoke'
         type: choice
         options:
           - smoke
           - core
+          - stress
           - all
       confirm_corpus_cleared:
-        description: 'Confirm dissertation corpus inputs/outputs are cleared for a public runner'
+        description: 'Confirm dissertation-preassembled inputs/outputs are cleared for a public runner'
         required: false
         default: false
         type: boolean
+  # Temporary path-filtered PR trigger so profiling workflow PRs execute a hosted
+  # general-smoke dry run before profile.yml lands on the default branch.
+  pull_request:
+    paths:
+      - '.github/workflows/profile.yml'
+      - 'tools/profile_runner.py'
+      - 'tests/test_profile_runner.py'
+      - 'tests/choi_benchmark.cpp'
 
 permissions:
   contents: read
 
 jobs:
   profile:
-    name: Profile (${{ inputs.workload }}, modes=${{ inputs.modes }}, r=${{ inputs.repeats }})
+    name: Profile (${{ inputs.workload || 'general-smoke' }}, modes=${{ inputs.modes || 'full 1 4' }}, r=${{ inputs.repeats || '3' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -105,24 +117,25 @@ jobs:
           path: solver
           persist-credentials: false
 
-      - name: Guard dissertation corpus privacy on public repositories
-        if: inputs.workload == 'dissertation-corpus'
+      - name: Guard corpus inputs and privacy
+        if: inputs.workload == 'dissertation-preassembled' || inputs.workload == 'realistic-new-only'
         env:
+          WORKLOAD: ${{ inputs.workload }}
           IS_PRIVATE: ${{ github.event.repository.private }}
           CLEARED: ${{ inputs.confirm_corpus_cleared }}
           CORPUS_REF: ${{ inputs.corpus_ref }}
         run: |
           if [ -z "$CORPUS_REF" ]; then
-            echo "::error::dissertation-corpus requires inputs.corpus_ref to be set."
+            echo "::error::${WORKLOAD} requires inputs.corpus_ref to be set."
             exit 1
           fi
-          if [ "$IS_PRIVATE" != "true" ] && [ "$CLEARED" != "true" ]; then
-            echo "::error::Refusing to run dissertation-corpus on a public runner without confirm_corpus_cleared=true. Run tools/profile_runner.py in a private environment instead."
+          if [ "$WORKLOAD" = "dissertation-preassembled" ] && [ "$IS_PRIVATE" != "true" ] && [ "$CLEARED" != "true" ]; then
+            echo "::error::Refusing to run dissertation-preassembled on a public runner without confirm_corpus_cleared=true. Every branch of a public repository is public; run private dissertation data locally or in a private repository."
             exit 1
           fi
 
-      - name: Checkout dissertation corpus ref (when selected)
-        if: inputs.workload == 'dissertation-corpus'
+      - name: Checkout corpus ref (when selected)
+        if: inputs.workload == 'dissertation-preassembled' || inputs.workload == 'realistic-new-only'
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.corpus_ref }}
@@ -135,10 +148,12 @@ jobs:
       - name: Record runner environment, hardware, and revisions
         id: env
         env:
-          MODES: ${{ inputs.modes }}
-          WORKLOAD: ${{ inputs.workload }}
-          REPEATS: ${{ inputs.repeats }}
-          TIMEOUT_S: ${{ inputs.timeout_seconds }}
+          WORKLOAD: ${{ inputs.workload || 'general-smoke' }}
+          MODES: ${{ inputs.modes || 'full 1 4' }}
+          REPEATS: ${{ inputs.repeats || '3' }}
+          TIMEOUT_S: ${{ inputs.timeout_seconds || '120' }}
+          RUN_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_checks || 'true' }}
+          INCLUDE_ASM: ${{ github.event_name == 'workflow_dispatch' && inputs.include_assembly_counters || 'true' }}
         run: |
           mkdir -p profile-output
           SOLVER_SHA="$(git -C solver rev-parse HEAD)"
@@ -153,10 +168,13 @@ jobs:
           BUILD_DESC="Release (-O3), ${CXX_VER}, ${DEPS_VER}"
 
           {
+            echo "event=$GITHUB_EVENT_NAME"
             echo "workload=$WORKLOAD"
             echo "modes=$MODES"
             echo "repeats=$REPEATS"
             echo "timeout_seconds=$TIMEOUT_S"
+            echo "run_checks=$RUN_CHECKS"
+            echo "include_assembly_counters=$INCLUDE_ASM"
             echo "runner_image=$RUNNER_IMAGE"
             echo "solver_sha=$SOLVER_SHA"
             echo "tooling_sha=$TOOLING_SHA"
@@ -172,7 +190,6 @@ jobs:
             lscpu
           } | tee profile-output/environment.txt
 
-          # Confirm core count for multi-thread modes.
           MAX_T=1
           for m in $MODES; do
             if [[ "$m" =~ ^[0-9]+$ ]] && [ "$m" -gt "$MAX_T" ]; then
@@ -186,6 +203,12 @@ jobs:
           fi
 
           {
+            echo "workload=$WORKLOAD"
+            echo "modes=$MODES"
+            echo "repeats=$REPEATS"
+            echo "timeout_s=$TIMEOUT_S"
+            echo "run_checks=$RUN_CHECKS"
+            echo "include_asm=$INCLUDE_ASM"
             echo "solver_sha=$SOLVER_SHA"
             echo "solver_short=$SOLVER_SHORT"
             echo "ray_sha=$RAY_SHA"
@@ -195,7 +218,7 @@ jobs:
 
       - name: 2/6 Build Release benchmark binaries
         env:
-          INCLUDE_ASM: ${{ inputs.include_assembly_counters }}
+          INCLUDE_ASM: ${{ steps.env.outputs.include_asm }}
         run: |
           # Build before timing in full Release mode (no CHOI_FAST_TESTS).
           cmake -S solver -B build-solver -G Ninja \
@@ -206,23 +229,26 @@ jobs:
           if [ "$INCLUDE_ASM" = "true" ]; then
             cmake --build build-solver --target experiment_assembly -j 1
           fi
-          # Record the exact fetched ray-shooting revision if FetchContent populated _deps/prs-src.
           if [ -d build-solver/_deps/prs-src/.git ]; then
             echo "fetched_prs_sha=$(git -C build-solver/_deps/prs-src rev-parse HEAD)" >> profile-output/environment.txt
           fi
 
-      - name: 3/6 Assemble workload and record input hashes
+      - name: 3/6 Assemble workload and validate corpus profile
         id: workload
         env:
-          WORKLOAD: ${{ inputs.workload }}
-          CORPUS_TIER: ${{ inputs.corpus_tier }}
+          WORKLOAD: ${{ steps.env.outputs.workload }}
+          CORPUS_TIER: ${{ inputs.corpus_tier || 'smoke' }}
         run: |
           mkdir -p workload-input
+          CHECK_KIND="none"
+          EXTRA_VALIDATOR_ARGS=""
+          WORKLOAD_LABEL="$WORKLOAD"
           case "$WORKLOAD" in
             general-smoke|general-stress|general-all)
               TIER="${WORKLOAD#general-}"
               python3 tooling/tools/general_corpus.py rings --tier "$TIER" --output workload-input
               INPUT_FILE="workload-input/general_manifest.json"
+              CHECK_KIND="general"
               echo "check_dir=workload-input" >> "$GITHUB_OUTPUT"
               echo "check_tier=$TIER" >> "$GITHUB_OUTPUT"
               ;;
@@ -240,13 +266,47 @@ jobs:
               done
               INPUT_FILE="workload-input/scaling_rings.txt"
               ;;
-            dissertation-corpus)
-              if [ -f "corpus-src/corpus.json" ]; then
-                cp "corpus-src/corpus.json" workload-input/corpus.json
+            realistic-new-only)
+              # Explicitly standalone non-ProjectMIR subset from #11 (0 ProjectMIR references).
+              PROFILE="$CORPUS_TIER"
+              if [ "$PROFILE" = "stress" ]; then
+                PROFILE="all"
+              fi
+              python3 corpus-src/tools/realistic_corpus.py --new-only --profile "$PROFILE" --output workload-input
+              INPUT_FILE="workload-input/corpus.json"
+              CHECK_KIND="corpus"
+              WORKLOAD_LABEL="realistic-new-only-${CORPUS_TIER}"
+              if [ "$CORPUS_TIER" = "stress" ]; then
+                EXTRA_VALIDATOR_ARGS="--tier stress --expect-profile stress"
               else
-                python3 corpus-src/tools/realistic_corpus.py --new-only --profile "$CORPUS_TIER" --output workload-input
+                EXTRA_VALIDATOR_ARGS="--expect-profile $CORPUS_TIER"
+              fi
+              ;;
+            dissertation-preassembled)
+              # Require an approved preassembled corpus directory; never fall back to --new-only.
+              if [ -f "corpus-src/${CORPUS_TIER}/corpus.json" ]; then
+                SRC_DIR="corpus-src/${CORPUS_TIER}"
+              elif [ -f "corpus-src/corpus.json" ]; then
+                SRC_DIR="corpus-src"
+              else
+                echo "::error::dissertation-preassembled requires ${CORPUS_TIER}/corpus.json or corpus.json in corpus_ref (no --new-only fallback)."
+                exit 1
+              fi
+              cp "$SRC_DIR/corpus.json" workload-input/corpus.json
+              if [ -f "$SRC_DIR/projectmir_reference.jsonl" ]; then
+                cp "$SRC_DIR/projectmir_reference.jsonl" workload-input/projectmir_reference.jsonl
+              else
+                echo "::error::dissertation-preassembled requires projectmir_reference.jsonl alongside corpus.json."
+                exit 1
               fi
               INPUT_FILE="workload-input/corpus.json"
+              CHECK_KIND="corpus"
+              WORKLOAD_LABEL="dissertation-${CORPUS_TIER}"
+              if [ "$CORPUS_TIER" = "stress" ]; then
+                EXTRA_VALIDATOR_ARGS="--tier stress --expect-profile stress --require-projectmir"
+              else
+                EXTRA_VALIDATOR_ARGS="--expect-profile $CORPUS_TIER --require-projectmir"
+              fi
               ;;
             *)
               echo "::error::Unknown workload: $WORKLOAD"
@@ -254,35 +314,85 @@ jobs:
               ;;
           esac
           sha256sum "$INPUT_FILE" | tee profile-output/input_sha256.txt
-          echo "input_file=$INPUT_FILE" >> "$GITHUB_OUTPUT"
+          if [ -f workload-input/projectmir_reference.jsonl ]; then
+            sha256sum workload-input/projectmir_reference.jsonl | tee -a profile-output/input_sha256.txt
+          fi
+          {
+            echo "input_file=$INPUT_FILE"
+            echo "check_kind=$CHECK_KIND"
+            echo "workload_label=$WORKLOAD_LABEL"
+            echo "validator_args=$EXTRA_VALIDATOR_ARGS"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: 4/6 Run exact verification checks
-        if: inputs.run_checks && startsWith(inputs.workload, 'general-')
+      - name: 4/6 Run exact verification checks (retains status without skipping timing)
+        id: checks
+        if: steps.env.outputs.run_checks == 'true' && steps.workload.outputs.check_kind != 'none'
         env:
+          CHECK_KIND: ${{ steps.workload.outputs.check_kind }}
           CHECK_DIR: ${{ steps.workload.outputs.check_dir }}
           CHECK_TIER: ${{ steps.workload.outputs.check_tier }}
-          TIMEOUT_S: ${{ inputs.timeout_seconds }}
+          INPUT_FILE: ${{ steps.workload.outputs.input_file }}
+          WORKLOAD_LABEL: ${{ steps.workload.outputs.workload_label }}
+          VALIDATOR_ARGS: ${{ steps.workload.outputs.validator_args }}
+          TIMEOUT_S: ${{ steps.env.outputs.timeout_s }}
+          SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
+          RAY_SHA: ${{ steps.env.outputs.ray_sha }}
+          BUILD_DESC: ${{ steps.env.outputs.build_desc }}
         run: |
-          python3 tooling/tools/general_corpus.py check \
-            build-solver/choi_benchmark \
-            "$CHECK_DIR" \
-            --tier "$CHECK_TIER" \
-            --timeout "$TIMEOUT_S" \
-            --results "profile-output/check-results-${CHECK_TIER}.csv"
+          set +e
+          if [ "$CHECK_KIND" = "general" ]; then
+            CHECK_CSV="profile-output/check-results-${CHECK_TIER}.csv"
+            python3 tooling/tools/general_corpus.py check \
+              build-solver/choi_benchmark \
+              "$CHECK_DIR" \
+              --tier "$CHECK_TIER" \
+              --timeout "$TIMEOUT_S" \
+              --results "$CHECK_CSV"
+            RC=$?
+          else
+            CHECK_CSV="profile-output/check-results-${WORKLOAD_LABEL}.csv"
+            # shellcheck disable=SC2086
+            python3 -u tooling/tools/profile_runner.py \
+              build-solver/choi_benchmark \
+              "$INPUT_FILE" \
+              profile-output \
+              --check-only \
+              --check-output "$CHECK_CSV" \
+              --solver-rev "$SOLVER_SHA" \
+              --ray-rev "$RAY_SHA" \
+              --build "$BUILD_DESC" \
+              --timeout "$TIMEOUT_S" \
+              --progress line \
+              --heartbeat 15 \
+              $VALIDATOR_ARGS
+            RC=$?
+          fi
+          set -e
+          echo "check_exit_code=$RC" | tee profile-output/check_status.txt
+          echo "exit_code=$RC" >> "$GITHUB_OUTPUT"
+          echo "results_csv=$CHECK_CSV" >> "$GITHUB_OUTPUT"
+          if [ "$RC" -ne 0 ]; then
+            echo "::warning::Exact verification exited with code $RC; continuing to collect independent timing results and retaining failure status."
+          fi
 
       - name: 5/6 Run interleaved profiling benchmarks (live progress)
+        id: bench
         env:
           INPUT_FILE: ${{ steps.workload.outputs.input_file }}
-          WORKLOAD: ${{ inputs.workload }}
-          MODES: ${{ inputs.modes }}
-          REPEATS: ${{ inputs.repeats }}
-          TIMEOUT_S: ${{ inputs.timeout_seconds }}
-          INCLUDE_ASM: ${{ inputs.include_assembly_counters }}
+          WORKLOAD_LABEL: ${{ steps.workload.outputs.workload_label }}
+          VALIDATOR_ARGS: ${{ steps.workload.outputs.validator_args }}
+          MODES: ${{ steps.env.outputs.modes }}
+          REPEATS: ${{ steps.env.outputs.repeats }}
+          TIMEOUT_S: ${{ steps.env.outputs.timeout_s }}
+          INCLUDE_ASM: ${{ steps.env.outputs.include_asm }}
           SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
           RAY_SHA: ${{ steps.env.outputs.ray_sha }}
           RUNNER_IMAGE: ${{ steps.env.outputs.runner_image }}
           BUILD_DESC: ${{ steps.env.outputs.build_desc }}
+          CHECK_RC: ${{ steps.checks.outputs.exit_code }}
+          CHECK_CSV: ${{ steps.checks.outputs.results_csv }}
         run: |
+          set +e
           set -o pipefail
           EXTRA_ARGS=()
           if ! grep -q -- '--stats' solver/tests/choi_benchmark.cpp; then
@@ -291,13 +401,19 @@ jobs:
           if [ "$INCLUDE_ASM" = "true" ] && [ -x build-solver/experiment_assembly ]; then
             EXTRA_ARGS+=(--assembly-binary build-solver/experiment_assembly)
           fi
+          if [ -n "$CHECK_RC" ]; then
+            EXTRA_ARGS+=(--check-exit-code "$CHECK_RC")
+          fi
+          if [ -n "$CHECK_CSV" ] && [ -f "$CHECK_CSV" ]; then
+            EXTRA_ARGS+=(--check-results-csv "$CHECK_CSV")
+          fi
           # shellcheck disable=SC2086
           python3 -u tooling/tools/profile_runner.py \
             build-solver/choi_benchmark \
             "$INPUT_FILE" \
             profile-output \
             --overwrite \
-            --workload-name "$WORKLOAD" \
+            --workload-name "$WORKLOAD_LABEL" \
             --solver-rev "$SOLVER_SHA" \
             --ray-rev "$RAY_SHA" \
             --build "$BUILD_DESC" \
@@ -307,8 +423,12 @@ jobs:
             --timeout "$TIMEOUT_S" \
             --progress line \
             --heartbeat 15 \
+            $VALIDATOR_ARGS \
             "${EXTRA_ARGS[@]}" \
             2>&1 | tee profile-output/profile.log
+          RC=$?
+          set -e
+          echo "exit_code=$RC" >> "$GITHUB_OUTPUT"
 
       - name: 6/6 Publish job summary and upload artifacts
         if: always()
@@ -325,6 +445,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: profile-${{ inputs.workload }}-${{ steps.env.outputs.solver_short || 'unknown' }}-run${{ github.run_id }}
+          name: profile-${{ steps.workload.outputs.workload_label || 'unknown' }}-${{ steps.env.outputs.solver_short || 'unknown' }}-run${{ github.run_id }}
           path: profile-output/
           if-no-files-found: warn
+
+      - name: Enforce verification and timing exit status
+        env:
+          CHECK_RC: ${{ steps.checks.outputs.exit_code || '0' }}
+          BENCH_RC: ${{ steps.bench.outputs.exit_code || '0' }}
+        run: |
+          if [ "$CHECK_RC" != "0" ] || [ "$BENCH_RC" != "0" ]; then
+            echo "::error::Profiling run completed with failures (check_exit_code=$CHECK_RC, bench_exit_code=$BENCH_RC). See uploaded artifacts and summary."
+            exit 1
+          fi
