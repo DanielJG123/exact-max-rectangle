@@ -25,6 +25,7 @@
 #include "choi/type_cd.hpp"
 #include "choi/type_f.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -76,6 +77,63 @@ namespace largest_detail {
 inline std::atomic<long>& invalid_candidates() {
     static std::atomic<long> n{0};
     return n;
+}
+
+// A quick lower bound for the pruning floor (issue #47): the largest of some rectangles that
+// stand on one of P's longest edges, each verified exactly. On each of the `edges` longest
+// edges, `samples` + 1 evenly spaced points (ends included) each shoot a ray inward along the
+// edge's normal; for every pair of points, the rectangle between them, as high as the lowest of
+// their rays, is a candidate (halved twice if it fails). A candidate counts only if its four
+// sides lie in the closed P (segment_inside: then the rectangle does, P being simple). All
+// exact and rational: corners A + s d + h n with n = d rotated a quarter turn, area
+// (s_j - s_i) h |d|^2. It is a feasible rectangle's area, so at most the optimum, and pruning
+// drops only strictly smaller areas: the answer and its ties are unchanged. A few dozen ray
+// shots and segment tests, against the solver's seconds.
+inline std::optional<Rational> edge_rectangle_floor(const prs::SimplePolygon& P, const prs::RayShooter& R, int edges = 4,
+                                                    int samples = 8) {
+    const int n = P.size();
+    std::vector<int> order(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) order[static_cast<size_t>(i)] = i;
+    auto len2 = [&](int e) {
+        const prs::Point &a = P.vertex(e), &b = P.vertex(P.next(e));
+        return Rational((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+    };
+    const int m = std::min(edges, n);
+    std::partial_sort(order.begin(), order.begin() + m, order.end(), [&](int x, int y) { return len2(x) > len2(y); });
+    std::optional<Rational> best;
+    for (int k = 0; k < m; ++k) {
+        const int e = order[static_cast<size_t>(k)];
+        const prs::Point &A = P.vertex(e), &B = P.vertex(P.next(e));
+        const Rational dx = B.x - A.x, dy = B.y - A.y, d2 = len2(e);
+        const prs::Point normal(-dy, dx);  // inward: P is stored counterclockwise
+        auto at = [&](const Rational& s, const Rational& h) { return prs::Point(A.x + s * dx - h * dy, A.y + s * dy + h * dx); };
+        std::vector<Rational> sv, hv;
+        for (int i = 0; i <= samples; ++i) {
+            const Rational s(i, samples);
+            sv.push_back(s);
+            hv.push_back(R.shoot(at(s, 0), normal).t);
+        }
+        for (int i = 0; i <= samples; ++i) {
+            Rational h = hv[static_cast<size_t>(i)];
+            for (int j = i + 1; j <= samples; ++j) {
+                if (hv[static_cast<size_t>(j)] < h) h = hv[static_cast<size_t>(j)];
+                if (sgn(h) <= 0) break;
+                const Rational w = sv[static_cast<size_t>(j)] - sv[static_cast<size_t>(i)];
+                Rational hh = h;
+                for (int tries = 0; tries < 3; ++tries, hh /= 2) {
+                    const Rational area = w * hh * d2;
+                    if (best && !(area > *best)) break;
+                    const prs::Point c0 = at(sv[static_cast<size_t>(i)], 0), c1 = at(sv[static_cast<size_t>(j)], 0),
+                                     c2 = at(sv[static_cast<size_t>(j)], hh), c3 = at(sv[static_cast<size_t>(i)], hh);
+                    if (R.segment_inside(c0, c1) && R.segment_inside(c1, c2) && R.segment_inside(c2, c3) && R.segment_inside(c3, c0)) {
+                        best = area;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return best;
 }
 
 // Whether the closed box [L, R] x [B, T] (left, bottom, right, top in the axes at th) lies in
@@ -384,6 +442,8 @@ struct LargestStats {
     // split into its candidate generation and its evaluation. With several threads F's
     // generation runs during types A to E (and is included in a_to_e_seconds as well).
     double setup_seconds = 0, a_to_e_seconds = 0, f_generate_seconds = 0, f_evaluate_seconds = 0;
+    // The pre-pass floor (issue #47): its area (0 if none) and its time, within setup_seconds.
+    double seed_area = 0, seed_seconds = 0;
 };
 // threads: how many threads to use (1, the default: the calling thread only; 0: all hardware
 // threads). The result is the same for every value (spec/03 3.22, 3.23): pruning only ever
@@ -417,6 +477,17 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             found_a.push_back({"A", RealRoot(sq.area), [c] { return c; }});
             incumbent.offer(found_a.back().area);
         }
+    }
+    // The pre-pass floor (issue #47): a rectangle on one of the longest edges, verified exactly.
+    // It only raises the floor; it is never an answer.
+    double seed_area = 0, seed_s = 0;
+    {
+        const auto t_seed = Clock::now();
+        if (const auto seed = largest_detail::edge_rectangle_floor(P, R)) {
+            incumbent.offer(RealRoot(*seed));
+            seed_area = seed->get_d();
+        }
+        seed_s = since(t_seed);
     }
     // The event maps of P and of its mirror image, each built on all threads.
     const Mirror Mi(P);
@@ -551,6 +622,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     if (stats) {
         stats->f_evaluated = f.stats().evaluated, stats->f_pruned = f.stats().pruned;
         stats->setup_seconds = setup_s, stats->a_to_e_seconds = tasks_s;
+        stats->seed_area = seed_area, stats->seed_seconds = seed_s;
         stats->f_generate_seconds = f.stats().generate_seconds, stats->f_evaluate_seconds = f.stats().evaluate_seconds;
     }
     // Every rectangle of the largest area (pruning keeps equal areas), deduplicated and in

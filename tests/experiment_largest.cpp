@@ -55,9 +55,9 @@ static void run(const std::string& name, const prs_test::Ring& ring) {
             const std::optional<choi::Rectangle> L = Ls.empty() ? std::nullopt : std::optional<choi::Rectangle>(Ls.front());
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (L) std::printf("LARGEST %s %.17g\n", L->type.c_str(), L->area.approx());
-            std::fprintf(stderr, "%s: largest %.2f s (F evaluated %ld, pruned %ld; setup %.2f, A-E %.2f, F generate %.2f, evaluate %.2f)\n",
+            std::fprintf(stderr, "%s: largest %.2f s (F evaluated %ld, pruned %ld; setup %.2f, A-E %.2f, F generate %.2f, evaluate %.2f; seed %.6g in %.4f s)\n",
                          name.c_str(), secs, st.f_evaluated, st.f_pruned, st.setup_seconds, st.a_to_e_seconds, st.f_generate_seconds,
-                         st.f_evaluate_seconds);
+                         st.f_evaluate_seconds, st.seed_area, st.seed_seconds);
             if (mode == "check") {
                 std::string verdict = "same";
                 if (full.size() != Ls.size()) verdict = "DIFFERENT number of tied optima";
