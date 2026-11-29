@@ -314,6 +314,7 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
 
 int main(int argc, char** argv) {
     long staged_pruned = 0, staged_total = 0;
+    long diagonal_skips = 0;
     check_samples_canonical();
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 8;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // debugging
@@ -394,6 +395,15 @@ int main(int argc, char** argv) {
             }
         check(missing_bc == 0, name + ": " + std::to_string(missing_bc) + " brute-force BCs not found by run()");
         check(!B.best || (gbest && !(*gbest < *B.best)), name + ": run()'s largest area is below the brute force's");
+        // Issue #52: the bounds (with F1's pinned corner) stay upper bounds: every candidate's
+        // squared area is at most its DS's bound and its chart's bound.
+        for (const auto& c : got) {
+            const choi::FieldValue a2 = choi::FieldValue::generator(c.area) * choi::FieldValue::generator(c.area);
+            check(!(choi::FieldValue(F.area_bound_sq(c.Z)) < a2), name + ": a candidate exceeds its DS's area bound");
+            check(!(choi::FieldValue(F.chart_bound_sq(c.Z, ((c.th.quadrant() % 4) + 4) % 4)) < a2),
+                  name + ": a candidate exceeds its chart's bound");
+        }
+        diagonal_skips += F.stats().diagonal_skips;
         // Issue #49: the staged bounds equal the direct ones, and a pruned run with the floor at
         // the best area keeps every candidate of that area (ties) and finds nothing larger.
         {
@@ -427,6 +437,7 @@ int main(int argc, char** argv) {
     std::cout << "feasibility in run(): " << fchecks << " checks, " << fshots << " shots, " << ffaces
               << " triangles crossed (" << (fshots ? double(ffaces) / double(fshots) : 0.0) << " per shot, at most " << fmax
               << "); cross-checked against the scan at " << all_checks << " checks, " << disagreements << " disagreements\n";
+    std::cout << "F2 DSs skipped by their diagonal sums (issue #52): " << diagonal_skips << "\n";
     std::cout << "staged bounds (issue #49): " << staged_pruned << " of " << staged_total
               << " DSs dropped before the sort with the floor at the best area\n";
     std::cout << "test_type_f: " << checks << " checks, " << failures << " failures\n";

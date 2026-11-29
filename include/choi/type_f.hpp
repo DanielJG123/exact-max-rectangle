@@ -379,6 +379,10 @@ class TypeF {
     std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr, const RealRoot* above = nullptr,
                                      const std::array<Rational, 4>* charts = nullptr) const {
         std::vector<FCandidate> out;
+        if (diagonal_sums_disjoint(Z)) {  // no rectangle of Z exists (issue #52)
+            ++st().diagonal_skips;
+            return out;
+        }
         auto valid = [&](int q, const RealRoot& t) {
             const SweepTimer timer(stats ? &stats->sign_seconds : nullptr);
             if (stats) ++stats->evaluations;
@@ -435,6 +439,7 @@ class TypeF {
         // Issue #49: of `pruned`, the DSs dropped before the sort by the endpoint-distance bound,
         // then by the corner-triangle bound, then by the chart bounds (the rest by the loop).
         long pruned_distance = 0, pruned_triangle = 0, pruned_charts = 0;
+        long diagonal_skips = 0;  // issue #52: F2 DSs that evaluate() skipped by their diagonal sums
         // Feasibility at the candidate orientations: checks, ray shots, triangles crossed by
         // those shots (total and largest), and disagreements with feasible_by_scan (cross-check).
         long feasibility_checks = 0, feasibility_shots = 0, feasibility_faces = 0, feasibility_max_faces = 0,
@@ -770,54 +775,96 @@ class TypeF {
     // A worker's cache of the bound terms, by edges: they depend on P's vertices only, and many
     // DSs share their edge pairs (issue #49).
     struct BoundCache {
-        std::map<std::pair<int, int>, Rational> far;
-        std::map<std::tuple<int, int, int>, Rational> tri, extent;
+        std::map<std::tuple<int, int, int, int>, Rational> far;
+        std::map<std::tuple<int, int, int, int, int, int>, Rational> tri;
+        std::map<std::tuple<int, int, int, int, int>, Rational> extent;
     };
-    // The largest squared distance between points of edges e and f (at endpoints).
-    Rational far_sq(int e, int f, BoundCache* c = nullptr) const {
-        if (e > f) std::swap(e, f);
+    // Where a corner can be: the two endpoints of its edge, or one vertex twice. F1's
+    // top-left corner is pinned to an end of e1 for EndA and EndB (issue #52), so its
+    // bounds use that vertex, not the whole edge.
+    struct Ends {
+        int a, b;
+    };
+    Ends edge_ends(int e) const { return {e, P_.next(e)}; }
+    Ends top_left(const FDS& Z) const {
+        if (!Z.f2() && Z.shape == FDS::EndA) return {Z.e1, Z.e1};
+        if (!Z.f2() && Z.shape == FDS::EndB) return {P_.next(Z.e1), P_.next(Z.e1)};
+        return edge_ends(Z.e1);
+    }
+    // F2 (issue #52): the corners satisfy TL + BR = TR + BL, each on its closed edge. If the
+    // two sums' x ranges, or y ranges, are disjoint (closed intervals; touching is kept), no
+    // rectangle exists.
+    bool diagonal_sums_disjoint(const FDS& Z) const {
+        if (!Z.f2()) return false;
+        auto range = [&](int e, int f, bool x) {
+            Rational lo = 0, hi = 0;
+            bool first = true;
+            for (int a : {e, P_.next(e)})
+                for (int b : {f, P_.next(f)}) {
+                    const Rational v = x ? Rational(P_.vertex(a).x + P_.vertex(b).x) : Rational(P_.vertex(a).y + P_.vertex(b).y);
+                    if (first || v < lo) lo = v;
+                    if (first || v > hi) hi = v;
+                    first = false;
+                }
+            return std::make_pair(lo, hi);
+        };
+        for (bool x : {true, false}) {
+            const auto [l1, h1] = range(Z.e1, Z.er, x);  // TL + BR
+            const auto [l2, h2] = range(Z.e2, Z.el, x);  // TR + BL
+            if (h1 < l2 || h2 < l1) return true;
+        }
+        return false;
+    }
+    // The largest squared distance between points of e and f (edges or pinned vertices: at
+    // their endpoints).
+    Rational far_sq(int e, int f, BoundCache* c = nullptr) const { return far_sq(edge_ends(e), edge_ends(f), c); }
+    Rational far_sq(Ends e, Ends f, BoundCache* c = nullptr) const {
+        if (std::tie(e.a, e.b) > std::tie(f.a, f.b)) std::swap(e, f);
         if (c)
-            if (const auto it = c->far.find({e, f}); it != c->far.end()) return it->second;
+            if (const auto it = c->far.find({e.a, e.b, f.a, f.b}); it != c->far.end()) return it->second;
         Rational m = 0;
-        for (int a : {e, P_.next(e)})
-            for (int b : {f, P_.next(f)}) {
+        for (int a : {e.a, e.b})
+            for (int b : {f.a, f.b}) {
                 const prs::Point &A = P_.vertex(a), &B = P_.vertex(b);
                 const Rational d = (A.x - B.x) * (A.x - B.x) + (A.y - B.y) * (A.y - B.y);
                 if (d > m) m = d;
             }
-        if (c) c->far.emplace(std::make_pair(e, f), m);
+        if (c) c->far.emplace(std::make_tuple(e.a, e.b, f.a, f.b), m);
         return m;
     }
     // With corner c between corners a and b (c the right angle), the area is |cross(a - c,
     // b - c)|: affine in each corner along its edge, so its absolute value is largest at
     // endpoints of the three edges. Symmetric in ea and eb.
     Rational tri_sq(int ec, int ea, int eb, BoundCache* cache = nullptr) const {
-        if (ea > eb) std::swap(ea, eb);
+        return tri_sq(edge_ends(ec), edge_ends(ea), edge_ends(eb), cache);
+    }
+    Rational tri_sq(Ends ec, Ends ea, Ends eb, BoundCache* cache = nullptr) const {
+        if (std::tie(ea.a, ea.b) > std::tie(eb.a, eb.b)) std::swap(ea, eb);
         if (cache)
-            if (const auto it = cache->tri.find({ec, ea, eb}); it != cache->tri.end()) return it->second;
+            if (const auto it = cache->tri.find({ec.a, ec.b, ea.a, ea.b, eb.a, eb.b}); it != cache->tri.end()) return it->second;
         Rational m = 0;
-        for (int c : {ec, P_.next(ec)})
-            for (int a : {ea, P_.next(ea)})
-                for (int b : {eb, P_.next(eb)}) {
+        for (int c : {ec.a, ec.b})
+            for (int a : {ea.a, ea.b})
+                for (int b : {eb.a, eb.b}) {
                     const prs::Point &C = P_.vertex(c), &A = P_.vertex(a), &B = P_.vertex(b);
                     const Rational x = (A.x - C.x) * (B.y - C.y) - (A.y - C.y) * (B.x - C.x);
                     if (x * x > m) m = x * x;
                 }
-        if (cache) cache->tri.emplace(std::make_tuple(ec, ea, eb), m);
+        if (cache) cache->tri.emplace(std::make_tuple(ec.a, ec.b, ea.a, ea.b, eb.a, eb.b), m);
         return m;
     }
     // Largest squared positive extent of (points of f) - (points of e) along the axis
     // directions from k to k + 1 quarter turns, or -1 if never positive.
-    Rational extent_sq(int e, int f, int k, BoundCache* cache = nullptr) const {
+    Rational extent_sq(Ends e, Ends f, int k, BoundCache* cache = nullptr) const {
         static const int ax[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};  // u at q pi / 2, ...
         k = ((k % 4) + 4) % 4;
         if (cache)
-            if (const auto it = cache->extent.find({e, f, k}); it != cache->extent.end()) return it->second;
+            if (const auto it = cache->extent.find({e.a, e.b, f.a, f.b, k}); it != cache->extent.end()) return it->second;
         const int* u0 = ax[k];
         const int* u1 = ax[(k + 1) % 4];
         Rational m = -1;
-        for (int a : {e, P_.next(e)})
-            for (int b : {f, P_.next(f)}) {
+        for (int a : {e.a, e.b})
+            for (int b : {f.a, f.b}) {
                 const prs::Point &A = P_.vertex(a), &B = P_.vertex(b);
                 const Rational dx = B.x - A.x, dy = B.y - A.y;
                 const Rational p0 = dx * u0[0] + dy * u0[1], p1 = dx * u1[0] + dy * u1[1];
@@ -827,14 +874,20 @@ class TypeF {
                 else v = -1;
                 if (v > m) m = v;
             }
-        if (cache) cache->extent.emplace(std::make_tuple(e, f, k), m);
+        if (cache) cache->extent.emplace(std::make_tuple(e.a, e.b, f.a, f.b, k), m);
         return m;
     }
     // The staged bound of one DS (see run()): stops at the first stage strictly below floor_sq.
     void stage_bounds(Bounded& b, const FieldValue& floor_sq, BoundCache& cache) const {
         const FDS& Z = b.Z;
         auto below = [&](const Rational& x) { return sgn(FieldValue(x) - floor_sq) < 0; };
-        Rational w = far_sq(Z.e1, Z.e2, &cache), h = far_sq(Z.e1, Z.el, &cache);
+        if (diagonal_sums_disjoint(Z)) {  // no rectangle at all (issue #52): bound 0
+            b.bound = 0;
+            if (below(b.bound)) b.dropped = 1;
+            return;
+        }
+        const Ends tl = top_left(Z), e2 = edge_ends(Z.e2), el = edge_ends(Z.el);
+        Rational w = far_sq(tl, e2, &cache), h = far_sq(tl, el, &cache);
         if (Z.f2()) {
             w = std::min(w, far_sq(Z.el, Z.er, &cache));
             h = std::min(h, far_sq(Z.e2, Z.er, &cache));
@@ -844,7 +897,7 @@ class TypeF {
             b.dropped = 1;
             return;
         }
-        bound = std::min(bound, tri_sq(Z.e1, Z.e2, Z.el, &cache));
+        bound = std::min(bound, tri_sq(tl, e2, el, &cache));
         if (Z.f2()) {
             bound = std::min(bound, tri_sq(Z.e2, Z.e1, Z.er, &cache));
             bound = std::min(bound, tri_sq(Z.er, Z.e2, Z.el, &cache));
@@ -875,10 +928,11 @@ class TypeF {
     // F2 also bounds the width by the bottom side (BR - BL) and the height by the right side
     // (TR - BR).
     Rational chart_bound_sq(const FDS& Z, int q, BoundCache* cache = nullptr) const {
-        Rational w = extent_sq(Z.e1, Z.e2, q, cache), h = extent_sq(Z.el, Z.e1, q + 1, cache);  // TR - TL along u; TL - BL along v
+        const Ends tl = top_left(Z);
+        Rational w = extent_sq(tl, edge_ends(Z.e2), q, cache), h = extent_sq(edge_ends(Z.el), tl, q + 1, cache);  // TR - TL along u; TL - BL along v
         if (Z.f2()) {
-            w = std::min(w, extent_sq(Z.el, Z.er, q, cache));      // BR - BL along u
-            h = std::min(h, extent_sq(Z.er, Z.e2, q + 1, cache));  // TR - BR along v
+            w = std::min(w, extent_sq(edge_ends(Z.el), edge_ends(Z.er), q, cache));      // BR - BL along u
+            h = std::min(h, extent_sq(edge_ends(Z.er), edge_ends(Z.e2), q + 1, cache));  // TR - BR along v
         }
         if (w < 0 || h < 0) return 0;
         return w * h;
@@ -888,13 +942,15 @@ class TypeF {
     // largest distance between points of e1 and e2, which is attained at endpoints. Likewise
     // the height and e1, el; for F2 also the bottom side (el, er) and the right side (e2, er).
     Rational area_bound_sq(const FDS& Z) const {
-        Rational w = far_sq(Z.e1, Z.e2), h = far_sq(Z.e1, Z.el);
+        if (diagonal_sums_disjoint(Z)) return 0;  // issue #52
+        const Ends tl = top_left(Z);
+        Rational w = far_sq(tl, edge_ends(Z.e2)), h = far_sq(tl, edge_ends(Z.el));
         if (Z.f2()) {
             w = std::min(w, far_sq(Z.el, Z.er));
             h = std::min(h, far_sq(Z.e2, Z.er));
         }
         Rational bound = w * h;
-        bound = std::min(bound, tri_sq(Z.e1, Z.e2, Z.el));  // top-left corner between TR and BL
+        bound = std::min(bound, tri_sq(tl, edge_ends(Z.e2), edge_ends(Z.el)));  // top-left corner between TR and BL
         if (Z.f2()) {
             bound = std::min(bound, tri_sq(Z.e2, Z.e1, Z.er));  // top-right
             bound = std::min(bound, tri_sq(Z.er, Z.e2, Z.el));  // bottom-right
@@ -948,6 +1004,7 @@ class TypeF {
         a.shots += b.shots, a.ds += b.ds, a.evaluated += b.evaluated, a.pruned += b.pruned;
         a.feasibility_checks += b.feasibility_checks, a.feasibility_shots += b.feasibility_shots;
         a.feasibility_faces += b.feasibility_faces, a.scan_disagreements += b.scan_disagreements;
+        a.diagonal_skips += b.diagonal_skips;
         a.feasibility_max_faces = std::max(a.feasibility_max_faces, b.feasibility_max_faces);
     }
     // The best-first loop of run() on several threads. Item i is order[i]; its candidates are
