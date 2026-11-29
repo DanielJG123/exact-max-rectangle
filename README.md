@@ -71,7 +71,15 @@ Status and limits:
   (`include/choi/general_position.hpp`). Vertices that only lie on the segment between their
   neighbours can be removed with `choi::without_straight_angles(ring)`, which leaves the
   polygon, and so its largest rectangle, unchanged. Other collinear vertices (for example
-  several corners of a floor plan on one wall line) are not supported (spec/03 3.27).
+  several corners of a floor plan on one wall line) remain guarded by default (opt-in via
+  `choi::AllowCollinearScope` for experiments) while isolated structural-boundary
+  completeness remains open (spec/03 3.27, 3.38, 3.39).
+- Output contract for ties and sliding optima (spec/03 3.39): `largest_rectangles` and
+  `largest_all` return distinct globally largest rectangles in canonical order, and
+  `largest_rectangle` / `largest` return the first in that order. A simple polygon cannot
+  have a 1D translation (sliding) continuum of globally largest rectangles; if any
+  algebraic family has constant area over an orientation interval, its closed endpoint
+  placements are reported.
 
 ## Using it
 

@@ -2103,3 +2103,104 @@ examples above there is no such B2 support, and the exact rectangle is
 reported by another family. General completeness for determining sets absent
 from both windows remains open. The collinear-input completeness work in #83
 covers that question for its supported scope.
+
+## 3.39 Collinear vertices: audit, completeness limits, and output contract (issues #82, #83)
+
+### Input scope and public guard
+
+Public entry points in `largest.hpp` keep the default general-position check
+(`require_general_position(P)`, throwing `GeneralPositionError` when any three
+vertices are collinear; 3.27). Straight-angle vertices (three consecutive
+collinear vertices, rejected by `prs::SimplePolygon`) can be stripped with
+`choi::without_straight_angles(ring)`, which leaves the polygon and its largest
+rectangle unchanged.
+
+Non-consecutive collinear inputs (such as rectilinear floor plans, histograms,
+lattice polygons, and oblique collinear walls) remain opt-in through
+`choi::AllowCollinearScope` while the open isolated-singleton completeness gap
+below remains unresolved.
+
+### Completeness analysis across orientation intervals, persistent degeneracies, and structural boundaries
+
+1. **Regular orientation intervals (open gaps between events).** In
+   `MaintainedStaircase`, every input—including general-position polygons—
+   triggers an exact rebuild after any orientation where two or more events
+   changed the staircase (`applied_here_ >= 2`, required by the
+   general-position lattice regression in 3.36). When `has_collinear_triple()`
+   is true, `MaintainedStaircase` additionally rebuilds after any orientation
+   with two or more candidates (`same_angle_ > 0`), after any ray event whose
+   ray from `u` passes through another vertex, or when a handler guard fires
+   (`recover(e)`). Single non-coincident events keep the local O(log n) rules.
+   Every open orientation gap between events therefore has an exact staircase.
+2. **Persistent degeneracies (`spec/collinear_audit.md`, #82).** Every candidate
+   type A–F and `EventMap`'s `C`/`L` lists were audited for persistent
+   degeneracies (identically zero polynomials, collinear/parallel edges, and
+   flush-wall contacts):
+   - `EventMap::build_C` and `build_L`, and `TypeB1::cut_poly` / `TypeB2` kind 0
+     evaluate `corner_on_line` for a corner moving on a positive-diameter
+     circle `D(ab)`, `D(tp)`, or `D(vq)`; a circle of positive diameter cannot
+     contain a straight line, so these polynomials are never identically zero.
+   - `TypeA`, `TypeB3`, `TypeC`, and `TypeF` check exact closed containment by
+     ray shooting or exact scan; `TypeB1`, `TypeB2`, `TypeD`, and `TypeE` are
+     guarded by exact `containment_detail::box_in_polygon` in `largest.hpp`.
+   - Persistent collinear/parallel edge formulas (`E1`, `E2`, `E3`, `D1`, `B2`
+     kinds 1–2, `C2`, `C3`, `F`) either produce zero area (skipped), reduce to
+     an existing vertex/endpoint family, or evaluate an identically zero
+     closed inequality (`0 >= 0`) guarded by exact containment.
+3. **Isolated orientations at structural changes (open gap keeping the default
+   guard).** Certified isolated boundary singletons whose family is generated in
+   an adjacent window are recovered by `FamilyEngine` (3.38, #85). However, as
+   in 3.38 and review #13, general completeness for an isolated optimal
+   rectangle whose determining set is absent from both adjacent structural
+   windows remains open. Exact containment in `largest.hpp` rejects invalid
+   candidates, but it cannot recover a missing isolated maximum, and finite
+   reference or perturbation-limit comparisons do not prove completeness for
+   that case. The default `require_general_position` guard therefore stays in
+   place until that isolated-orientation gap is closed (or a narrower
+   enforceable collinear scope is proved complete).
+
+### Output contract for ties and sliding optima
+
+- **Discrete ties:** Within the supported general-position scope (and under the
+  opt-in collinear path for all reported candidates), `largest_rectangles(P)`
+  and `largest_all(P)` return distinct globally largest rectangles in canonical
+  order (deduplicated by exact canonical corners; earliest type in
+  `A, B1, ..., F` kept). `largest_rectangle` and `largest` return the first
+  rectangle in that canonical order, deterministically across thread counts and
+  vertex winding orders.
+- **Sliding optima:** A simple polygon cannot have a 1D translation continuum
+  of globally largest rectangles. Proof: if `R(s) = R_0 + s v` (`s in [0, d]`,
+  `d > 0`, `v != 0`) lies in `P` with width `W`, height `H`, and area `W H`,
+  then `P` contains `U = union_{s in [0, d]} R(s)`. If `v` is parallel to a
+  side of `R_0`, `U` is a larger rectangle of area `(W + d |v|) H` or
+  `W (H + d |v|)`. Otherwise rotate `R_0` so `R_0 = [0, W] x [0, H]` and
+  `v_x, v_y > 0`; at `R(d/2)` the top-right and bottom-left corners are
+  strictly inside `U`, while the bottom-right corner lies on the slanted edge
+  `v_y x - v_x y = v_y W`. Rotating `R(d/2)` about its center by a small angle
+  `theta` gives signed boundary function
+  `f(theta) = f(0) cos(theta) + f'(0) sin(theta)` with `f(0) > 0` and
+  `f''(0) = -f(0) < 0`, so choosing small `theta != 0` with
+  `theta f'(0) <= 0` moves both slanted-edge corners strictly into `U`. Thus
+  all four corners lie strictly inside `U <= P` and the rotated rectangle can
+  be strictly enlarged. If any algebraic family ever has constant area over an
+  orientation interval, `FamilyEngine::maxima_on` reports its closed endpoint
+  placements.
+
+### Verification
+
+- **Independent exact references (opt-in collinear path):** On the two corpus
+  floor plans (`G3-01-rebate-collinear`, area `21844/100`;
+  `G3-02-setbacks-same-line`, area `240`), `lattice-26`, `lattice-38`, their
+  exact `3-4-5` rational rotations, an oblique collinear wall polygon, and an
+  H-shape with exact ties, the full and pruned (1 and 4 threads) solvers agree
+  exactly on canonical tie lists and areas, report `invalid_candidates == 0`,
+  have 0 wrong staircase gaps, match `TypeF::set_reference_generation(true)`,
+  and are never exceeded by `pattern_reference.hpp` (brute-force B–E).
+- **Perturbation limits:** `experiment_collinear 40 1` confirmed 42/42 polygons
+  consistent with `1e-5`/`1e-7` general-position perturbation limits, 42/42
+  exact full/pruned area agreement, and 2,285/2,285 exact staircase gaps.
+- **Registered regressions:** `test_general_position` verifies that the public
+  entry points continue to reject collinear inputs with `GeneralPositionError`
+  by default, while also verifying exact opt-in (`AllowCollinearScope`) solves
+  on the floor plans, `3-4-5` rotations, notch, oblique collinear wall, and
+  H-shape ties alongside `collinear_triple` and `without_straight_angles`.
