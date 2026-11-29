@@ -87,14 +87,16 @@ Header-only, in namespace `choi` (`include/choi/largest.hpp`):
     r->type;                                         // "A", "B1", ..., "F"
     r->area.approx(); r->angle();                    // doubles, for display
 
-For speed, use the pruned solver, optionally on several threads:
+`largest_rectangle(P)` uses the pruned solver on one thread: it skips work that provably
+cannot beat the best rectangle found so far (spec/08). For several threads:
 
     const auto r = choi::largest(P, nullptr, 4);      // 4 threads; 0: all hardware threads
 
-It returns the same area and type as `largest_rectangle(P)`, for any number of threads; it
-skips work that provably cannot beat the best rectangle found so far (spec/08). On the test
-corpus it takes about 20 s with one thread, against about 50 s for `largest_rectangle`,
-and about 9 s with 6 threads (spec/03 3.22).
+Both return the same rectangle (area, type and corners) for any number of threads, the first
+of every largest rectangle in canonical order. `largest_rectangle_full(P)` gives the same
+rectangle by the full per-type solver, the reference the tests compare with (issue #53). On
+the test corpus the pruned solver takes about 20 s with one thread, against about 50 s for
+the full one, and about 9 s with 6 threads (spec/03 3.22).
 
 When several rectangles have exactly the largest area, `largest_rectangles(P)` (full solver)
 and `largest_all(P, stats, threads)` (pruned) return all of them, each once, in a canonical
@@ -113,7 +115,7 @@ The versioned `exact-max-rectangle-<version>.tar.gz` archive is a relocatable CM
 package for a C++17 compiler on Linux, macOS, or Windows (MSYS2 MinGW-w64). Install
 FLINT 3, MPFR, and GMP with GMPXX for your compiler, and extract the
 [ray-shooting CMake package](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)
-at version 0.1.1 or a compatible 0.1.x version. CMake resolves these dependencies
+at version 0.2.0 or a compatible 0.2.x version (its package accepts the same minor version only). CMake resolves these dependencies
 and thread support on the consumer's machine.
 
 Add both extracted prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard
@@ -132,7 +134,7 @@ Use [`tests/package_consumer/main.cpp`](tests/package_consumer/main.cpp) as
 `main.cpp`. It calls `choi::largest_rectangle` and checks that the area is exactly 12.
 
 ```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-0.1.0;/path/to/pedestrian-ray-shooting-0.1.1"
+cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-0.1.0;/path/to/pedestrian-ray-shooting-0.2.0"
 cmake --build build
 ```
 
@@ -146,7 +148,7 @@ To produce the release archive from that configuration, run
 Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread.
 Source builds use `PRS_SOURCE_DIR` (by default `../pedestrian-ray-shooting`) if it
 points to a checkout. Without a checkout, a build with tests disabled can use the
-installed ray-shooting package. Otherwise CMake fetches the pinned v0.1.1 sources
+installed ray-shooting package. Otherwise CMake fetches the pinned v0.2.0 sources
 from GitHub. The tests use fixtures from those sources.
 
 **Windows (MSYS2).** Install MSYS2's mingw64 toolchain and libraries:
@@ -243,6 +245,25 @@ star-shaped polygons: `star`, `spiky` (deep notches) and `mild` (nearly convex).
 `projectmir` step joins the totals with ProjectMIR's recorded exact runs (its solver time,
 area and type). Times from different sessions or machines are not comparable without care
 (spec/03 3.17); run with nothing else heavy on the machine and use `--repeats`.
+
+**In pull requests** (`.github/workflows/pr-performance.yml`, issue #54), CI builds
+`choi_benchmark` for the PR's base and head on one Ubuntu runner, each with its own CMake and so
+its own pinned ray-shooting version. It runs both on `tests/bench/pr_rings.txt`: ten small
+fixtures (random stars, office-style outlines and skewed convex shapes, whose answers cover
+types B1, B2, C, E and F). It runs the full per-type solver and the pruned `largest()` on one
+thread, three times each, interleaved. The run's summary page shows the median seconds per
+fixture, base against head, and per type for the full solver; the raw CSVs are the
+`pr-performance` artifact.
+- **Answers first:** if any fixture's area or type differs between base and head, or between
+  runs, the summary says so first, since the timings then compare different work.
+- **Informational:** the job reports and never blocks. A runner's timings vary by a few percent
+  from run to run, so read a change of a few percent as noise.
+- **To reproduce:** build both revisions' `choi_benchmark`, run
+  `choi_benchmark tests/bench/pr_rings.txt 1` (full) and `... 1 1` (pruned, one thread) as
+  `results/<base|head>-<full|pruned>-<k>.csv`, add `results/environment.txt` with `base <sha>`
+  and `head <sha>` lines, then run `python tools/compare_pr_benchmark.py results`.
+- **Cost:** while the repository is private, each run uses Actions minutes: two builds and about
+  10 minutes of runs per push to a PR.
 
 ## Deviations from the paper
 

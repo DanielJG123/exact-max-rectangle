@@ -7,7 +7,7 @@
 // This checks the corner computation, including the mapping back from the mirror pass. The
 // containment itself is decided exactly by the solvers; this is a second, approximate check.
 // Also, the pruned solver on 4 threads, largest(P, nullptr, 4), must return exactly the
-// rectangle largest_rectangle(P) returns (type, area, corners).
+// rectangle largest_rectangle_full(P) returns (type, area, corners): the full solver (issue #53).
 //
 //   test_largest [polygons, default 2]      generated polygons
 //   test_largest <rings file>               the polygons of a rings file ("POLYGON <name>",
@@ -68,7 +68,7 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring) {
     for (const auto& p : poly) scale = std::max({scale, std::abs(p.x), std::abs(p.y)});
     const auto best = choi::largest_rectangles_by_type(P);
     check(!best.empty(), name + ": no rectangle");
-    const auto overall = choi::largest_rectangle(P);
+    const auto overall = choi::largest_rectangle_full(P);
     check(overall.has_value(), name + ": no largest rectangle");
     for (const auto& [type, r] : best) {
         const std::string where = name + " " + type;

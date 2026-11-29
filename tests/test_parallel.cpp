@@ -2,7 +2,7 @@
 // depend on the number of threads or on timing.
 // - With 1 thread and with several, the type, the exact area and the exact corners are equal.
 //   Several threads run twice, to give a race more than one chance to show.
-// - The area and type equal largest_rectangle(P)'s (the unpruned solver), as for 1 thread.
+// - The area and type equal largest_rectangle_full(P)'s (the unpruned solver), as for 1 thread.
 // - Only the pruning counters (LargestStats) may differ between thread counts.
 //
 //   test_parallel [polygons, default 3] [threads, default 8] [only polygon]
@@ -35,7 +35,7 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring, i
     };
     choi::LargestStats s1;
     const auto [one, sec1] = timed(1, s1);
-    const auto reference = choi::largest_rectangle(P);
+    const auto reference = choi::largest_rectangle_full(P);
     check(one.has_value() == reference.has_value(), name + ": 1 thread and largest_rectangle disagree on existence");
     if (one && reference) {
         check(one->area == reference->area, name + ": 1 thread's area is not largest_rectangle's");

@@ -95,6 +95,8 @@ int main(int argc, char** argv) {
         const auto first = choi::largest_rectangle(P);
         const auto fast = choi::largest(P, nullptr, threads);
         check(first && same_list({*first}, {full[0]}), name + ": largest_rectangle is not the first listed");
+        const auto reference = choi::largest_rectangle_full(P);  // the full per-type solver (issue #53)
+        check(reference && same_list({*reference}, {full[0]}), name + ": largest_rectangle_full is not the first listed");
         check(fast && same_list({*fast}, {full[0]}), name + ": largest is not the first listed");
         std::cout << name << ": " << full.size() << " largest rectangle(s) of area " << full[0].area.approx() << ", types";
         for (const auto& r : full) std::cout << " " << r.type;
