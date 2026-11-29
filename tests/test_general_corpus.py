@@ -1,4 +1,5 @@
 """Unit tests for tools/general_corpus.py (issue #86 / PR #91 review fixes)."""
+import csv
 import io
 import json
 import sys
@@ -14,37 +15,86 @@ sys.path.insert(0, str(ROOT / "tools"))
 import general_corpus as gc  # noqa: E402
 
 
+CHECK_HEADER = ",".join(gc.REQUIRED_CHECK_COLUMNS)
+
+
+def make_check_row(case_id, opt_index, opt_count, exact_agree, exact_oracle, exact_valid,
+                   area, corners, rtype, pruned_area=None, pruned_corners=None, pruned_type=None):
+    p_area = area if pruned_area is None else pruned_area
+    p_corners = corners if pruned_corners is None else pruned_corners
+    p_type = rtype if pruned_type is None else pruned_type
+    fields = [
+        case_id, "5", "1", "check", str(opt_index), str(opt_count), "0.01", "0.01",
+        "true" if exact_agree else "false", exact_oracle, "true" if exact_valid else "false",
+        str(area),
+    ]
+    for x, y in corners:
+        fields.extend([str(x), str(y)])
+    fields.append(rtype)
+    fields.append(str(p_area))
+    for x, y in p_corners:
+        fields.extend([str(x), str(y)])
+    fields.append(p_type)
+    fields.append("")
+    return ",".join(fields)
+
+
 class GeometryChecksTest(unittest.TestCase):
     def test_u_notch_rejects_outside_and_bridging_boxes(self):
         u_poly = [(0, 0), (6, 0), (6, 6), (4, 6), (4, 2), (2, 2), (2, 6), (0, 6)]
-        # Entirely in the notch (2 crossings -> even parity -> outside).
         notch_box = [(2.5, 3.0), (3.5, 3.0), (3.5, 4.0), (2.5, 4.0)]
+        self.assertEqual(gc.containment_status(u_poly, notch_box), "outside")
         self.assertFalse(gc.containment_ok(u_poly, notch_box))
-        # Touching the notch walls, interior still outside.
         wall_box = [(2.0, 3.0), (4.0, 3.0), (4.0, 4.0), (2.0, 4.0)]
+        self.assertEqual(gc.containment_status(u_poly, wall_box), "outside")
         self.assertFalse(gc.containment_ok(u_poly, wall_box))
-        # Bridging across the notch (corners inside wings, sides cross notch walls).
         bridge_box = [(1.0, 3.0), (5.0, 3.0), (5.0, 4.0), (1.0, 4.0)]
+        self.assertEqual(gc.containment_status(u_poly, bridge_box), "outside")
         self.assertFalse(gc.containment_ok(u_poly, bridge_box))
-        # Valid boxes inside the U.
-        self.assertTrue(gc.containment_ok(u_poly, [(0.0, 0.0), (2.0, 0.0), (2.0, 6.0), (0.0, 6.0)]))
+        self.assertEqual(gc.containment_status(u_poly, [(0.0, 0.0), (2.0, 0.0), (2.0, 6.0), (0.0, 6.0)]), "verified")
         self.assertTrue(gc.containment_ok(u_poly, [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (0.0, 2.0)]))
 
+    def test_near_collinear_smoke_rejects_protruding_box(self):
+        smoke = {c["id"]: c for c in gc.fixtures()}
+        poly = smoke["g1-near-collinear"]["vertices"]
+        invalid_box = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
+        self.assertEqual(gc.containment_status(poly, invalid_box), "outside")
+        self.assertFalse(gc.containment_ok(poly, invalid_box))
+        valid_box = [(0.0, 1e-9), (4.0, 1e-9), (4.0, 3.0), (0.0, 3.0)]
+        self.assertEqual(gc.containment_status(poly, valid_box), "verified")
+        self.assertTrue(gc.containment_ok(poly, valid_box))
+
+    def test_translation_invariance_and_ambiguous_boundary(self):
+        poly = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
+        disjoint = [(5.0, 0.0), (9.0, 0.0), (9.0, 3.0), (5.0, 3.0)]
+        protruding = [(2.0, 0.0), (4.5, 0.0), (4.5, 2.0), (2.0, 2.0)]
+        for shift in (0.0, 1e9):
+            sp = [(x + shift, y + shift) for x, y in poly]
+            sd = [(x + shift, y + shift) for x, y in disjoint]
+            sr = [(x + shift, y + shift) for x, y in protruding]
+            self.assertEqual(gc.containment_status(sp, sp), "verified")
+            self.assertEqual(gc.containment_status(sp, sd), "outside")
+            self.assertFalse(gc.containment_ok(sp, sd))
+            self.assertEqual(gc.containment_status(sp, sr), "outside")
+            self.assertFalse(gc.containment_ok(sp, sr))
+        # A 1e-15 protrusion is inside the display ULP band: ambiguous, NOT verified.
+        near_box = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0 + 1e-15), (0.0, 3.0 + 1e-15)]
+        self.assertEqual(gc.containment_status(poly, near_box), "ambiguous")
+        self.assertFalse(gc.containment_ok(poly, near_box))
+        # With exact zero corner uncertainty, even 1e-15 is outside.
+        self.assertEqual(gc.containment_status(poly, near_box, corner_radius=0), "outside")
+
     def test_segments_meet_zero_width_overlap_and_scales(self):
-        # Horizontal crossing vertical: zero-width x-overlap and y-overlap.
         self.assertTrue(gc.segments_meet_f((1, 3), (3, 3), (2, 2), (2, 6)))
-        # Scale invariance at 1e-9 and 1e9.
         for s in (1e-9, 1e9):
             self.assertTrue(gc.segments_meet_f((1 * s, 3 * s), (3 * s, 3 * s),
                                                (2 * s, 2 * s), (2 * s, 6 * s)))
-        # Touching at endpoint is not a proper crossing.
         self.assertFalse(gc.segments_meet_f((0, 0), (2, 0), (2, 0), (2, 2)))
 
     def test_positive_area_rectangle_validation(self):
         rect = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
         self.assertTrue(gc.is_positive_rectangle(rect))
         self.assertTrue(gc.containment_ok(rect, rect))
-        # Collapsed, zero-area, bowtie, parallelogram, trapezoid must fail.
         for bad in (
             [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
             [(0.0, 0.0), (4.0, 0.0), (4.0, 0.0), (0.0, 0.0)],
@@ -58,11 +108,11 @@ class GeometryChecksTest(unittest.TestCase):
     def test_tiny_and_huge_scales(self):
         for s in (1e-9, 1e9):
             poly = [(0.0, 0.0), (4 * s, 0.0), (4 * s, 3 * s), (0.0, 3 * s)]
-            self.assertTrue(gc.containment_ok(poly, poly))
+            self.assertEqual(gc.containment_status(poly, poly), "verified")
             outside = [(5 * s, 0.0), (6 * s, 0.0), (6 * s, 1 * s), (5 * s, 1 * s)]
-            self.assertFalse(gc.containment_ok(poly, outside))
+            self.assertEqual(gc.containment_status(poly, outside), "outside")
             collapsed = [(0.0, 0.0)] * 4
-            self.assertFalse(gc.containment_ok(poly, collapsed))
+            self.assertEqual(gc.containment_status(poly, collapsed), "outside")
 
 
 class ToleranceAndOracleTest(unittest.TestCase):
@@ -120,49 +170,109 @@ class ManifestAndCheckTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             gc.assemble_cases(bad_rejected, "smoke")
 
-    def test_check_fails_on_empty_tier_and_separates_tier_outputs(self):
+    def test_area_reconciliation_and_tied_set_validation(self):
+        smoke = {c["id"]: c for c in gc.fixtures()}
+        case = smoke["g1-near-collinear"]
+        in_box = [(1.0, 1.0), (3.0, 1.0), (3.0, 2.0), (1.0, 2.0)]
+        out_box = [(5.0, 1.0), (7.0, 1.0), (7.0, 2.0), (5.0, 2.0)]
+
+        # Bogus large area (1e12) and negative area (-1) must fail area_ok.
+        for bad_area in (1e12, -1.0, 0.0):
+            csv_text = CHECK_HEADER + "\n" + make_check_row(
+                case["id"], 0, 1, True, "n/a", True, bad_area, in_box, "E") + "\n"
+            rec = gc.evaluate_case_output(case, csv_text, "")
+            self.assertEqual(rec["outcome"], "mismatch", f"area={bad_area}")
+            self.assertFalse(rec["area_ok"])
+
+        # Valid area 2 passes.
+        good_csv = CHECK_HEADER + "\n" + make_check_row(
+            case["id"], 0, 1, True, "n/a", True, 2.0, in_box, "E") + "\n"
+        rec = gc.evaluate_case_output(case, good_csv, "")
+        self.assertEqual(rec["outcome"], "ok")
+        self.assertEqual(rec["containment_status"], "verified")
+
+        # Second member of a tied set outside P must fail even when member 0 is valid.
+        tied_csv = "\n".join([
+            CHECK_HEADER,
+            make_check_row(case["id"], 0, 2, True, "n/a", True, 2.0, in_box, "E"),
+            make_check_row(case["id"], 1, 2, True, "n/a", True, 2.0, out_box, "E"),
+        ]) + "\n"
+        rec = gc.evaluate_case_output(case, tied_csv, "")
+        self.assertEqual(rec["outcome"], "mismatch")
+        self.assertEqual(rec["containment_status"], "outside")
+
+        # Ambiguous display rounding passes only when C++ exact_valid is True.
+        rect_case = dict(smoke["g1-near-collinear"])
+        rect_case["vertices"] = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]
+        near_box = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0 + 1e-15), (0.0, 3.0 + 1e-15)]
+        ambig_bad = CHECK_HEADER + "\n" + make_check_row(
+            rect_case["id"], 0, 1, True, "n/a", False, 12.0, near_box, "F") + "\n"
+        rec_bad = gc.evaluate_case_output(rect_case, ambig_bad, "")
+        self.assertEqual(rec_bad["outcome"], "mismatch")
+        self.assertEqual(rec_bad["containment_status"], "ambiguous")
+
+        ambig_ok = CHECK_HEADER + "\n" + make_check_row(
+            rect_case["id"], 0, 1, True, "n/a", True, 12.0, near_box, "F") + "\n"
+        rec_ok = gc.evaluate_case_output(rect_case, ambig_ok, "")
+        self.assertEqual(rec_ok["outcome"], "ok")
+        self.assertEqual(rec_ok["containment_status"], "ambiguous")
+
+    def test_malformed_row_becomes_case_failure_and_preserves_other_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             outdir = Path(tmp)
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 rc = gc.main(["rings", "--tier", "smoke", "--output", str(outdir)])
             self.assertEqual(rc, 0)
-            # Running stress check on a smoke-only manifest must fail nonzero.
+
+            # Empty tier check must exit nonzero.
             err_buf = io.StringIO()
             with redirect_stdout(io.StringIO()), redirect_stderr(err_buf):
                 rc = gc.main(["check", "dummy-bin", str(outdir), "--tier", "stress"])
             self.assertNotEqual(rc, 0)
             self.assertIn("no cases matching tier", err_buf.getvalue())
 
-            # Missing expected_error in a hand-edited manifest must fail check even if solver errors.
+            # Keep 3 cases in manifest: valid, malformed ("broken" area), valid.
             manifest_path = outdir / "general_manifest.json"
             manifest = json.loads(manifest_path.read_text())
-            rejected_only = [c for c in manifest["cases"] if c["id"] == "reject-g1-bowtie"]
-            rejected_only[0].pop("expected_error", None)
-            manifest["cases"] = rejected_only
+            by_id = {c["id"]: c for c in manifest["cases"]}
+            manifest["cases"] = [by_id["g1-axis-rect"], by_id["g1-near-collinear"], by_id["reject-g1-bowtie"]]
             manifest_path.write_text(json.dumps(manifest))
 
-            # Stub binary that emits a valid error row for any --check call.
-            stub = outdir / "stub_check.py"
-            stub.write_text(
-                "import sys\n"
-                "print('case,n,reflex,part,seconds_full,seconds_pruned,exact_agree,exact_oracle,"
-                "area,x0,y0,x1,y1,x2,y2,x3,y3,type,"
-                "pruned_area,px0,py0,px1,py1,px2,py2,px3,py3,pruned_type,message')\n"
-                "print('reject-g1-bowtie,4,,error,,,,,,,,,,,,,,,,,,,,,,,,,prs: polygon has zero area')\n"
-            )
+            rect_corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
+            in_box = [(1.0, 1.0), (3.0, 1.0), (3.0, 2.0), (1.0, 2.0)]
+            err_row = "reject-g1-bowtie,4,,error" + "," * 28 + "prs: polygon has zero area"
+
+            responses = {
+                "g1-axis-rect": CHECK_HEADER + "\n" + make_check_row(
+                    "g1-axis-rect", 0, 1, True, "ok", True, 12.0, rect_corners, "F") + "\n",
+                "g1-near-collinear": CHECK_HEADER + "\n" + make_check_row(
+                    "g1-near-collinear", 0, 1, True, "n/a", True, "broken", in_box, "E") + "\n",
+                "reject-g1-bowtie": CHECK_HEADER + "\n" + err_row + "\n",
+            }
             orig_run = gc.run_check_case
             try:
-                def fake_run(_binary, _case_dir, _case, _timeout):
-                    import subprocess
-                    p = subprocess.run([sys.executable, str(stub)], capture_output=True, text=True, check=True)
-                    return p.stdout, ""
-                gc.run_check_case = fake_run
+                gc.run_check_case = lambda _b, _d, case, _t: (responses[case["id"]], "")
                 with redirect_stdout(io.StringIO()):
                     rc = gc.main(["check", "stub", str(outdir), "--tier", "smoke"])
                 self.assertEqual(rc, 1)
-                self.assertTrue((outdir / "results-smoke.csv").exists())
+                results_csv = outdir / "results-smoke.csv"
+                self.assertTrue(results_csv.exists())
+                with open(results_csv) as rf:
+                    rows = list(csv.DictReader(rf))
+                self.assertEqual([r["id"] for r in rows],
+                                 ["g1-axis-rect", "g1-near-collinear", "reject-g1-bowtie"])
+                self.assertEqual([r["outcome"] for r in rows], ["ok", "malformed", "ok"])
             finally:
                 gc.run_check_case = orig_run
+
+    def test_missing_expected_error_fails_check(self):
+        smoke = {c["id"]: c for c in gc.fixtures()}
+        case = dict(smoke["reject-g1-bowtie"])
+        case.pop("expected_error", None)
+        err_csv = CHECK_HEADER + "\nreject-g1-bowtie,4,,error" + "," * 28 + "prs: polygon has zero area\n"
+        rec = gc.evaluate_case_output(case, err_csv, "")
+        self.assertEqual(rec["outcome"], "mismatch")
+        self.assertIn("missing expected_error", rec["note"])
 
 
 if __name__ == "__main__":

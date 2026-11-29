@@ -23,11 +23,14 @@ Analytic oracles are recorded where the answer is provable: the 4x3 rectangle (a
 the L-shaped floor plan (area 10, tied wings), the notched square (area 12, tied strips),
 the exact integer 3-4-5 similarity `(3x - 4y, 4x + 3y)` of the L (area 250, tied wings),
 and the `1e-9` / `1e9` scale variants. Every accepted case is verified inside
-`choi_benchmark --check` for exact algebraic full/pruned agreement and exact rational
-oracles, and checked again in Python with scale-aware CSV checks and an independent
-positive-area rectangle and polygon-containment check. The rejection cases (`reject-*`) are
-labelled with their expected diagnostics in the manifest and kept out of the rings file;
-the checker confirms each one produces its expected diagnostic.
+`choi_benchmark --check` for exact algebraic full/pruned agreement across the full tied
+set, exact rational oracles, and exact rectangle geometry, area reconciliation and polygon
+containment (`exact_valid`) on every returned optimum. Python additionally validates every
+returned optimum's positive area consistency, scale- and translation-invariant display
+containment (`verified`, `ambiguous`, or `outside`), and rejection diagnostics. The
+rejection cases (`reject-*`) are labelled with their expected diagnostics in the manifest
+and kept out of the rings file; the checker confirms each one produces its expected
+diagnostic.
 
 ## Assemble
 
@@ -55,10 +58,11 @@ python tools/general_corpus.py check build/choi_benchmark build/general-corpus -
 python tools/general_corpus.py check build/choi_benchmark build/general-corpus --tier stress --timeout 300
 ```
 
-The checker runs `choi_benchmark --check` once per case with a per-case timeout, writes
-each tier to its own file (`build/general-corpus/results-smoke.csv` and
-`build/general-corpus/results-stress.csv`; override with `--results`), and exits nonzero if
-no cases match the requested tier or if any case has an unexpected outcome.
+The checker runs `choi_benchmark --check` once per case with a per-case timeout, flushes
+each case's outcome immediately to its tier file (`build/general-corpus/results-smoke.csv`
+and `build/general-corpus/results-stress.csv`; override with `--results`) so malformed
+rows or late failures never discard earlier results, and exits nonzero if no cases match
+the requested tier or if any case has an unexpected outcome.
 
 For the profiling tables of issue #10, feed the rings file to the existing benchmark
 runner and write its output to a separate path so the tier check CSVs stay intact:

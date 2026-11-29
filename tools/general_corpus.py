@@ -17,11 +17,13 @@ exact rational oracles), and `inventory.csv`. Rejection cases carry ids starting
 `reject-` and are listed in the manifest only; they never enter the rings file.
 
 The `check` command runs `choi_benchmark --check` once per case with a per-case timeout.
-Exact full/pruned agreement and exact rational oracle verification run inside the C++ solver
-over exact algebraic numbers; Python additionally runs scale-aware checks on the display CSV
-and an independent geometric containment and rectangle-validity check, and confirms every
-rejection case produces its expected diagnostic. Outcomes are written to
-`results-<tier>.csv` by default (override with `--results`).
+Inside C++, the solver verifies exact algebraic full/pruned agreement across the full tied
+set, exact rational oracles, and exact rectangle geometry, area reconciliation and polygon
+containment (`exact_valid`) for every returned optimum. In Python, the checker independently
+validates every returned optimum's positive area consistency, rectangle geometry, scale- and
+translation-invariant display containment (`verified` / `ambiguous` / `outside`), and
+rejection diagnostics. Results are flushed to `results-<tier>.csv` after every case so
+malformed rows or late failures never discard earlier outcomes.
 """
 import argparse
 import csv
@@ -180,7 +182,7 @@ def fixtures():
     corridor = jitter_ring(corridor_base, 0.05, random.Random("g1-corridor-jit"))
     add("g1-corridor", "narrow", "smoke", corridor,
         {"area": None,
-         "limit": "no analytic oracle; the 0.3-0.5 wide passage admits nothing larger than a room, checked by exact full/pruned agreement and containment"},
+         "limit": "no analytic oracle; the 0.3-0.5 wide passage admits nothing larger than a room, checked by exact full/pruned agreement and exact containment"},
         "two 2x2 rooms joined by a narrow slanted corridor, jittered to general position")
     add("g1-scale-tiny", "scale", "smoke",
         [(0, 0), (4e-9, 0), (4e-9, 3e-9), (0, 3e-9)],
@@ -196,7 +198,7 @@ def fixtures():
         "coordinate scale 1e9; area 12e18")
     add("g1-near-collinear", "near-collinear", "smoke",
         [(0, 0), (2, 1e-9), (4, 0), (4, 3), (0, 3)],
-        {"area": None, "limit": "no analytic oracle; checked by exact full/pruned agreement and containment"},
+        {"area": None, "limit": "no analytic oracle; checked by exact full/pruned agreement and exact containment"},
         "a nearly flat bottom edge: (0,0), (2,1e-9), (4,0) are nearly but not exactly collinear")
     # Rejection cases: outside the solver's input scope, labelled and kept apart.
     out.append({"id": "reject-g1-bowtie", "family": "reject", "tier": "smoke", "scope": "rejected",
@@ -225,7 +227,7 @@ def generated_cases(tier):
         vertices = [[float(round(x, 12)), float(round(y, 12))] for x, y in vertices]
         cases.append({"id": cid, "family": family, "tier": tier, "scope": "accepted",
                       "vertices": vertices,
-                      "oracle": {"area": None, "limit": "no analytic oracle; checked by exact full/pruned agreement and containment"},
+                      "oracle": {"area": None, "limit": "no analytic oracle; checked by exact full/pruned agreement and exact containment"},
                       "provenance": "portable generator: " + note, "seed": seed})
 
     def make(cid, family, note, label, build):
@@ -382,18 +384,53 @@ def cmd_rings(args):
 
 
 # ---------------------------------------------------------------------------
-# Scale-aware float comparisons and independent geometry checks.
+# Scale- and translation-invariant float comparisons & exact geometry checks.
 # ---------------------------------------------------------------------------
+
+REQUIRED_CHECK_COLUMNS = (
+    "case", "n", "reflex", "part", "opt_index", "opt_count",
+    "seconds_full", "seconds_pruned", "exact_agree", "exact_oracle", "exact_valid",
+    "area", "x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3", "type",
+    "pruned_area", "px0", "py0", "px1", "py1", "px2", "py2", "px3", "py3", "pruned_type",
+    "message",
+)
+
+
+def float_ulp(v):
+    """One ULP of binary64 value v (Python 3.8 compatible)."""
+    fv = float(v)
+    if hasattr(math, "ulp"):
+        return math.ulp(fv)
+    return abs(fv) * sys.float_info.epsilon
+
+
+def parse_finite_float(raw, field):
+    s = (raw or "").strip()
+    if not s:
+        raise ValueError(f"missing float for {field}")
+    v = float(s)
+    if not math.isfinite(v):
+        raise ValueError(f"non-finite float for {field}: {raw!r}")
+    return v
+
 
 def parse_rect(row, prefix=""):
     area_key = "area" if not prefix else f"{prefix}_area"
     type_key = "type" if not prefix else f"{prefix}_type"
     coord_prefix = "" if not prefix else "p"
-    if not row or row.get(area_key, "").strip() == "":
+    if not row:
+        raise ValueError("empty row")
+    area_raw = (row.get(area_key) or "").strip()
+    if not area_raw:
         return None
-    return (float(row[area_key]),
-            [(float(row[f"{coord_prefix}x{i}"]), float(row[f"{coord_prefix}y{i}"])) for i in range(4)],
-            row[type_key])
+    area = parse_finite_float(area_raw, area_key)
+    corners = [(parse_finite_float(row.get(f"{coord_prefix}x{i}"), f"{coord_prefix}x{i}"),
+                parse_finite_float(row.get(f"{coord_prefix}y{i}"), f"{coord_prefix}y{i}"))
+               for i in range(4)]
+    rtype = (row.get(type_key) or "").strip()
+    if not rtype:
+        raise ValueError(f"missing {type_key}")
+    return (area, corners, rtype)
 
 
 def close(a, b, tol=1e-9, abs_tol=0.0):
@@ -401,24 +438,41 @@ def close(a, b, tol=1e-9, abs_tol=0.0):
     return math.isfinite(a) and math.isfinite(b) and math.isclose(a, b, rel_tol=tol, abs_tol=abs_tol)
 
 
-def coord_scale(points):
-    return max((max(abs(x), abs(y)) for x, y in points), default=0.0)
+def span_scale(points):
+    """Translation-invariant diameter scale max(dx, dy) across points."""
+    if not points:
+        return 0.0
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return max(max(xs) - min(xs), max(ys) - min(ys))
 
 
 def cyclic_match(a, b, tol=1e-9, scale=None):
     if len(a) != len(b):
         return False
-    s = scale if scale is not None else max(coord_scale(a), coord_scale(b))
-    abs_tol = tol * s
+    s = scale if scale is not None else max(span_scale(a), span_scale(b))
+    ulp = max((float_ulp(v) for pt in list(a) + list(b) for v in pt), default=0.0)
+    abs_tol = max(tol * s, 32.0 * ulp)
     for k in range(len(b)):
-        if all(close(x[0], y[0], tol, abs_tol) and close(x[1], y[1], tol, abs_tol)
+        if all(abs(x[0] - y[0]) <= abs_tol and abs(x[1] - y[1]) <= abs_tol
                for x, y in zip(a, b[k:] + b[:k])):
             return True
     return False
 
 
+def rect_area(corners):
+    """Positive area of the rectangle defined by corners (translation-invariant)."""
+    if len(corners) != 4:
+        return 0.0
+    c0, c1, c2 = corners[0], corners[1], corners[2]
+    e0x, e0y = c1[0] - c0[0], c1[1] - c0[1]
+    e1x, e1y = c2[0] - c1[0], c2[1] - c1[1]
+    return abs(e0x * e1y - e0y * e1x)
+
+
 def is_positive_rectangle(corners, rel_tol=1e-6):
-    """Verify corners form a non-degenerate, positive-area rectangle (scale-invariant)."""
+    """Verify corners form a non-degenerate, positive-area rectangle (scale- and
+    translation-invariant)."""
     if len(corners) != 4:
         return False
     if not all(math.isfinite(x) and math.isfinite(y) for x, y in corners):
@@ -429,12 +483,12 @@ def is_positive_rectangle(corners, rel_tol=1e-6):
     if any(length <= 0.0 or not math.isfinite(length) for length in lens):
         return False
     side_scale = max(lens)
-    # Opposite edges must be equal and opposite.
-    if math.hypot(edges[0][0] + edges[2][0], edges[0][1] + edges[2][1]) > rel_tol * side_scale:
+    ulp = max((float_ulp(v) for pt in corners for v in pt), default=0.0)
+    eff_tol = max(rel_tol, 64.0 * ulp / side_scale)
+    if math.hypot(edges[0][0] + edges[2][0], edges[0][1] + edges[2][1]) > eff_tol * side_scale:
         return False
-    if math.hypot(edges[1][0] + edges[3][0], edges[1][1] + edges[3][1]) > rel_tol * side_scale:
+    if math.hypot(edges[1][0] + edges[3][0], edges[1][1] + edges[3][1]) > eff_tol * side_scale:
         return False
-    # Adjacent edges must be perpendicular and consistently oriented (positive area).
     signs = []
     for i in range(4):
         ax, ay = edges[i]
@@ -442,116 +496,145 @@ def is_positive_rectangle(corners, rel_tol=1e-6):
         la, lb = lens[i], lens[(i + 1) % 4]
         dot = ax * bx + ay * by
         cross = ax * by - ay * bx
-        if abs(dot) > rel_tol * la * lb:
+        if abs(dot) > eff_tol * la * lb:
             return False
-        if abs(cross) <= rel_tol * la * lb:
+        if abs(cross) <= eff_tol * la * lb:
             return False
         signs.append(1 if cross > 0 else -1)
     return len(set(signs)) == 1
 
 
-def point_in_polygon_f(vertices, point, tol):
-    """True if point is inside (odd-even parity) or within tol of the boundary of vertices."""
+def segments_meet_f(a, b, c, d, rel_tol=1e-9):
+    """True when the open segments properly cross (scale- and translation-invariant;
+    allows zero-width bbox overlap such as horizontal vs vertical crossings)."""
+    # Translate by a so large translations do not inflate orientation noise.
+    ox, oy = a
+    a0 = (0.0, 0.0)
+    b0 = (b[0] - ox, b[1] - oy)
+    c0 = (c[0] - ox, c[1] - oy)
+    d0 = (d[0] - ox, d[1] - oy)
+    if any(max(min(a0[k], b0[k]), min(c0[k], d0[k])) > min(max(a0[k], b0[k]), max(c0[k], d0[k]))
+           for k in (0, 1)):
+        return False
+    ab = math.hypot(b0[0], b0[1])
+    cd = math.hypot(d0[0] - c0[0], d0[1] - c0[1])
+    if ab == 0.0 or cd == 0.0:
+        return False
+    tol = rel_tol * ab * cd
+
+    def o(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    o1, o2, o3, o4 = o(a0, b0, c0), o(a0, b0, d0), o(c0, d0, a0), o(c0, d0, b0)
+    return o1 * o2 < 0 and o3 * o4 < 0 and min(abs(o1), abs(o2), abs(o3), abs(o4)) > tol
+
+
+def _exact_point_strictly_inside_polygon(poly, point):
+    """Exact Fraction odd-even ray casting; returns False on boundary or outside."""
     px, py = point
-    n = len(vertices)
+    n = len(poly)
     crossings = 0
     for i in range(n):
-        ax, ay = vertices[i]
-        bx, by = vertices[(i + 1) % n]
-        dx, dy = bx - ax, by - ay
-        edge_len = math.hypot(dx, dy)
-        if edge_len > 0.0:
-            cross = dx * (py - ay) - dy * (px - ax)
-            if (abs(cross) <= tol * edge_len
-                    and min(ax, bx) - tol <= px <= max(ax, bx) + tol
-                    and min(ay, by) - tol <= py <= max(ay, by) + tol):
-                return True
-        if (ay > py) != (by > py):
-            xi = ax + (py - ay) * (bx - ax) / (by - ay)
-            if px < xi:
+        a = poly[i]
+        b = poly[(i + 1) % n]
+        if orient(a, b, point) == 0:
+            if (min(a[0], b[0]) <= px <= max(a[0], b[0])
+                    and min(a[1], b[1]) <= py <= max(a[1], b[1])):
+                return False
+        if (a[1] > py) != (b[1] > py):
+            # Exact crossing test without division: (px - ax) * (by - ay) < (py - ay) * (bx - ax)
+            dy = b[1] - a[1]
+            lhs = (px - a[0]) * dy
+            rhs = (py - a[1]) * (b[0] - a[0])
+            if (dy > 0 and lhs < rhs) or (dy < 0 and lhs > rhs):
                 crossings += 1
     return (crossings % 2) == 1
 
 
-def segments_meet_f(a, b, c, d, rel_tol=1e-9):
-    """True when the open segments properly cross (scale-aware; allows zero-width bbox overlap)."""
-    def o(p, q, r):
-        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-    if any(max(min(a[k], b[k]), min(c[k], d[k])) > min(max(a[k], b[k]), max(c[k], d[k]))
-           for k in (0, 1)):
-        return False
-    ab = math.hypot(b[0] - a[0], b[1] - a[1])
-    cd = math.hypot(d[0] - c[0], d[1] - c[1])
-    if ab == 0.0 or cd == 0.0:
-        return False
-    tol = rel_tol * ab * cd
-    o1, o2, o3, o4 = o(a, b, c), o(a, b, d), o(c, d, a), o(c, d, b)
-    return o1 * o2 < 0 and o3 * o4 < 0 and min(abs(o1), abs(o2), abs(o3), abs(o4)) > tol
-
-
-def _segment_meets_open_box(a, b, lo_x, hi_x, lo_y, hi_y):
-    """Liang-Barsky test: whether closed segment ab intersects open box (lo_x, hi_x) x (lo_y, hi_y)."""
-    lo, hi = 0.0, 1.0
+def _exact_segment_meets_open_quad(a, b, quad, margins):
+    """Exact Fraction Liang-Barsky clip: whether closed segment ab intersects the open
+    convex quad {p : orient(quad[k], quad[k+1], p) > margins[k] for k in 0..3}."""
+    lo, hi = Fraction(0), Fraction(1)
     lo_open, hi_open = False, False
     dx, dy = b[0] - a[0], b[1] - a[1]
-    for p0, d, lim, upper in ((a[0], dx, lo_x, False), (a[0], dx, hi_x, True),
-                              (a[1], dy, lo_y, False), (a[1], dy, hi_y, True)):
-        if d == 0.0:
-            if not (p0 < lim if upper else p0 > lim):
+    for k in range(4):
+        p = quad[k]
+        q = quad[(k + 1) % 4]
+        ex, ey = q[0] - p[0], q[1] - p[1]
+        # f(t) = orient(p, q, a + t*(b - a)) - margins[k] = f0 + t * df > 0
+        f0 = ex * (a[1] - p[1]) - ey * (a[0] - p[0]) - margins[k]
+        df = ex * dy - ey * dx
+        if df == 0:
+            if f0 <= 0:
                 return False
             continue
-        t = (lim - p0) / d
-        if upper == (d > 0.0):
-            if t < hi or (t == hi and not hi_open):
-                hi, hi_open = t, True
-        else:
+        t = -f0 / df
+        if df > 0:
             if t > lo or (t == lo and not lo_open):
                 lo, lo_open = t, True
+        else:
+            if t < hi or (t == hi and not hi_open):
+                hi, hi_open = t, True
     return lo < hi or (lo == hi and not lo_open and not hi_open)
 
 
-def containment_ok(vertices, corners, rel_tol=1e-7):
-    """Independent check: corners form a positive-area rectangle, corners/midpoints/center
-    lie in the polygon (odd-even parity, scale-aware boundary tolerance), no polygon edge
-    properly crosses a rectangle side, and no polygon edge enters the shrunken open box."""
+def containment_status(vertices, corners, corner_radius=None):
+    """Classify rectangle containment in P using exact Fraction geometry on translated
+    coordinates, returning one of:
+      - "verified":  exact rectangle lies completely inside closed P (zero tolerance);
+      - "ambiguous": center is strictly inside P and no polygon edge intrudes deeper than
+                     the display-float rounding band `delta`, but an edge enters (0, delta];
+      - "outside":   not a positive-area rectangle, center outside P, or an edge intrudes
+                     deeper than `delta`.
+
+    `corner_radius` overrides the rounding band `delta` (pass 0 for exact corners).
+    """
     if not is_positive_rectangle(corners):
-        return False
-    c0, c1, c2, c3 = corners
-    e0 = (c1[0] - c0[0], c1[1] - c0[1])
-    e1 = (c2[0] - c1[0], c2[1] - c1[1])
-    w = math.hypot(e0[0], e0[1])
-    h = math.hypot(e1[0], e1[1])
-    scale = max(coord_scale(vertices), coord_scale(corners), w, h)
-    tol = rel_tol * scale
+        return "outside"
 
-    center = (0.25 * sum(p[0] for p in corners), 0.25 * sum(p[1] for p in corners))
-    midpoints = [((corners[k][0] + corners[(k + 1) % 4][0]) * 0.5,
-                  (corners[k][1] + corners[(k + 1) % 4][1]) * 0.5) for k in range(4)]
-    for pt in list(corners) + midpoints + [center]:
-        if not point_in_polygon_f(vertices, pt, tol):
-            return False
+    # Convert to exact Fractions and translate by c0 (strictly translation-invariant).
+    c0x, c0y = exact_fraction(corners[0][0]), exact_fraction(corners[0][1])
+    quad = [(exact_fraction(x) - c0x, exact_fraction(y) - c0y) for x, y in corners]
+    poly = [(exact_fraction(x) - c0x, exact_fraction(y) - c0y) for x, y in vertices]
+    if orient(quad[0], quad[1], quad[2]) < 0:
+        quad = [quad[0], quad[3], quad[2], quad[1]]
+    if any(orient(quad[k], quad[(k + 1) % 4], quad[(k + 2) % 4]) <= 0 for k in range(4)):
+        return "outside"
 
-    n = len(vertices)
-    for k in range(4):
-        a = corners[k]
-        b = corners[(k + 1) % 4]
-        for i in range(n):
-            c = vertices[i]
-            d = vertices[(i + 1) % n]
-            if segments_meet_f(a, b, c, d):
-                return False
+    center = (sum(p[0] for p in quad) / 4, sum(p[1] for p in quad) / 4)
+    if not _exact_point_strictly_inside_polygon(poly, center):
+        return "outside"
 
-    # Transform polygon into the rectangle's orthonormal frame [0, w] x [0, h] and verify
-    # no polygon edge enters the shrunken open interior (eps, w - eps) x (eps, h - eps).
-    ux, uy = e0[0] / w, e0[1] / w
-    vx, vy = e1[0] / h, e1[1] / h
-    local = [((px - c0[0]) * ux + (py - c0[1]) * uy,
-              (px - c0[0]) * vx + (py - c0[1]) * vy) for px, py in vertices]
-    eps = min(tol, 0.25 * min(w, h))
-    for i in range(n):
-        if _segment_meets_open_box(local[i], local[(i + 1) % n], eps, w - eps, eps, h - eps):
-            return False
-    return True
+    n = len(poly)
+    zero_margins = (Fraction(0), Fraction(0), Fraction(0), Fraction(0))
+    if not any(_exact_segment_meets_open_quad(poly[i], poly[(i + 1) % n], quad, zero_margins)
+               for i in range(n)):
+        return "verified"
+
+    if corner_radius is not None:
+        delta = exact_fraction(corner_radius)
+    else:
+        ulp = max((float_ulp(float(v)) for pt in corners for v in pt), default=0.0)
+        delta = Fraction.from_float(32.0 * ulp)
+    if delta <= 0:
+        return "outside"
+
+    side_lens = [math.hypot(float(quad[(k + 1) % 4][0] - quad[k][0]),
+                            float(quad[(k + 1) % 4][1] - quad[k][1])) for k in range(4)]
+    min_side = min(side_lens)
+    if float(delta) >= 0.25 * min_side:
+        return "ambiguous"
+
+    shrunk_margins = tuple(delta * Fraction.from_float(length) for length in side_lens)
+    if any(_exact_segment_meets_open_quad(poly[i], poly[(i + 1) % n], quad, shrunk_margins)
+           for i in range(n)):
+        return "outside"
+    return "ambiguous"
+
+
+def containment_ok(vertices, corners, corner_radius=None):
+    """Strict boolean containment check: True only when containment_status is 'verified'."""
+    return containment_status(vertices, corners, corner_radius=corner_radius) == "verified"
 
 
 # ---------------------------------------------------------------------------
@@ -593,9 +676,203 @@ def run_check_case(binary, case_dir, case, timeout):
     return proc.stdout, ""
 
 
+def parse_check_csv(text):
+    """Parse choi_benchmark --check CSV output with strict schema validation."""
+    reader = csv.DictReader(text.splitlines())
+    if not reader.fieldnames:
+        raise ValueError("missing CSV header")
+    missing = [col for col in REQUIRED_CHECK_COLUMNS if col not in reader.fieldnames]
+    if missing:
+        raise ValueError(f"missing CSV columns: {', '.join(missing[:5])}")
+    rows = []
+    for idx, row in enumerate(reader):
+        if None in row or any(v is None for v in row.values()):
+            raise ValueError(f"malformed column count at row {idx}")
+        rows.append(row)
+    return rows
+
+
+def evaluate_case_output(case, out, run_err):
+    """Evaluate one case's solver output, turning malformed rows into per-case failures."""
+    cid = case["id"]
+
+    def make_row(outcome, note="", full_area="", pruned_area="", opt_count="",
+                 exact_agree="", exact_valid="", csv_agree="", area_ok="",
+                 oracle_ok="", containment="", seconds_full="", seconds_pruned=""):
+        return {
+            "id": cid, "family": case["family"], "tier": case["tier"], "scope": case["scope"],
+            "outcome": outcome, "opt_count": opt_count,
+            "full_area": full_area, "pruned_area": pruned_area,
+            "exact_agree": exact_agree, "exact_valid": exact_valid,
+            "csv_agree": csv_agree, "area_ok": area_ok,
+            "oracle_ok": oracle_ok, "containment_status": containment,
+            "seconds_full": seconds_full, "seconds_pruned": seconds_pruned, "note": note[:120],
+        }
+
+    if run_err:
+        return make_row(run_err, note=run_err)
+
+    try:
+        rows = parse_check_csv(out)
+    except ValueError as e:
+        return make_row("malformed", note=str(e))
+
+    if not rows:
+        return make_row("malformed", note="empty solver output")
+
+    if case["scope"] == "rejected":
+        row = rows[0]
+        expected = (case.get("expected_error") or "").strip()
+        if not expected:
+            return make_row("mismatch", note="missing expected_error in manifest")
+        if row["part"] != "error":
+            return make_row("mismatch", note=f"expected error row, got part={row['part']!r}")
+        msg = row["message"]
+        ok = expected in msg
+        return make_row("ok" if ok else "mismatch", note=msg or "empty error message")
+
+    if rows[0]["part"] == "error":
+        return make_row("error", note=rows[0]["message"])
+
+    try:
+        if any(r["part"] != "check" for r in rows):
+            raise ValueError("unexpected part value in check output")
+        opt_count = int(rows[0]["opt_count"])
+        if opt_count < 1:
+            return make_row("no result", opt_count=opt_count, note="solver returned zero optima")
+        if len(rows) != opt_count:
+            raise ValueError(f"expected {opt_count} optimum rows, got {len(rows)}")
+        for expected_idx, r in enumerate(rows):
+            if int(r["opt_count"]) != opt_count or int(r["opt_index"]) != expected_idx:
+                raise ValueError(f"inconsistent opt_index/opt_count at row {expected_idx}")
+        seconds_full = parse_finite_float(rows[0]["seconds_full"], "seconds_full")
+        seconds_pruned = parse_finite_float(rows[0]["seconds_pruned"], "seconds_pruned")
+
+        parsed = []
+        for idx, r in enumerate(rows):
+            full = parse_rect(r, prefix="")
+            pruned = parse_rect(r, prefix="pruned")
+            if not full or not pruned:
+                raise ValueError(f"missing rectangle fields at optimum {idx}")
+            ea = r["exact_agree"].strip()
+            ev = r["exact_valid"].strip()
+            eo = r["exact_oracle"].strip()
+            if ea not in ("true", "false") or ev not in ("true", "false") or eo not in ("ok", "FAIL", "n/a"):
+                raise ValueError(f"invalid boolean/oracle flag at optimum {idx}")
+            parsed.append((full, pruned, ea == "true", ev == "true", eo))
+    except ValueError as e:
+        return make_row("malformed", note=str(e))
+
+    exact_agree = all(item[2] for item in parsed)
+    exact_valid = all(item[3] for item in parsed)
+    exact_oracle_vals = {item[4] for item in parsed}
+    exact_oracle = next(iter(exact_oracle_vals)) if len(exact_oracle_vals) == 1 else "FAIL"
+
+    poly_span = span_scale(case["vertices"])
+    first_area = parsed[0][0][0]
+    csv_agree_all = True
+    area_ok_all = True
+    statuses = []
+
+    for full, pruned, _, _, _ in parsed:
+        f_area, f_corners, f_type = full
+        p_area, p_corners, p_type = pruned
+        span = max(poly_span, span_scale(f_corners), span_scale(p_corners))
+
+        # Positive reported area and independent reconciliation with corners' area.
+        f_corner_area = rect_area(f_corners)
+        p_corner_area = rect_area(p_corners)
+        opt_area_ok = (
+            f_area > 0.0 and p_area > 0.0
+            and f_corner_area > 0.0 and p_corner_area > 0.0
+            and close(f_area, f_corner_area, tol=1e-6)
+            and close(p_area, p_corner_area, tol=1e-6)
+            and close(f_area, first_area, tol=1e-9)
+        )
+        area_ok_all = area_ok_all and opt_area_ok
+
+        opt_csv_agree = (
+            close(f_area, p_area, tol=1e-9)
+            and f_type == p_type
+            and cyclic_match(f_corners, p_corners, tol=1e-9, scale=span)
+        )
+        csv_agree_all = csv_agree_all and opt_csv_agree
+
+        # Independent display-geometry classification for every returned optimum.
+        statuses.append(containment_status(case["vertices"], f_corners))
+
+    if "outside" in statuses:
+        overall_containment = "outside"
+    elif all(s == "verified" for s in statuses):
+        overall_containment = "verified"
+    else:
+        overall_containment = "ambiguous"
+
+    oracle = case.get("oracle") or {}
+    if oracle.get("area") is not None:
+        target_area = float(exact_fraction(oracle["area"]))
+        csv_area_ok = all(close(full[0], target_area, tol=1e-9) for full, _, _, _, _ in parsed)
+        csv_type_ok = not oracle.get("type") or parsed[0][0][2] == oracle["type"]
+        want_sets = []
+        if oracle.get("corners"):
+            want_sets = [[(float(exact_fraction(x)), float(exact_fraction(y)))
+                          for x, y in oracle["corners"]]]
+        elif oracle.get("ties"):
+            want_sets = [[(float(exact_fraction(x)), float(exact_fraction(y)))
+                          for x, y in tie] for tie in oracle["ties"]]
+        if want_sets:
+            # Every expected tie must match a distinct returned optimum (1-to-1).
+            csv_corners_ok = len(parsed) == len(want_sets)
+            if csv_corners_ok:
+                used = set()
+                for full, _, _, _, _ in parsed:
+                    span = max(poly_span, span_scale(full[1]))
+                    matched = None
+                    for idx, want in enumerate(want_sets):
+                        if idx not in used and cyclic_match(full[1], want, tol=1e-6, scale=span):
+                            matched = idx
+                            break
+                    if matched is None:
+                        csv_corners_ok = False
+                        break
+                    used.add(matched)
+        else:
+            csv_corners_ok = True
+        oracle_ok = "ok" if (exact_oracle == "ok" and csv_area_ok and csv_type_ok and csv_corners_ok) else "FAIL"
+    else:
+        oracle_ok = "n/a"
+
+    # Ambiguous display rounding is accepted only when C++ exact geometry proved exact_valid.
+    containment_pass = (overall_containment != "outside") and exact_valid
+    ok = exact_agree and exact_valid and csv_agree_all and area_ok_all and oracle_ok != "FAIL" and containment_pass
+    return make_row(
+        "ok" if ok else "mismatch",
+        note=parsed[0][0][2],
+        full_area=f"{parsed[0][0][0]:.17g}",
+        pruned_area=f"{parsed[0][1][0]:.17g}",
+        opt_count=opt_count,
+        exact_agree=exact_agree,
+        exact_valid=exact_valid,
+        csv_agree=csv_agree_all,
+        area_ok=area_ok_all,
+        oracle_ok=oracle_ok,
+        containment=overall_containment,
+        seconds_full=f"{seconds_full:.6f}",
+        seconds_pruned=f"{seconds_pruned:.6f}",
+    )
+
+
+RESULT_FIELDS = [
+    "id", "family", "tier", "scope", "outcome", "opt_count",
+    "full_area", "pruned_area", "exact_agree", "exact_valid", "csv_agree", "area_ok",
+    "oracle_ok", "containment_status", "seconds_full", "seconds_pruned", "note",
+]
+
+
 def cmd_check(args):
     manifest_path = Path(args.output) / "general_manifest.json"
-    manifest = json.load(open(manifest_path))
+    with open(manifest_path) as mf:
+        manifest = json.load(mf)
     cases = [c for c in manifest["cases"] if c["tier"] == args.tier or args.tier == "all"]
     if not cases:
         print(f"error: no cases matching tier {args.tier!r} in {manifest_path}", file=sys.stderr)
@@ -603,119 +880,30 @@ def cmd_check(args):
     case_dir = Path(args.output) / "cases"
     case_dir.mkdir(exist_ok=True)
     results_path = Path(args.results) if args.results else Path(args.output) / f"results-{args.tier}.csv"
-    results = []
-    for case in cases:
-        cid = case["id"]
-        out, run_err = run_check_case(args.binary, case_dir, case, args.timeout)
-        if run_err:
-            results.append({"id": cid, "family": case["family"], "tier": case["tier"],
-                            "scope": case["scope"], "outcome": run_err, "full_area": "",
-                            "pruned_area": "", "exact_agree": "", "csv_agree": "",
-                            "oracle_ok": "", "containment_ok": "",
-                            "seconds_full": "", "seconds_pruned": "", "note": run_err[:120]})
-            print(f"{cid}: {run_err}")
-            continue
-        rows = list(csv.DictReader(out.splitlines()))
-        row = rows[0] if rows else None
-
-        if case["scope"] == "rejected":
-            expected = (case.get("expected_error") or "").strip()
-            msg = row["message"] if row and row.get("part") == "error" else ""
-            if not expected:
-                ok = False
-                note = "missing expected_error in manifest"
-            else:
-                ok = bool(row and row.get("part") == "error" and expected in msg)
-                note = msg[:120] if msg else "no error row"
-            results.append({"id": cid, "family": case["family"], "tier": case["tier"],
-                            "scope": "rejected", "outcome": "ok" if ok else "mismatch",
-                            "full_area": "", "pruned_area": "", "exact_agree": "", "csv_agree": "",
-                            "oracle_ok": "", "containment_ok": "",
-                            "seconds_full": "", "seconds_pruned": "", "note": note})
-            print(f"{cid}: rejected {'ok' if ok else 'MISMATCH'} ({note})")
-            continue
-
-        if not row:
-            results.append({"id": cid, "family": case["family"], "tier": case["tier"],
-                            "scope": "accepted", "outcome": "no result", "full_area": "",
-                            "pruned_area": "", "exact_agree": "", "csv_agree": "",
-                            "oracle_ok": "", "containment_ok": "",
-                            "seconds_full": "", "seconds_pruned": "", "note": "empty solver output"})
-            print(f"{cid}: no result")
-            continue
-        if row.get("part") == "error":
-            results.append({"id": cid, "family": case["family"], "tier": case["tier"],
-                            "scope": "accepted", "outcome": "error", "full_area": "",
-                            "pruned_area": "", "exact_agree": "", "csv_agree": "",
-                            "oracle_ok": "", "containment_ok": "",
-                            "seconds_full": "", "seconds_pruned": "",
-                            "note": row.get("message", "")[:120]})
-            print(f"{cid}: error {row.get('message', '')[:80]}")
-            continue
-
-        full = parse_rect(row, prefix="")
-        pruned = parse_rect(row, prefix="pruned")
-        if not full or not pruned:
-            results.append({"id": cid, "family": case["family"], "tier": case["tier"],
-                            "scope": "accepted", "outcome": "no result", "full_area": "",
-                            "pruned_area": "", "exact_agree": "", "csv_agree": "",
-                            "oracle_ok": "", "containment_ok": "",
-                            "seconds_full": "", "seconds_pruned": "", "note": "missing rectangle fields"})
-            print(f"{cid}: no result")
-            continue
-
-        exact_agree = row.get("exact_agree") == "true"
-        exact_oracle = row.get("exact_oracle", "n/a")
-        scale = max(coord_scale(case["vertices"]), coord_scale(full[1]), coord_scale(pruned[1]))
-        csv_agree = (close(full[0], pruned[0], tol=1e-9)
-                     and full[2] == pruned[2]
-                     and cyclic_match(full[1], pruned[1], tol=1e-9, scale=scale))
-
-        oracle = case.get("oracle") or {}
-        if oracle.get("area") is not None:
-            target_area = float(exact_fraction(oracle["area"]))
-            csv_area_ok = close(full[0], target_area, tol=1e-9)
-            csv_type_ok = not oracle.get("type") or full[2] == oracle["type"]
-            csv_corners_ok = False
-            if oracle.get("corners"):
-                analytic = [(float(exact_fraction(x)), float(exact_fraction(y)))
-                            for x, y in oracle["corners"]]
-                csv_corners_ok = cyclic_match(full[1], analytic, tol=1e-6, scale=scale)
-            elif oracle.get("ties"):
-                for tied in oracle["ties"]:
-                    analytic = [(float(exact_fraction(x)), float(exact_fraction(y)))
-                                for x, y in tied]
-                    if cyclic_match(full[1], analytic, tol=1e-6, scale=scale):
-                        csv_corners_ok = True
-                        break
-            else:
-                csv_corners_ok = True
-            oracle_ok = "ok" if (exact_oracle == "ok" and csv_area_ok and csv_type_ok and csv_corners_ok) else "FAIL"
-        else:
-            oracle_ok = "n/a"
-
-        contain = containment_ok(case["vertices"], full[1])
-        outcome = "ok" if (exact_agree and csv_agree and oracle_ok != "FAIL" and contain) else "mismatch"
-        results.append({"id": cid, "family": case["family"], "tier": case["tier"],
-                        "scope": "accepted", "outcome": outcome,
-                        "full_area": f"{full[0]:.17g}", "pruned_area": f"{pruned[0]:.17g}",
-                        "exact_agree": exact_agree, "csv_agree": csv_agree,
-                        "oracle_ok": oracle_ok, "containment_ok": contain,
-                        "seconds_full": row["seconds_full"], "seconds_pruned": row["seconds_pruned"],
-                        "note": full[2]})
-        print(f"{cid}: {outcome} (area {full[0]:.17g}, type {full[2]}, exact_agree {exact_agree}, "
-              f"csv_agree {csv_agree}, oracle {oracle_ok}, containment {contain})")
-
     results_path.parent.mkdir(parents=True, exist_ok=True)
+
+    total = 0
+    unexpected = 0
     with open(results_path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["id", "family", "tier", "scope", "outcome", "full_area",
-                                          "pruned_area", "exact_agree", "csv_agree", "oracle_ok",
-                                          "containment_ok", "seconds_full", "seconds_pruned", "note"])
-        w.writeheader()
-        w.writerows(results)
-    bad = [r for r in results if r["outcome"] != "ok"]
-    print(f"{len(results)} cases, {len(bad)} unexpected -> {results_path}")
-    return 1 if bad else 0
+        writer = csv.DictWriter(f, fieldnames=RESULT_FIELDS)
+        writer.writeheader()
+        f.flush()
+        for case in cases:
+            out, run_err = run_check_case(args.binary, case_dir, case, args.timeout)
+            rec = evaluate_case_output(case, out, run_err)
+            writer.writerow(rec)
+            f.flush()
+            total += 1
+            if rec["outcome"] != "ok":
+                unexpected += 1
+            if case["scope"] == "rejected":
+                print(f"{rec['id']}: rejected {rec['outcome']} ({rec['note']})")
+            else:
+                print(f"{rec['id']}: {rec['outcome']} (optima {rec['opt_count']}, area {rec['full_area']}, "
+                      f"type {rec['note']}, exact_agree {rec['exact_agree']}, exact_valid {rec['exact_valid']}, "
+                      f"area_ok {rec['area_ok']}, oracle {rec['oracle_ok']}, containment {rec['containment_status']})")
+    print(f"{total} cases, {unexpected} unexpected -> {results_path}")
+    return 1 if unexpected else 0
 
 
 def main(argv=None):
