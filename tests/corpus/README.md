@@ -8,7 +8,7 @@ separately). Everything here is assembled and verified from this repository alon
 
 ## Coverage
 
-The manifest has 100 cases: 8 explicit fixtures (7 with an analytic oracle), 3 labelled
+The manifest has 100 cases: 8 explicit fixtures (6 with an analytic oracle), 3 labelled
 rejection cases, and 89 seeded generated cases. `tools/general_corpus.py rings --tier all`
 regenerates them deterministically and validates every accepted case exactly (simplicity and
 the no-three-collinear-vertices general-position check, on the exact dyadic values of the
@@ -17,14 +17,17 @@ binary64 inputs).
 | Profile | Cases | Families |
 | --- | ---: | --- |
 | `smoke` | 11 | axis-aligned fixtures, oblique, narrow passage, coordinate scale, near-collinearity, tied optima, and the 3 rejection cases |
-| `stress` | 89 | convex, star/spiky/mild (n = 16..128), rectilinear staircases, near-rectilinear jitter, near-collinear parabolas, 3-4-5 rotations, coordinate scales 1e-6/1e6 |
+| `stress` | 89 | convex, star/spiky/mild (n = 16..128), rectilinear staircases, near-rectilinear jitter, near-collinear parabolas, 3-4-5 similarities, coordinate scales 1e-6/1e6 |
 
-Analytic oracles are recorded where the answer is provable: the 4x3 rectangle (12), the
-L-shaped floor plan and its 3-4-5 rotation (10, tied wings), the notched square (12, tied
-strips) and the scale variants. Every other accepted case is checked by exact full/pruned
-agreement and an independent geometric containment check of the reported rectangle. The
-rejection cases (`reject-*`) are labelled and kept out of the rings file; the checker
-confirms each one produces its expected error.
+Analytic oracles are recorded where the answer is provable: the 4x3 rectangle (area 12),
+the L-shaped floor plan (area 10, tied wings), the notched square (area 12, tied strips),
+the exact integer 3-4-5 similarity `(3x - 4y, 4x + 3y)` of the L (area 250, tied wings),
+and the `1e-9` / `1e9` scale variants. Every accepted case is verified inside
+`choi_benchmark --check` for exact algebraic full/pruned agreement and exact rational
+oracles, and checked again in Python with scale-aware CSV checks and an independent
+positive-area rectangle and polygon-containment check. The rejection cases (`reject-*`) are
+labelled with their expected diagnostics in the manifest and kept out of the rings file;
+the checker confirms each one produces its expected diagnostic.
 
 ## Assemble
 
@@ -36,10 +39,11 @@ python tools/general_corpus.py rings --tier all --output build/general-corpus
 
 Choose `smoke` for the quick tier or `stress` for the generated families. The command
 writes `general_rings.txt` (POLYGON/RING lines for `tests/choi_benchmark` and
-`tools/benchmark.py`), `general_manifest.json` (per-case provenance, seeds, properties and
-the recorded oracle) and `inventory.csv`. Every accepted case is validated at assembly
-time; a generated draw with a collinear triple is regenerated deterministically until it is
-in scope.
+`tools/benchmark.py`), `general_manifest.json` (per-case provenance, seeds, properties,
+expected diagnostics and exact rational oracles) and `inventory.csv`. Assembly fails if any
+accepted fixture fails exact validation or is out of scope, or if a rejection case omits
+its expected diagnostic. A generated draw with a collinear triple is regenerated
+deterministically until it is in scope.
 
 ## Run and check
 
@@ -51,17 +55,17 @@ python tools/general_corpus.py check build/choi_benchmark build/general-corpus -
 python tools/general_corpus.py check build/choi_benchmark build/general-corpus --tier stress --timeout 300
 ```
 
-The checker runs the solver once per case (full per-type solver and the pruned
-single-thread solver) with a per-case timeout, records every outcome (including errors and
-timeouts) in `results.csv`, and verifies the oracle, the full/pruned agreement and the
-independent containment check. It exits nonzero on any unexpected outcome.
+The checker runs `choi_benchmark --check` once per case with a per-case timeout, writes
+each tier to its own file (`build/general-corpus/results-smoke.csv` and
+`build/general-corpus/results-stress.csv`; override with `--results`), and exits nonzero if
+no cases match the requested tier or if any case has an unexpected outcome.
 
 For the profiling tables of issue #10, feed the rings file to the existing benchmark
-runner and summarise it as usual:
+runner and write its output to a separate path so the tier check CSVs stay intact:
 
 ```sh
-python tools/benchmark.py run build/choi_benchmark build/general-corpus/general_rings.txt --repeats 3 > results.csv
-python tools/benchmark.py summary results.csv
+python tools/benchmark.py run build/choi_benchmark build/general-corpus/general_rings.txt --repeats 3 > build/general-corpus/benchmark.csv
+python tools/benchmark.py summary build/general-corpus/benchmark.csv
 ```
 
 Report the general-purpose results alongside, but separately from, the office/dissertation
