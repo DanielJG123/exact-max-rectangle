@@ -1,0 +1,68 @@
+name: PR performance
+
+# Issue #54: the base and head of a pull request, built and benchmarked on one runner with the
+# same fixtures, compiler, dependencies and flags. Informational: it reports, it does not block.
+# Each revision is built with its own CMake (so each uses its own pinned ray-shooting version)
+# and its own choi_benchmark; the fixtures are the head's tests/bench/pr_rings.txt.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-performance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: base
+          persist-credentials: false
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
+      - name: Build choi_benchmark (base and head)
+        run: |
+          for rev in base head; do
+            cmake -S "$rev" -B "build-$rev" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON
+            # One large template-heavy translation unit (about 3 GB to compile): one job.
+            cmake --build "build-$rev" --target choi_benchmark -j 1
+          done
+      - name: Run (interleaved)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p results
+          {
+            echo "base $BASE_SHA"
+            echo "head $HEAD_SHA"
+            g++ --version | head -1
+            dpkg-query -W libflint-dev libgmp-dev libmpfr-dev
+            nproc
+          } > results/environment.txt
+          rings=head/tests/bench/pr_rings.txt
+          for k in 1 2 3; do
+            for rev in base head; do
+              "build-$rev/choi_benchmark" "$rings" 1 > "results/$rev-full-$k.csv"
+              "build-$rev/choi_benchmark" "$rings" 1 1 > "results/$rev-pruned-$k.csv"
+            done
+          done
+      - name: Compare
+        run: python3 head/tools/compare_pr_benchmark.py results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-performance
+          path: results/
