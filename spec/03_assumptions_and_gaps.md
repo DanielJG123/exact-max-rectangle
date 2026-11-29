@@ -1922,3 +1922,27 @@ the window still contains t0 and ts. Measured on `test_type_cd 10 C`: 411 maxima
 window, 53 s against 334 s.
 - Full suite: 38 of 38 pass (one serial run, 1,785 s). Corpus comparison: 23 cases compared,
   0 failing, 0 missing.
+
+## 3.37 Staircases exact after coincident changes; collinear input, step 2 (issue #3, 2026-11-29)
+
+**A general-position bug.** The polygon (2,1) (0,1) (-2,3) (-2,2) (-4,0) (-1,-3) (0,-2) (3,-1) has integer coordinates and no three collinear vertices.
+- At t = 2 in chart 2 for top 6, a merge event and a downward ray event coincide, and both change the staircase. Afterwards the last step had lost its oblique edge (edge 3), and no check failed.
+- 3.6's reading, that coincident events can be processed one by one in any order, holds when each handler writes the state just after the event from its own view. Here two changes interact.
+- Random test polygons rarely have such coincidences; lattice and grid polygons, and floor plans, have many.
+
+**The fix.** After the last candidate at an orientation where two or more events changed the staircase, it is rebuilt exactly for the gap that follows. The rebuild is an infinitesimal after a rational angle, or a rational sample inside the gap for an irrational one, as at the start.
+- A single event keeps the local rules.
+- The polygon above is a regression: every gap of every maintained staircase is compared with the staircase built exactly there.
+
+**Collinear input** (behind `AllowCollinearScope`, issue #3):
+- every orientation with two or more candidates is rebuilt;
+- so is every ray from u through a vertex collinear with u and another vertex;
+- a failed handler check there recovers by rebuilding instead of throwing (`Stats::recovered`, required to be 0 on input in general position).
+
+This removes the wrong staircases behind lattice 26 (D's rectangle outside P) and lattice 38 (the missed 8-rectangle). Both now agree with the perturbation limit.
+
+**`experiment_collinear`** (#60):
+- counts each solver's answers and its agreement with the limit;
+- requires the two solvers to be exactly equal;
+- checks every staircase gap against the exact staircase, for every reflex u;
+- exits nonzero on any failure.

@@ -257,6 +257,7 @@ class ScopeTimer {
 inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_all(
     const prs::SimplePolygon& P, std::map<std::string, double>* seconds = nullptr) {
     require_general_position(P);  // throws GeneralPositionError (spec/03 3.27)
+    const bool has_collinear = allow_collinear_flag() && collinear_triple(P).has_value();
     using largest_detail::corners;
     using Timer = largest_detail::ScopeTimer;
     largest_detail::Best best;
@@ -291,7 +292,7 @@ inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_
     for (const prs::SimplePolygon* Q : {&P, &Mi.polygon()}) {
         const bool mirror = Q != &P;
         setup.emplace(seconds, "setup");
-        const EventMap M(*Q);
+        const EventMap M(*Q, 1, has_collinear);
         setup.reset();
         for (int u = 0; u < Q->size(); ++u) {
             if (!Q->is_reflex(u) || !DoubleStaircase::tangent_range(*Q, u)) continue;
@@ -398,6 +399,7 @@ struct LargestStats {
 // Only LargestStats (how much was pruned) can differ.
 inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
     require_general_position(P);  // throws GeneralPositionError (spec/03 3.27)
+    const bool has_collinear = allow_collinear_flag() && collinear_triple(P).has_value();
     using largest_detail::corners;
     using Corners = std::array<std::pair<RealRoot, RealRoot>, 4>;
     threads = resolve_threads(threads);
@@ -429,7 +431,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     const Mirror Mi(P);
     const prs::SimplePolygon* passes[2] = {&P, &Mi.polygon()};
     std::optional<EventMap> maps[2];
-    for (int i = 0; i < 2; ++i) maps[i].emplace(*passes[i], threads);
+    for (int i = 0; i < 2; ++i) maps[i].emplace(*passes[i], threads, has_collinear);
     const double setup_s = since(t_setup);
     const auto t_tasks = Clock::now();
     // Tasks, in the serial order: per pass and top vertex u, B1, B2, C, D and E (B1, D and E on

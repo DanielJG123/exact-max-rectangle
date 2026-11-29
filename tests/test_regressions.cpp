@@ -1,6 +1,7 @@
 // Regressions from the independent reviews (issue #12 onwards); each case names its finding.
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
+#include "choi/maintained_staircase.hpp"
 #include "notched_ring.hpp"
 
 #include <algorithm>
@@ -263,6 +264,40 @@ int main() {
                   "issue #3: lattice 26's largest rectangle is not 16.68 in both solvers");
         else
             check(false, "issue #3: lattice 26 throws");
+    }
+    // Issue #3 (spec/03 3.36): in general position, a merge and a ray event at one angle left a
+    // wrong staircase (a step lost its oblique edge). Every gap of every maintained staircase
+    // must equal the one built exactly there.
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{{2, 1}, {0, 1}, {-2, 3}, {-2, 2}, {-4, 0}, {-1, -3}, {0, -2}, {3, -1}});
+        check(!choi::collinear_triple(P), "issue #3 lattice: the polygon is in general position");
+        const choi::EventMap M(P);
+        long gaps = 0, wrong = 0;
+        for (int u = 0; u < P.size(); ++u) {
+            if (!P.is_reflex(u)) continue;
+            choi::MaintainedStaircase S(M, u);
+            choi::Angle prev = S.start();
+            for (;;) {
+                const auto nx = S.peek();
+                const choi::Angle until = nx ? *nx : S.end();
+                if (prev < until) {
+                    const choi::Angle s = choi::angle_between(prev, until);
+                    if (s.t.is_rational()) {
+                        const auto R = choi::staircase(P, M.V(u), u, s.quadrant(), s.t.rational_value());
+                        const auto mine = S.steps();
+                        bool same = mine.size() == R.steps.size();
+                        for (size_t i = 0; same && i < mine.size(); ++i)
+                            same = mine[i].a == R.steps[i].a && mine[i].b == R.steps[i].b && mine[i].oblique == R.steps[i].oblique;
+                        ++gaps;
+                        wrong += !same;
+                    }
+                }
+                if (!nx) break;
+                prev = until;
+                while (S.peek() && *S.peek() == until) S.process_next();
+            }
+        }
+        check(gaps > 0 && wrong == 0, "issue #3: a maintained staircase differs from the exact one after coincident changes");
     }
     // Issue #59: a type whose every candidate fails the containment check has no entry in the
     // per-type results, so largest_rectangles_by_type never takes front() of an empty list.
