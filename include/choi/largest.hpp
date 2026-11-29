@@ -1,8 +1,9 @@
 // The largest rectangle of each type A to F, and the largest rectangle in P (spec/03 3.14,
-// 3.21, and spec/06 6.2).
+// 3.21, 3.39, and spec/06 6.2).
 //
-//   const prs::SimplePolygon P(ring);        // simple, no three vertices collinear (checked:
-//                                            // GeneralPositionError; see general_position.hpp)
+//   const prs::SimplePolygon P(ring);        // simple polygon accepted by prs::SimplePolygon
+//                                            // (collinear non-consecutive vertices supported;
+//                                            // strip 180-degree vertices with without_straight_angles)
 //   const auto r = choi::largest_rectangle(P);
 //   r->area;                                 // exact (a real algebraic number)
 //   r->corners[i].first, r->corners[i].second;  // exact corner coordinates, counterclockwise
@@ -279,8 +280,7 @@ inline std::optional<RealRoot> convex_seed_area(const prs::SimplePolygon& P) {
 // preprocessing (ray shooters, event maps, the mirror image) under "setup".
 inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_all(
     const prs::SimplePolygon& P, std::map<std::string, double>* seconds = nullptr) {
-    require_general_position(P);  // throws GeneralPositionError (spec/03 3.27)
-    const bool has_collinear = allow_collinear_flag() && collinear_triple(P).has_value();
+    const bool has_collinear = collinear_triple(P).has_value();
     using largest_detail::corners;
     using Timer = largest_detail::ScopeTimer;
     largest_detail::Best best;
@@ -302,7 +302,7 @@ inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_
         }
         {
             const Timer tf(seconds, "F");
-            TypeF f(R);
+            TypeF f(R, has_collinear);
             for (const auto& m : f.run())
                 best.offer("F", m.area, [&] {
                     const auto r = f.rect(m.Z, m.th.quadrant());
@@ -427,8 +427,7 @@ struct LargestStats {
 // removes areas strictly below one already found, and the result is put in canonical order.
 // Only LargestStats (how much was pruned) can differ.
 inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
-    require_general_position(P);  // throws GeneralPositionError (spec/03 3.27)
-    const bool has_collinear = allow_collinear_flag() && collinear_triple(P).has_value();
+    const bool has_collinear = collinear_triple(P).has_value();
     using largest_detail::corners;
     using Corners = std::array<std::pair<RealRoot, RealRoot>, 4>;
     threads = resolve_threads(threads);
@@ -504,7 +503,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     std::vector<View> views(static_cast<size_t>(threads));
     std::vector<std::vector<Found>> found(tasks.size());
     // Type F's DSs are generated meanwhile, as one more item; they need no running best.
-    TypeF f(R);
+    TypeF f(R, has_collinear);
     // Order of execution (not of combination): with several threads the costly shared
     // rotations start first, then B3, and F's generation first of all; one thread
     // keeps the serial order (and so the serial run's pruning).

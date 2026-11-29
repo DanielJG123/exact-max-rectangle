@@ -328,6 +328,28 @@ int main() {
         } else
             check(false, "issue #59: lattice 26 throws");
     }
+    // Issue #83: double flush-edge B3 optimum ([1, 10] x [1, 10], exact area 81) where both the
+    // top edge (3, 10)-(7, 10) and the right edge (10, 3)-(10, 7) are flush at theta = 0, so
+    // theta = 0 is an endpoint of I for all four top/right contacts while corner_contained(v, 0)
+    // is true. TypeB3::end_of_I must check that endpoint directly (in both general position and
+    // collinear polygons).
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{
+            {Q(-1), Q(3)}, {Q(3), Q(-1)}, {Q(105, 10), Q(-1, 2)}, {Q(107, 10), Q(25, 10)},
+            {Q(10), Q(3)}, {Q(10), Q(7)}, {Q(108, 10), Q(75, 10)}, {Q(105, 10), Q(106, 10)},
+            {Q(75, 10), Q(107, 10)}, {Q(7), Q(10)}, {Q(3), Q(10)}, {Q(25, 10), Q(108, 10)},
+            {Q(4, 10), Q(105, 10)},
+        });
+        check(!choi::collinear_triple(P).has_value(), "issue #83 B3 double-flush: expected general position");
+        std::vector<choi::Rectangle> full, fast;
+        if (no_throw([&] { full = choi::largest_rectangles(P); fast = choi::largest_all(P, nullptr, 2); },
+                     "issue #83 B3 double-flush")) {
+            check(full.size() == 1 && fast.size() == 1 && full[0].area == RealRoot(Q(81)) && fast[0].area == RealRoot(Q(81)),
+                  "issue #83: B3 end_of_I missed the double flush-edge optimum of area 81");
+        } else {
+            check(false, "issue #83: B3 double-flush throws");
+        }
+    }
     // Review 4: the angle of a rectangle far from the origin.
     {
         choi::Rectangle r;
