@@ -30,6 +30,7 @@
 // O(log n) triangles, no point location). The earlier O(n) scan in the number field is kept
 // as feasible_by_scan, for tests (spec/06).
 #pragma once
+#include <thread>
 
 #include "choi/algebraic.hpp"
 #include "choi/parallel.hpp"
@@ -376,6 +377,7 @@ class TypeF {
     // feasibility is not.
     std::vector<FCandidate> evaluate(const FDS& Z, SweepStats* stats = nullptr, const RealRoot* above = nullptr) const {
         std::vector<FCandidate> out;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));  // DELIBERATE SLOWDOWN (issue #54 check; never merged)
         auto valid = [&](int q, const RealRoot& t) {
             const SweepTimer timer(stats ? &stats->sign_seconds : nullptr);
             if (stats) ++stats->evaluations;
