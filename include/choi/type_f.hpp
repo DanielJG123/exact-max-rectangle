@@ -881,8 +881,9 @@ class TypeF {
     void stage_bounds(Bounded& b, const FieldValue& floor_sq, BoundCache& cache) const {
         const FDS& Z = b.Z;
         auto below = [&](const Rational& x) { return sgn(FieldValue(x) - floor_sq) < 0; };
-        if (diagonal_sums_disjoint(Z)) {  // no rectangle at all (issue #52): bound 0
+        if (diagonal_sums_disjoint(Z)) {  // no rectangle at all (issue #52): bound 0, in every chart
             b.bound = 0;
+            b.charts.fill(Rational(0));
             if (below(b.bound)) b.dropped = 1;
             return;
         }
@@ -928,6 +929,7 @@ class TypeF {
     // F2 also bounds the width by the bottom side (BR - BL) and the height by the right side
     // (TR - BR).
     Rational chart_bound_sq(const FDS& Z, int q, BoundCache* cache = nullptr) const {
+        if (diagonal_sums_disjoint(Z)) return 0;  // no rectangle of Z at all (issue #52)
         const Ends tl = top_left(Z);
         Rational w = extent_sq(tl, edge_ends(Z.e2), q, cache), h = extent_sq(edge_ends(Z.el), tl, q + 1, cache);  // TR - TL along u; TL - BL along v
         if (Z.f2()) {
