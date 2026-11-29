@@ -46,3 +46,68 @@ jobs:
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/choi-relocated;$RUNNER_TEMP/prs-install;$(brew --prefix 2>/dev/null || echo /usr)"
           cmake --build "$RUNNER_TEMP/choi-consumer" -j1
           ctest --test-dir "$RUNNER_TEMP/choi-consumer" --output-on-failure --no-tests=error
+
+  # Windows smoke (issue #78): the MinGW toolchain and its runtime DLLs stay first on PATH
+  # because every step runs in the MSYS2 MINGW64 shell. A small representative subset of the
+  # quick tests is built at -j1 (each translation unit is large and template-heavy);
+  # --no-tests=error fails the job if no selected test runs.
+  #
+  # Local reproduction, in an MSYS2 MINGW64 shell from the repository root:
+  #   pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja \
+  #       mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-flint
+  #   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON \
+  #       -DCMAKE_PREFIX_PATH="C:/msys64/mingw64"
+  #   cmake --build build -j1 --target test_algebraic test_general_position test_area_bounds \
+  #       test_staircase test_order_labels test_type_a
+  #   ctest --test-dir build --no-tests=error \
+  #       -R "^(test_algebraic|test_general_position|test_area_bounds|test_staircase|test_order_labels|test_type_a)$" \
+  #       --output-on-failure
+  #   cmake -S build/_deps/prs-src -B prs-build -G Ninja -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
+  #       -DCMAKE_PREFIX_PATH="C:/msys64/mingw64"
+  #   cmake --install prs-build --prefix prs-install
+  #   cmake --install build --prefix choi-install && mv choi-install choi-relocated
+  #   ROOT="$(pwd -W)"
+  #   cmake -S tests/package_consumer -B choi-consumer -G Ninja \
+  #       -DCMAKE_PREFIX_PATH="$ROOT/choi-relocated;$ROOT/prs-install;C:/msys64/mingw64"
+  #   cmake --build choi-consumer -j1
+  #   ctest --test-dir choi-consumer --no-tests=error --output-on-failure
+  windows-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-gmp
+            mingw-w64-x86_64-mpfr
+            mingw-w64-x86_64-flint
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH="C:/msys64/mingw64"
+      - name: Build smoke tests
+        run: cmake --build build -j1 --target test_algebraic test_general_position test_area_bounds test_staircase test_order_labels test_type_a
+      - name: Test smoke
+        run: ctest --test-dir build --no-tests=error -R "^(test_algebraic|test_general_position|test_area_bounds|test_staircase|test_order_labels|test_type_a)$" --output-on-failure
+      - name: Test relocated CMake package
+        run: |
+          # Ray shooting's package, installed from the pinned sources FetchContent fetched
+          # (this also tests exactly the pinned version). Native CMake wants Windows-style
+          # absolute prefixes, so use the workspace path from pwd -W.
+          ROOT="$(pwd -W)"
+          cmake -S build/_deps/prs-src -B prs-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF -DCMAKE_PREFIX_PATH="C:/msys64/mingw64"
+          cmake --install prs-build --prefix prs-install
+          cmake --install build --prefix choi-install
+          mv choi-install choi-relocated
+          cmake -S tests/package_consumer -B choi-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$ROOT/choi-relocated;$ROOT/prs-install;C:/msys64/mingw64"
+          cmake --build choi-consumer -j1
+          ctest --test-dir choi-consumer --no-tests=error --output-on-failure
