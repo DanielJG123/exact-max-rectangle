@@ -13,6 +13,7 @@
 #include "choi/general_position.hpp"
 #include "choi/largest.hpp"
 #include "pattern_reference.hpp"
+#include "singleton_boundary_cases.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -71,75 +72,6 @@ static std::vector<Point> build(std::mt19937_64& g) {
         ring.emplace_back(c.x + w2 * ux + h2 * nx[k], c.y + w2 * uy + h2 * ny[k]);
     }
     return ring;
-}
-
-// Issue #85: keep a structural-cut probe distinct from the general singleton corpus.
-enum class SupportAtCut { Retained, Inserted, Invalidated };
-
-static bool structural_probe() {
-    const prs::SimplePolygon P(std::vector<Point>{{0, 0}, {4, 0}, {4, 4}, {2, 1}, {0, 4}});
-    const choi::EventMap M(P);
-    const auto anchor = choi::vertex_anchor(choi::StaircaseSide::Low, 0);
-    const choi::Angle at(3, Rational(2));
-    const choi::Angle begin(3, Rational(2, 3));
-    const choi::Angle ordinary(3, Rational(3, 4));
-    const RealRoot one(Rational(1));
-    const choi::DoubleStaircase rotation(M, 3);
-    bool ok = rotation.start() == begin;
-    choi::DoubleStaircase ds(M, 3);
-    while (ds.peek() && *ds.peek() < at) ds.process_next();
-    const bool is_event = ds.peek() && *ds.peek() == at;
-    ds.clear_changes();
-    while (ds.peek() && *ds.peek() == at) ds.process_next();
-    ok = ok && is_event && ds.has_step_changes();
-
-    auto report = [&](const char* name, const choi::Angle& cut, SupportAtCut support,
-                      bool expect_incremental, bool expect_recompute) {
-        choi::Family f;
-        f.id = {0};
-        f.anchors = {anchor};
-        f.rect = [](int) {
-            return std::array<choi::Frac, 4>{choi::frac({}), choi::frac({}),
-                choi::frac({Rational(1), Rational(0), Rational(1)}), choi::frac({Rational(1)})};
-        };
-        const Rational t = cut.t.rational_value();
-        f.conditions = [t](int q) {
-            return q == 3 ? std::vector<choi::Poly>{{-t * t, 2 * t, Rational(-1)}}
-                          : std::vector<choi::Poly>{{Rational(-1)}};
-        };
-        auto gen = [&](const choi::DoubleStaircase& S, const choi::Angle&, std::vector<choi::Family>& out) {
-            if (support == SupportAtCut::Retained ||
-                (support == SupportAtCut::Inserted && !(S.now() < cut)) ||
-                (support == SupportAtCut::Invalidated && S.now() < cut))
-                out.push_back(f);
-        };
-        bool updated = false;
-        auto update = [&](const choi::DoubleStaircase& S, const choi::Angle&, choi::FamilyChanges& changes) {
-            if (!(S.now() == cut)) return;
-            updated = true;
-            if (support == SupportAtCut::Inserted) changes.families.push_back(f);
-            if (support == SupportAtCut::Invalidated) changes.invalidated.push_back(anchor);
-        };
-        std::cout << name;
-        for (bool recompute : {false, true}) {
-            const choi::FamilyEngine engine(M, 3, gen, update, recompute);
-            const auto& out = engine.maxima();
-            const bool found = out.size() == 1 && out[0].th == cut && out[0].endpoint &&
-                               out[0].side == 0 && out[0].area == one;
-            const bool expected = recompute ? expect_recompute : expect_incremental;
-            ok = ok && (expected ? found : out.empty());
-            std::cout << '\t' << (found ? "point" : out.empty() ? "absent" : "unexpected");
-        }
-        if (support != SupportAtCut::Retained) ok = ok && updated;
-        std::cout << '\n';
-    };
-    std::cout << "case\tincremental\trecompute\n";
-    report("ordinary cut", ordinary, SupportAtCut::Retained, true, true);
-    report("retained at step change", at, SupportAtCut::Retained, true, false);
-    report("inserted at step change", at, SupportAtCut::Inserted, false, false);
-    report("invalidated at step change", at, SupportAtCut::Invalidated, false, false);
-    report("rotation start", begin, SupportAtCut::Retained, false, false);
-    return ok;
 }
 
 static choi::Rectangle canonical_box(const choi::Angle& at, const std::array<choi::FieldValue, 4>& box,
@@ -322,7 +254,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--structural") {
         const int variations = argc > 2 ? std::atoi(argv[2]) : 0;
         std::cout << std::unitbuf;
-        const bool engine = structural_probe();
+        const bool engine = choi_test::structural_singletons(std::cout);
         const bool axis = b2_boundary_probe(variations, false);
         const bool rotated = b2_boundary_probe(variations, true);
         return engine && axis && rotated ? 0 : 1;

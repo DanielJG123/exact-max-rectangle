@@ -2067,4 +2067,38 @@ the target angle and by both direct B2 modes. The public comparison detects a
 result smaller than the known feasible rectangle, or disagreement between the
 two public areas. Matching this rectangle does not prove that every orientation
 or every tied optimum is covered. Structural-boundary singleton completeness
-and the earlier spurious E3 results in 3.33 remain open.
+and completeness for all determining sets remain separate from the focused checks below.
+
+### Certified boundary points
+
+The sweep now considers exact condition roots of supports that arrive at a
+structural boundary, stay active through it, or are about to be invalidated.
+It also considers condition roots at the two rotation limits. Recompute tests
+the endpoints of each structural window. All paths require the closed
+conditions to hold at the cut and to fail on both sides when continued with the
+same formula. The first nonzero derivative of each vanishing condition gives
+both one-sided signs. An ordinary cut keeps its existing interval treatment.
+
+The resulting box must also pass exact containment at the cut and fail
+geometric containment on both sides. Reuse the one-sided containment check
+from Type C. A root-free open neighbourhood is found using the poles of the
+four sides, the width and height zeros, vertex-on-side-line equations and
+corner-on-edge-line equations. Inside that neighbourhood the positive box
+and boundary incidences stay constant; exact rational segment-containment
+queries decide the two sides. Chart coordinates extend across the cut,
+including a negative parameter at a chart start. A box that remains feasible
+on either side is an interval case. Feasible intervals of the same family ID
+also take precedence over point output.
+
+The registered regression exercises a box touching an interior boundary
+edge and moving outside the polygon on both sides. It covers the ordinary
+cut, the retained, inserted and invalidated supports at a step change, and
+both rotation limits in incremental, recompute and shared sweeps. A second
+box has the same algebraic conditions but stays inside near the event. The
+inserted and invalidated cases must be rejected as singleton candidates.
+
+These checks apply to a family generated in an adjacent window. In the B2
+examples above there is no such B2 support, and the exact rectangle is
+reported by another family. General completeness for determining sets absent
+from both windows remains open. The collinear-input completeness work in #83
+covers that question for its supported scope.
