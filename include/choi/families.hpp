@@ -704,9 +704,14 @@ class FamilyEngine {
     }
     // The rectangle of f at the single orientation at (a singleton, issue #42).
     bool push_point(const Family& f, const Angle& at, std::vector<LocalMaxF>& out, bool boundary) {
-        const auto r = sides(f, at.q);
-        for (const Frac& x : r)
+        auto r = f.rect(at.q);
+        for (Frac& x : r) {
+            // Reduction can turn a zero numerator into 0/1. An identically undefined
+            // geometric side must be rejected before that on the boundary path.
+            if (boundary && trim(x.D).empty()) return false;
+            x = reduced(x);
             if (sign_at(x.D, at.t) == 0) return false;
+        }
         const FieldValue a = value_at(area(f, at.q), at.t);
         if (sgn(a) <= 0) return false;
         if (const RealRoot* floor = area_floor(); floor && a.below(*floor)) {
@@ -718,7 +723,8 @@ class FamilyEngine {
         if (boundary) {
             const auto& P = map_.polygon();
             const auto& rays = map_.ray_shooter();
-            if (!box_in_polygon(P, at, box) || containment_detail::inside_on_side(P, rays, at, r, -1) ||
+            if (!containment_detail::box_in_polygon(P, at, box) ||
+                containment_detail::inside_on_side(P, rays, at, r, -1) ||
                 containment_detail::inside_on_side(P, rays, at, r, 1))
                 return false;
         }

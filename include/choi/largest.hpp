@@ -256,7 +256,7 @@ inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_
             auto offer_all = [&](const std::string& type, const auto& maxima) {
                 for (const auto& m : maxima)
                     best.offer(type, m.area, [&] { return corners(m.th, m.box, mirror); },
-                               [&] { return box_in_polygon(*Q, m.th, m.box); });
+                               [&] { return containment_detail::box_in_polygon(*Q, m.th, m.box); });
             };
             // Each solver in its own scope, timed. (Named objects: a range-for over a
             // temporary's maxima() would dangle.)
@@ -445,7 +445,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             for (const auto& m : maxima) {
                 // A candidate that could be an answer (at least this worker's best) is checked
                 // exactly first (issue #3); smaller ones cannot be the answer.
-                if ((!v.best || !(m.area < *v.best)) && !box_in_polygon(Q, m.th, m.box)) {
+                if ((!v.best || !(m.area < *v.best)) && !containment_detail::box_in_polygon(Q, m.th, m.box)) {
                     ++largest_detail::invalid_candidates();
                     continue;
                 }

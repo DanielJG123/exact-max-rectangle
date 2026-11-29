@@ -78,6 +78,8 @@ class RectangleContainment {
     prs::FieldRayShooter<FieldValue> FR_;
 };
 
+namespace containment_detail {
+
 // Whether the closed box [L, R] x [B, T] (left, bottom, right, top in the axes at th) lies in
 // the closed polygon Q, exactly in Q(t) (issue #3: on collinear input a type's conditions can
 // admit a rectangle outside Q, lattice 26). No edge of Q meets the open box, and its centre is
@@ -120,8 +122,6 @@ inline bool box_in_polygon(const prs::SimplePolygon& Q, const Angle& th, const s
     }
     return inside;
 }
-
-namespace containment_detail {
 
 // Whether p certainly has no root in [lo, hi] (a ball evaluation; false when unsure).
 inline bool root_free(const Poly& p, const Rational& lo, const Rational& hi) {

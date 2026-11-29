@@ -12,6 +12,7 @@ using prs::Point;
 
 // Issue #85: keep a structural-cut probe distinct from the general singleton corpus.
 enum class SupportAtCut { Retained, Inserted, Invalidated };
+enum class BoxAtCut { Isolated, FeasibleNearby, Outside };
 
 inline bool structural_singletons(std::ostream& log) {
     const prs::SimplePolygon P(std::vector<Point>{{0, 0}, {4, 0}, {4, 4}, {2, 1}, {0, 4}});
@@ -31,7 +32,7 @@ inline bool structural_singletons(std::ostream& log) {
     ok = ok && is_event && ds.has_step_changes();
 
     auto report = [&](const char* name, const choi::Angle& cut, SupportAtCut support,
-                      bool expect_point, bool isolated_geometry = true) {
+                      BoxAtCut geometry = BoxAtCut::Isolated) {
         choi::Family f;
         f.id = {0};
         f.anchors = {anchor};
@@ -41,10 +42,11 @@ inline bool structural_singletons(std::ostream& log) {
         // Put a corner on the interior of x=0 at the cut. The other corners
         // are on or just inside that wall. Shift the touching side outwards
         // quadratically, so the box is outside P on either side of the cut.
-        f.rect = [t, width, isolated_geometry](int q) {
+        f.rect = [t, width, geometry](int q) {
             using choi::operator+;
-            const auto p = choi::local_lin(Point(0, 1), q);
-            const choi::Poly shift = isolated_geometry ? choi::Poly{-t * t, 2 * t, Rational(-1)} : choi::Poly{};
+            const auto p = choi::local_lin(Point(geometry == BoxAtCut::Outside ? -1 : 0, 1), q);
+            const choi::Poly shift = geometry == BoxAtCut::FeasibleNearby ? choi::Poly{}
+                                            : choi::Poly{-t * t, 2 * t, Rational(-1)};
             const int c = ((q % 4) + 4) % 4;
             auto x = p.X, y = p.Y;
             if (c == 0) x = x + shift;
@@ -77,7 +79,7 @@ inline bool structural_singletons(std::ostream& log) {
         auto check = [&](const std::vector<choi::LocalMaxF>& out) {
             const bool found = out.size() == 1 && out[0].th == cut && out[0].endpoint &&
                                out[0].side == 0 && out[0].area == area;
-            ok = (expect_point ? found : out.empty()) && ok;
+            ok = (geometry == BoxAtCut::Isolated ? found : out.empty()) && ok;
             log << '\t' << (found ? "point" : out.empty() ? "absent" : "unexpected");
         };
         const choi::FamilyEngine incremental(M, 3, gen, update);
@@ -91,14 +93,15 @@ inline bool structural_singletons(std::ostream& log) {
         log << '\n';
     };
     log << "case\tincremental\trecompute\tshared\n";
-    report("ordinary cut", ordinary, SupportAtCut::Retained, true);
-    report("retained at step change", at, SupportAtCut::Retained, true);
-    report("inserted at step change", at, SupportAtCut::Inserted, true);
-    report("invalidated at step change", at, SupportAtCut::Invalidated, true);
-    report("rotation start", begin, SupportAtCut::Retained, true);
-    if (end.t.is_rational()) report("rotation end", end, SupportAtCut::Retained, true);
-    report("inserted at hand-over, box feasible nearby", at, SupportAtCut::Inserted, false, false);
-    report("invalidated at hand-over, box feasible nearby", at, SupportAtCut::Invalidated, false, false);
+    report("ordinary cut", ordinary, SupportAtCut::Retained);
+    report("retained at step change", at, SupportAtCut::Retained);
+    report("inserted at step change", at, SupportAtCut::Inserted);
+    report("invalidated at step change", at, SupportAtCut::Invalidated);
+    report("rotation start", begin, SupportAtCut::Retained);
+    if (end.t.is_rational()) report("rotation end", end, SupportAtCut::Retained);
+    report("inserted at hand-over, box feasible nearby", at, SupportAtCut::Inserted, BoxAtCut::FeasibleNearby);
+    report("invalidated at hand-over, box feasible nearby", at, SupportAtCut::Invalidated, BoxAtCut::FeasibleNearby);
+    report("inserted, box outside at cut", at, SupportAtCut::Inserted, BoxAtCut::Outside);
     return ok;
 }
 

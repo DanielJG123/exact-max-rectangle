@@ -2095,7 +2095,8 @@ edge and moving outside the polygon on both sides. It covers the ordinary
 cut, the retained, inserted and invalidated supports at a step change, and
 both rotation limits in incremental, recompute and shared sweeps. A second
 box has the same algebraic conditions but stays inside near the event. The
-inserted and invalidated cases must be rejected as singleton candidates.
+inserted and invalidated cases must be rejected as singleton candidates. A third
+box lies outside the polygon at the cut and is rejected by the exact point check.
 
 These checks apply to a family generated in an adjacent window. In the B2
 examples above there is no such B2 support, and the exact rectangle is
