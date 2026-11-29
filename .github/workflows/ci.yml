@@ -34,14 +34,15 @@ jobs:
       - name: Test relocated CMake package
         shell: bash
         run: |
-          curl --fail --silent --show-error --location \
-            --output "$RUNNER_TEMP/prs.tar.gz" \
-            https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.1.1/pedestrian-ray-shooting-0.1.1.tar.gz
-          tar -xzf "$RUNNER_TEMP/prs.tar.gz" -C "$RUNNER_TEMP"
+          # Ray shooting's package, installed from the pinned sources FetchContent fetched (the
+          # v0.2.0 release has no archive attached; this also tests exactly the pinned version).
+          cmake -S build/_deps/prs-src -B "$RUNNER_TEMP/prs-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
+          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"
           cmake --install build --prefix "$RUNNER_TEMP/choi-install"
           mv "$RUNNER_TEMP/choi-install" "$RUNNER_TEMP/choi-relocated"
           cmake -S tests/package_consumer -B "$RUNNER_TEMP/choi-consumer" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/choi-relocated;$RUNNER_TEMP/pedestrian-ray-shooting-0.1.1;$(brew --prefix 2>/dev/null || echo /usr)"
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/choi-relocated;$RUNNER_TEMP/prs-install;$(brew --prefix 2>/dev/null || echo /usr)"
           cmake --build "$RUNNER_TEMP/choi-consumer" -j1
           ctest --test-dir "$RUNNER_TEMP/choi-consumer" --output-on-failure --no-tests=error
