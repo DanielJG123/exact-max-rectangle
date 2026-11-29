@@ -313,6 +313,7 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
 }
 
 int main(int argc, char** argv) {
+    long shots_reference = 0;
     check_samples_canonical();
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 8;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // debugging
@@ -341,6 +342,34 @@ int main(int argc, char** argv) {
         } catch (const std::exception& e) {
             check(false, name + ": " + e.what());
             continue;
+        }
+        // Issue #50: the generator with derived vertex tables and cached alignment roots gives
+        // the reference generator's DSs, events and candidates exactly, with fewer ray shots.
+        {
+            choi::TypeF Ref(R);
+            Ref.set_reference_generation(true);
+            std::vector<choi::FCandidate> ref;
+            try {
+                ref = Ref.run();
+            } catch (const std::exception& e) {
+                check(false, name + " (reference generation): " + e.what());
+            }
+            const auto& a = F.stats();
+            const auto& b = Ref.stats();
+            check(a.ds == b.ds && a.case1_candidates == b.case1_candidates && a.case1_events == b.case1_events &&
+                      a.case2_candidates == b.case2_candidates && a.case2_events == b.case2_events,
+                  name + ": the generator's DSs or events differ from the reference generator's");
+            auto keys = [](const std::vector<choi::FCandidate>& v) {
+                std::vector<Key> k;
+                for (const auto& c : v) k.push_back(canon({c.Z, {c.th.quadrant(), c.th.t}}));
+                std::sort(k.begin(), k.end(), key_less);
+                return k;
+            };
+            const auto ka = keys(got), kb = keys(ref);
+            bool same = ka.size() == kb.size();
+            for (size_t i = 0; same && i < ka.size(); ++i) same = !key_less(ka[i], kb[i]) && !key_less(kb[i], ka[i]);
+            check(same, name + ": the candidates differ from the reference generator's");
+            shots_reference += b.shots;
         }
         events1 += F.stats().case1_events;
         events2 += F.stats().case2_events;
@@ -402,6 +431,8 @@ int main(int argc, char** argv) {
     std::cout << "feasibility in run(): " << fchecks << " checks, " << fshots << " shots, " << ffaces
               << " triangles crossed (" << (fshots ? double(ffaces) / double(fshots) : 0.0) << " per shot, at most " << fmax
               << "); cross-checked against the scan at " << all_checks << " checks, " << disagreements << " disagreements\n";
+    std::cout << "generation (issue #50): " << shots << " vertex and foot ray shots, against " << shots_reference
+              << " for the reference generator\n";
     std::cout << "test_type_f: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
