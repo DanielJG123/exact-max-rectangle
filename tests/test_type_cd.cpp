@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -126,7 +127,7 @@ int main(int argc, char** argv) {
     if (argc > 4) return usage("too many arguments");
     int polygons = 3;
     if (argc > 1) {
-        const auto v = parse_int(argv[1], 1, 1000);
+        const auto v = parse_int(argv[1], 1, std::numeric_limits<int>::max());
         if (!v) return usage(std::string("bad polygon count '") + argv[1] + "'");
         polygons = *v;
     }
