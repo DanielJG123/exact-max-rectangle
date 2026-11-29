@@ -3,10 +3,12 @@
 #include "choi/largest.hpp"
 #include "choi/maintained_staircase.hpp"
 #include "notched_ring.hpp"
+#include "singleton_boundary_cases.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <sstream>
 #include <map>
 
 using choi::Rational;
@@ -210,6 +212,12 @@ int main() {
                                                        ") does not report the singleton at t = " + root.get_str() + " alone");
         }
         }
+    }
+    {
+        std::ostringstream log;
+        const bool ok = choi_test::structural_singletons(log);
+        if (!ok) std::cerr << log.str();
+        check(ok, "issue #85: structural singleton or hand-over classification differs");
     }
     // Issue #45: B3 missed a corner end where the area grows up to the end of I (no theta_Z):
     // notched(1, 500), top 10, the top-right corner on edge 8, the bottom-left at vertex 2,

@@ -127,6 +127,11 @@ if(CHOI_BUILD_TESTS)
     set_tests_properties(test_algebraic test_algebraic_rays test_staircase test_order_labels test_type_a test_area_bounds
                          test_type_b3 test_type_cd test_coincident_events test_general_position test_type_b2 test_type_b1 test_regressions
                          PROPERTIES LABELS quick)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME test_general_corpus COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_general_corpus.py")
+        set_tests_properties(test_general_corpus PROPERTIES LABELS quick)
+    endif()
     add_executable(check_b1_pinwheel_ends EXCLUDE_FROM_ALL tests/check_b1_pinwheel_ends.cpp)
     target_link_libraries(check_b1_pinwheel_ends PRIVATE choi::choi)
     target_include_directories(check_b1_pinwheel_ends PRIVATE ${PRS_SOURCE_DIR}/tests)

@@ -109,6 +109,10 @@ several types is labelled with the earliest of them (A, B1, ..., F). `largest_re
 `prs::exact(double)` turns a double into an exact rational. `tests/test_largest.cpp` checks
 the returned corners independently (a rectangle, its area, inside P).
 
+A runnable example with build instructions and an optional plot lives in
+`examples/largest_rectangle/` (issue #79): it solves the 4x3 rectangle (exact area 12)
+and an L-shaped floor plan against an installed package.
+
 ## Installing the C++ package
 
 The versioned `exact-max-rectangle-<version>.tar.gz` archive is a relocatable CMake
@@ -190,14 +194,27 @@ Notes:
   the experiments and the benchmark keep the build type's flags.
 - `-DCHOI_BUILD_TESTS=OFF` builds only the header library target `choi::choi`.
 
-**Linux or macOS.** Developed on Windows (MinGW-w64). CI builds and runs the suite on
-Ubuntu for every push, and on macOS when run by hand (or once the repository is public);
-there is no Windows CI job. With GMP and FLINT 3 from the system package manager, the same
+**Linux or macOS.** With GMP and FLINT 3 from the system package manager, the same
 `cmake` and `ninja` commands work without the prefix path.
+
+## Continuous integration
+
+The `CI` workflow runs on every pull request update and on pushes to `main`. It runs
+on Ubuntu and macOS in a public repository. In a private repository, automated runs use
+Ubuntu and manual runs still use both platforms. GitHub branch protection requires the
+`Full CTest suite` check on pull requests to `main`. That check requires the test matrix
+to succeed. Each runner executes all registered CTest cases, including the slower reference
+checks, and tests the relocated CMake package.
+
+To rerun the full suite, use **Re-run all jobs** on the workflow run. **Actions → CI →
+Run workflow** starts a fresh run on a selected ref. The **Record tested revision** step
+logs the checkout SHA for each runner, which is the test merge commit on pull requests.
+It also logs the pull request head SHA. Each runner uploads available CTest logs as a
+`ctest-logs-<runner>` artifact.
 
 ## Running the tests
 
-    ctest --test-dir build --output-on-failure -j 12
+    ctest --test-dir build --output-on-failure --no-tests=error -j 12
 
 The suite has 23 test programs, registered as 36 ctest entries: the heaviest run one entry
 per polygon, the same checks as one run, so that `-j` spreads them over the cores. Running a

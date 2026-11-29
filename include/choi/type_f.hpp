@@ -143,6 +143,40 @@ class TypeF {
     explicit TypeF(const prs::RayShooter& R) : R_(R), FR_(R), P_(R.polygon()), n_(P_.size()) {}
     // Tests: also run feasible_by_scan at every feasibility check and count disagreements.
     void set_cross_check(bool on) { cross_check_ = on; }
+    // Tests: generate the DSs the earlier way (separate vertex tables, alignment polynomials
+    // rebuilt per gap), the reference for issue #50's generator.
+    void set_reference_generation(bool on) { reference_generation_ = on; }
+    // Tests (issue #50): exact generated determining sets and event keys recorded by generate().
+    struct GenerationTrace {
+        struct Case1Event {
+            Angle th;
+            int u, v;
+            bool operator<(const Case1Event& o) const { return std::tie(th, u, v) < std::tie(o.th, o.u, o.v); }
+            bool operator==(const Case1Event& o) const { return th == o.th && u == o.u && v == o.v; }
+        };
+        struct Case2Candidate {
+            bool right_foot;
+            Angle th;
+            int u, p;
+            bool operator<(const Case2Candidate& o) const {
+                return std::tie(right_foot, th, u, p) < std::tie(o.right_foot, o.th, o.u, o.p);
+            }
+            bool operator==(const Case2Candidate& o) const {
+                return right_foot == o.right_foot && th == o.th && u == o.u && p == o.p;
+            }
+        };
+        struct Case2Event {
+            Angle th;
+            int u, p;
+            bool operator<(const Case2Event& o) const { return std::tie(th, u, p) < std::tie(o.th, o.u, o.p); }
+            bool operator==(const Case2Event& o) const { return th == o.th && u == o.u && p == o.p; }
+        };
+        std::vector<Case1Event> case1_events;
+        std::vector<Case2Candidate> case2_candidates;
+        std::vector<Case2Event> case2_events;
+        std::set<FDS> ds;
+    };
+    void set_generation_trace(GenerationTrace* trace) { generation_trace_ = trace; }
 
     // --- Gamma_theta(Z) in chart q ------------------------------------------------
     struct Rect {
@@ -516,6 +550,21 @@ class TypeF {
             return value[i];
         }
     };
+    // The table of the ray k quarter turns ahead (issue #50): value(theta) = L's value at
+    // theta + k pi/2. A quarter turn adds one to the chart with t unchanged, so each breakpoint
+    // moves back k charts with its value; the cyclic order of (breakpoint, value) pairs, and so
+    // the before/after meaning of every entry, is kept. A leftward ray at theta + pi is the
+    // rightward ray at theta, and at theta + pi/2 the downward one.
+    static Pieces rotated(const Pieces& L, int k) {
+        std::vector<std::pair<Angle, int>> v;
+        v.reserve(L.at.size());
+        for (size_t i = 0; i < L.at.size(); ++i)
+            v.push_back({Angle(((L.at[i].quadrant() - k) % 4 + 4) % 4, L.at[i].t), L.value[i]});
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        Pieces out;
+        for (auto& [a, x] : v) out.at.push_back(std::move(a)), out.value.push_back(x);
+        return out;
+    }
     // A rational orientation inside the gap after breakpoint i.
     static Angle gap_sample(const std::vector<Angle>& at, size_t i) {
         const Angle& a = at[i];
@@ -637,6 +686,7 @@ class TypeF {
     // The DSs: candidates from the events of cases (1) and (2), over the full turn.
     std::set<FDS> generate() {
         const auto t_generate = std::chrono::steady_clock::now();
+        if (generation_trace_) *generation_trace_ = GenerationTrace{};
         auto since = [](std::chrono::steady_clock::time_point t0) {
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         };
@@ -649,8 +699,9 @@ class TypeF {
                 const Angle s = gap_sample(at, i);
                 const Rational t = s.t.rational_value();
                 left[u].value.push_back(shoot_vertex(u, s.quadrant(), t, Dir::MinusX));
-                right[u].value.push_back(shoot_vertex(u, s.quadrant(), t, Dir::PlusX));
+                if (reference_generation_) right[u].value.push_back(shoot_vertex(u, s.quadrant(), t, Dir::PlusX));
             }
+            if (!reference_generation_) right[u] = rotated(left[u], 2);  // rightward = leftward, half a turn on
         }
         // Downward rays from the feet: candidates (u, p) and the edge hit in each gap.
         struct DownList {
@@ -660,31 +711,48 @@ class TypeF {
         auto down_from = [&](int u, const Pieces& foot) {
             DownList D;
             std::vector<Angle> at = foot.at;
+            // The alignment roots of each (foot edge, chart), solved once (issue #50): a foot
+            // edge spans many consecutive gaps, and its polynomials do not depend on the gap.
+            // Each entry: the roots (t >= 0) with their p (-1: e vertical, an event only), in
+            // the order the per-gap loop produced them.
+            std::map<std::pair<int, int>, std::vector<std::pair<RealRoot, int>>> roots_of;
+            auto solve = [&](int e, int qq) {
+                std::vector<std::pair<RealRoot, int>> out;
+                // The foot: on the horizontal line through u and the line of e.
+                const Frac X = fdetail::x_at(V(e, qq), V(P_.next(e), qq), frac(V(u, qq).Y));
+                for (int p = 0; p < n_; ++p) {
+                    if (p == u || p == e || p == P_.next(e)) continue;
+                    const Poly h = trim((X.N - V(p, qq).X * X.D));
+                    for (auto& r : roots_in_quadrant(h, qq)) out.push_back({r.t, p});
+                }
+                // Where e is vertical, the downward ray from the foot runs along e into its
+                // endpoint: an event too (not a candidate), so that no sample falls there.
+                for (auto& r : roots_in_quadrant(trim(V(P_.next(e), qq).X - V(e, qq).X), qq)) out.push_back({r.t, -1});
+                return out;
+            };
             for (size_t i = 0; i < foot.at.size(); ++i) {
                 const int e = foot.value[i];
                 if (e < 0) continue;
                 const Angle a = foot.at[i];
                 const Angle b = i + 1 < foot.at.size() ? foot.at[i + 1] : foot.at[0].shifted(1);
                 for (int q = a.q; q <= b.q; ++q) {
+                    if (q == b.q && b.t == RealRoot(Rational(0)) && !reference_generation_) continue;  // an empty slice: no t >= 0 is below b
                     const int qq = ((q % 4) + 4) % 4;
-                    // The foot: on the horizontal line through u and the line of e.
-                    const Frac X = fdetail::x_at(V(e, qq), V(P_.next(e), qq), frac(V(u, qq).Y));
-                    for (int p = 0; p < n_; ++p) {
-                        if (p == u || p == e || p == P_.next(e)) continue;
-                        const Poly h = trim((X.N - V(p, qq).X * X.D));
-                        for (auto& r : roots_in_quadrant(h, qq)) {
-                            const Angle c(q, r.t);
-                            if (a < c && c < b) {
-                                D.cand.push_back({Angle(qq, r.t), p});
-                                at.push_back(Angle(qq, r.t));
-                            }
-                        }
+                    std::vector<std::pair<RealRoot, int>> fresh;
+                    const std::vector<std::pair<RealRoot, int>>* rs;
+                    if (reference_generation_) {
+                        fresh = solve(e, qq);
+                        rs = &fresh;
+                    } else {
+                        auto it = roots_of.find({e, qq});
+                        if (it == roots_of.end()) it = roots_of.emplace(std::make_pair(e, qq), solve(e, qq)).first;
+                        rs = &it->second;
                     }
-                    // Where e is vertical, the downward ray from the foot runs along e into its
-                    // endpoint: an event too (not a candidate), so that no sample falls there.
-                    for (auto& r : roots_in_quadrant(trim(V(P_.next(e), qq).X - V(e, qq).X), qq)) {
-                        const Angle c(q, r.t);
-                        if (a < c && c < b) at.push_back(Angle(qq, r.t));
+                    for (const auto& [t, p] : *rs) {
+                        const Angle c(q, t);
+                        if (!(a < c && c < b)) continue;
+                        if (p >= 0) D.cand.push_back({Angle(qq, t), p});
+                        at.push_back(Angle(qq, t));
                     }
                 }
             }
@@ -712,10 +780,20 @@ class TypeF {
         for (int u = 0; u < n_; ++u) {
             down_left.push_back(down_from(u, left[u]));
             down_right.push_back(down_from(u, right[u]));
+            if (generation_trace_) {
+                for (const auto& [a, p] : down_left.back().cand)
+                    generation_trace_->case2_candidates.push_back({false, a, u, p});
+                for (const auto& [a, p] : down_right.back().cand)
+                    generation_trace_->case2_candidates.push_back({true, a, u, p});
+            }
         }
         // Downward rays from the vertices themselves (for a corner at a vertex).
         std::vector<Pieces> down_vertex(n_);
         for (int u = 0; u < n_; ++u) {
+            if (!reference_generation_) {  // downward = leftward, a quarter turn on (issue #50)
+                down_vertex[u] = rotated(left[u], 1);
+                continue;
+            }
             std::vector<Angle> at;
             for (int w = 0; w < n_; ++w)
                 if (w != u)
@@ -774,6 +852,7 @@ class TypeF {
                         if (!edge && !incident(right[u].value_before(a), v) && !incident(right[u].value_after(a), v))
                             continue;
                         ++stats_.case1_events;
+                        if (generation_trace_) generation_trace_->case1_events.push_back({a, u, v});
                         for (bool after : sides())
                         for (const auto& [e1, el] : corner(u, true, a, after))
                             for (const auto& [e2, er] : corner(v, false, a, after)) {
@@ -790,6 +869,7 @@ class TypeF {
                 const int before = D.value_before(a), after = D.value_after(a);
                 if (!incident(before, p) && !incident(after, p)) continue;
                 ++stats_.case2_events;
+                if (generation_trace_) generation_trace_->case2_events.push_back({a, u, p});
                 for (bool aft : sides()) {
                     const int e1 = aft ? left[u].value_after(a) : left[u].value_before(a), el = aft ? after : before;
                     for (const auto& [e2, er] : corner(u, false, a, aft)) {
@@ -800,6 +880,7 @@ class TypeF {
                 }
             }
         stats_.ds = static_cast<long>(found.size());
+        if (generation_trace_) generation_trace_->ds = found;
         stats_.generate_seconds += since(t_generate);
         return found;
     }
@@ -1104,6 +1185,8 @@ class TypeF {
     int n_;
     mutable Stats stats_;
     bool cross_check_ = false;
+    bool reference_generation_ = false;
+    GenerationTrace* generation_trace_ = nullptr;
     mutable std::map<std::pair<FDS, int>, Rect> rect_cache_;
     std::optional<std::set<FDS>> prepared_;
 };
