@@ -282,7 +282,8 @@ int main() {
             check(nonempty && all.size() == one.size(), "issue #59: lattice 26's per-type results have an empty list");
             if (const auto it = one.find("D"); it != one.end())
                 check(it->second.area.approx() < 18.6 - 1e-9, "issue #59: lattice 26 reports D's rectangle outside P");
-        }
+        } else
+            check(false, "issue #59: lattice 26 throws");
     }
     // Review 4: the angle of a rectangle far from the origin.
     {
