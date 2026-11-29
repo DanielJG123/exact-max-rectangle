@@ -255,6 +255,39 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // Issue #3: collinear ray events rebuild the staircase and reuse the polygon-wide collinearity
+    // flag from EventMap (also exercises the ray-collinearity cache under -funsigned-char).
+    if (only_polygon < 0) {
+        const prs::SimplePolygon P(
+            std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
+        const choi::EventMap M(P);
+        check(M.has_collinear_triple(), "collinear regression: EventMap did not flag collinear triple");
+        long col_gaps = 0, col_rebuilt = 0;
+        for (int u = 0; u < P.size(); ++u) {
+            if (!P.is_reflex(u) || (only_u >= 0 && u != only_u)) continue;
+            MS ms(M, u);
+            Angle prev = ms.start();
+            for (;;) {
+                const auto nxt = ms.peek();
+                const Angle until = nxt ? *nxt : ms.end();
+                if (prev < until) {
+                    const Angle th = choi::angle_between(prev, until);
+                    if (th.t.is_rational()) {
+                        catalogue::Signature got;
+                        for (const auto& st : ms.steps()) got.emplace_back(st.a, st.b, st.oblique);
+                        const auto ref = catalogue::signature(choi::staircase(P, M.V(u), u, th.quadrant(), th.t.rational_value()));
+                        ++col_gaps;
+                        check(got == ref, "collinear regression u " + std::to_string(u) + ": staircase mismatch");
+                    }
+                }
+                if (!nxt) break;
+                prev = until;
+                while (ms.peek() && *ms.peek() == until) ms.process_next();
+            }
+            col_rebuilt += ms.stats().rebuilt;
+        }
+        check(col_gaps > 0 && col_rebuilt > 0, "collinear regression: expected collinear ray rebuilds");
+    }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "rotations " << rotations << ", events " << events << ", compared orientations " << samples
               << ", event map entries " << map_size << ", " << secs << " s\n";

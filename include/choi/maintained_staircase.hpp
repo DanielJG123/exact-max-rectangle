@@ -40,6 +40,7 @@
 #include "choi/staircase.hpp"
 
 #include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
@@ -97,7 +98,7 @@ class MaintainedStaircase {
         }
         if (until && *until < end_) end_ = *until;
         now_ = start_;
-        collinear_input_ = collinear_triple(P_).has_value();  // issue #3: O(n^2 log n), once
+        collinear_input_ = M_.has_collinear_triple();  // issue #3: computed once per polygon/event map
         // Initial staircase, just after the start (Lemma 12: "initially we construct S(u)").
         const auto S0 = staircase(P_, M_.V(u_), u_, start_.quadrant(), Infinitesimal::after(start_.t.rational_value()));
         le_ = S0.left_edge;
@@ -854,14 +855,16 @@ class MaintainedStaircase {
     }
     // Whether another vertex lies on the line through u and q (exact; O(n), cached per q).
     bool collinear_with_u(int q) const {
-        if (collinear_.empty()) collinear_.assign(static_cast<size_t>(n_), -1);
-        char& c = collinear_[static_cast<size_t>(q)];
-        if (c < 0) {
-            c = 0;
-            for (int w = 0; w < n_ && !c; ++w)
-                if (w != u_ && w != q && prs::orient(P_.vertex(u_), P_.vertex(q), P_.vertex(w)) == 0) c = 1;
+        if (!collinear_input_) return false;
+        if (collinear_.empty()) collinear_.assign(static_cast<size_t>(n_), CollinearState::Unknown);
+        CollinearState& c = collinear_[static_cast<size_t>(q)];
+        if (c == CollinearState::Unknown) {
+            c = CollinearState::No;
+            for (int w = 0; w < n_ && c == CollinearState::No; ++w)
+                if (w != u_ && w != q && prs::orient(P_.vertex(u_), P_.vertex(q), P_.vertex(w)) == 0)
+                    c = CollinearState::Yes;
         }
-        return c == 1;
+        return c == CollinearState::Yes;
     }
     // The staircase is constant on the open gap after now (up to the next queued candidate), so
     // it is built exactly at a rational orientation inside that gap; this also works when now
@@ -966,7 +969,8 @@ class MaintainedStaircase {
     bool started_ = false;  // the initial staircase is built
     bool collinear_input_ = false;  // P has three collinear vertices (issue #3)
     long applied_here_ = 0;         // changes applied at the current orientation
-    mutable std::vector<char> collinear_;  // per vertex q: u, q and another vertex collinear (-1 unknown)
+    enum class CollinearState : std::uint8_t { Unknown, No, Yes };
+    mutable std::vector<CollinearState> collinear_;  // per vertex q: u, q and another vertex collinear
     Angle rebuilt_at_;      // the last rebuild (issue #3), if has_rebuilt_
     bool has_rebuilt_ = false;
     long same_angle_ = 0;   // candidates popped at the current orientation so far
