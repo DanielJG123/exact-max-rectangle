@@ -1,6 +1,7 @@
 // Types C, D (Section 5) and E (Section 6): a self-check until a brute-force reference exists.
 //
-//   test_type_cd [polygons, default 3] [only type: C, D or E] [only polygon]
+//   test_type_cd [polygons, default 3] [only type: C, D, E or all] [only polygon, from 0]
+// Invalid arguments exit with status 2.
 //
 // Every reported local maximum must be a rectangle in P with its top side through u, checked
 // exactly at the reported (algebraic) orientation, independently of the staircases: positive
@@ -13,9 +14,13 @@
 #include "polygons.hpp"
 #include "notched_ring.hpp"
 
+#include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
+#include <optional>
 #include <random>
 
 using choi::FieldValue;
@@ -102,16 +107,50 @@ static void verify_type(const choi::EventMap& M, int u, const std::string& where
     }
 }
 
+// A whole decimal integer in [lo, hi], or nothing (issue #61: std::atoi read "x" as 0).
+static std::optional<int> parse_int(const char* text, int lo, int hi) {
+    char* end = nullptr;
+    errno = 0;
+    const long v = std::strtol(text, &end, 10);
+    if (end == text || *end != '\0' || errno == ERANGE || v < lo || v > hi) return std::nullopt;
+    return static_cast<int>(v);
+}
+
 int main(int argc, char** argv) {
-    const int polygons = argc > 1 ? std::atoi(argv[1]) : 3;
-    const std::string only_type = argc > 2 ? argv[2] : "";
-    const int only_polygon = argc > 3 ? std::atoi(argv[3]) : -1;
+    // Every selector is validated, so that a mistyped one is an error rather than a run that
+    // checks nothing and passes (issue #61).
+    auto usage = [&](const std::string& why) {
+        std::cerr << "test_type_cd: " << why << "\nusage: test_type_cd [polygons >= 1, default 3] [C|D|E|all] "
+                     "[polygon index, from 0 to polygons - 1]\n";
+        return 2;
+    };
+    if (argc > 4) return usage("too many arguments");
+    int polygons = 3;
+    if (argc > 1) {
+        const auto v = parse_int(argv[1], 1, std::numeric_limits<int>::max());
+        if (!v) return usage(std::string("bad polygon count '") + argv[1] + "'");
+        polygons = *v;
+    }
+    std::string only_type = argc > 2 ? argv[2] : "";
+    if (only_type == "all") only_type.clear();
+    if (!only_type.empty() && only_type != "C" && only_type != "D" && only_type != "E")
+        return usage("unknown type '" + only_type + "'");
+    int only_polygon = -1;
+    if (argc > 3) {
+        const auto v = parse_int(argv[3], 0, polygons - 1);
+        if (!v) return usage(std::string("bad polygon index '") + argv[3] + "' (indices start at 0)");
+        only_polygon = *v;
+    }
     const auto t0 = std::chrono::steady_clock::now();
     std::map<int, long> count;  // id[0] -> local maxima checked
     long n = 0, rotations = 0;
-    for (int s = 0; s < polygons; ++s) {
-        if (only_polygon >= 0 && s != only_polygon) continue;
-        const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : notched(1 + (s / 3) % 2, 200 + s);
+    // A selected polygon runs alone, so a huge selector does not loop over every skipped
+    // index; the seed is unsigned, so 200 + s cannot overflow for any advertised count.
+    const int s_first = only_polygon >= 0 ? only_polygon : 0;
+    const int s_last = only_polygon >= 0 ? only_polygon + 1 : polygons;
+    for (int s = s_first; s < s_last; ++s) {
+        const auto ring = s % 3 == 1 ? prs_test::star(12, 200U + static_cast<unsigned>(s), 0.05)
+                                     : notched(1 + (s / 3) % 2, 200U + static_cast<unsigned>(s));
         const prs::SimplePolygon P(ring);
         const choi::Mirror Mi(P);
         for (const prs::SimplePolygon* Q : {&P, &Mi.polygon()}) {
@@ -130,6 +169,7 @@ int main(int argc, char** argv) {
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "rotations " << rotations << ", local maxima checked " << n << " (C1 " << count[31] << ", C2 " << count[32]
               << ", C3 " << count[33] << ", D1 " << count[41] << ", D2 " << count[42] << ", E1 " << count[51] << ", E2 " << count[52] << ", E3 " << count[53] << "), " << secs << " s\n";
+    if (checks == 0) check(false, "no checks ran");  // a selection that checks nothing fails
     std::cout << "test_type_cd: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

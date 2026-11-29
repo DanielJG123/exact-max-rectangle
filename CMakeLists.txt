@@ -14,7 +14,7 @@ set(PROJECTMIR_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../ProjectMIR/cpp/src" CACHE PAT
     "Optional: sources of ProjectMIR, an earlier exact solver (not public), for a cross-check in test_algebraic")
 
 if(NOT CHOI_BUILD_TESTS AND NOT TARGET prs::prs AND NOT EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
-    find_package(pedestrian_ray_shooting 0.1.1 CONFIG QUIET)
+    find_package(pedestrian_ray_shooting 0.2 CONFIG QUIET)
 endif()
 if(NOT TARGET prs::prs)
     set(PRS_BUILD_TESTS OFF)
@@ -25,7 +25,7 @@ if(NOT TARGET prs::prs)
         include(FetchContent)
         FetchContent_Declare(prs
             GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git
-            GIT_TAG 390a4bc0b2bd5b8700d19768602a5f2da0eb2b47)  # v0.1.1
+            GIT_TAG 6f3314ac3fcd55e7d12f404c9c0df62382c9e034)  # v0.2.0
         FetchContent_MakeAvailable(prs)
         set(PRS_SOURCE_DIR "${prs_SOURCE_DIR}")  # its tests/ holds helpers the tests include
         # Match the local checkout path: consumers install ray shooting separately.
@@ -97,6 +97,13 @@ if(CHOI_BUILD_TESTS)
             add_test(NAME ${t} COMMAND ${t})
         endif()
     endforeach()
+    # Issue #61: invalid selectors must fail, not run zero checks and pass (each exits at once).
+    add_test(NAME test_type_cd_rejects_index COMMAND test_type_cd 3 C 3)
+    add_test(NAME test_type_cd_rejects_type COMMAND test_type_cd 3 X)
+    add_test(NAME test_type_cd_rejects_count COMMAND test_type_cd three)
+    set_tests_properties(test_type_cd_rejects_index test_type_cd_rejects_type test_type_cd_rejects_count PROPERTIES WILL_FAIL TRUE)
+    # Issue #61: the advertised count range holds at its boundary; the selected polygon runs alone.
+    add_test(NAME test_type_cd_boundary_count COMMAND test_type_cd 2147483647 C 2147483646)
     # The heaviest tests run as one entry per polygon (or two halves): the same checks as one
     # run of their default, spread over the cores by ctest -j (issue #8). COST (seconds alone,
     # roughly) makes ctest start the longest first, before it has timings of its own.

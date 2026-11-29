@@ -234,7 +234,9 @@ A per-type profile of `largest()` on the corpus, with temporary timers (cumulati
 - `largest()` now returns a `Rectangle` with exact corners, built with main's `corners()`. On
   equal areas it keeps the earlier type, and the filters prune only strictly smaller areas
   (`FieldValue::below`).
-- `largest_rectangle(P)` and `largest_rectangles_by_type(P)` are unchanged; they still run the full
+- (Since issue #53, `largest_rectangle(P)` forwards to the pruned `largest(P)`, and
+  `largest_rectangle_full(P)` is the full-solver reference.) Before it:
+  `largest_rectangle(P)` and `largest_rectangles_by_type(P)` were unchanged; they still ran the full
   solver. Switching the public `largest_rectangle` to the pruned path waits for issue #6, the
   canonical order of tied optima.
 - On the 25 corpus rings: `CHOI_LARGEST_MODE=check` gives the same area, type and corners as
