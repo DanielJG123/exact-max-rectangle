@@ -257,14 +257,16 @@ int main(int argc, char** argv) {
     }
     // Issue #3: collinear ray events rebuild the staircase and reuse the polygon-wide collinearity
     // flag from EventMap (also exercises the ray-collinearity cache under -funsigned-char).
-    if (only_polygon < 0) {
+    // Only run on unfiltered invocations so top-vertex selectors for other polygons don't filter
+    // this fixed fixture.
+    if (only_polygon < 0 && only_u < 0) {
         const prs::SimplePolygon P(
             std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
         const choi::EventMap M(P);
         check(M.has_collinear_triple(), "collinear regression: EventMap did not flag collinear triple");
         long col_gaps = 0, col_rebuilt = 0;
         for (int u = 0; u < P.size(); ++u) {
-            if (!P.is_reflex(u) || (only_u >= 0 && u != only_u)) continue;
+            if (!P.is_reflex(u)) continue;
             MS ms(M, u);
             Angle prev = ms.start();
             for (;;) {
