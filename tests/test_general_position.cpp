@@ -1,9 +1,12 @@
-// General position (issue #3, spec/03 3.27, general_position.hpp).
-// - The two corpus floor plans with four vertices on one wall line: collinear_triple finds a
-//   triple, and every public entry point throws GeneralPositionError (not a failure deep in
-//   the solvers, nor an answer).
-// - A collinear triple that is not consecutive, planted in a random star, is found.
-// - Polygons in general position are accepted.
+// General position utilities and public collinear-input support (issues #3, #83; spec/03 3.27, 3.39).
+// - collinear_triple and require_general_position detect collinear triples and throw
+//   GeneralPositionError on collinear polygons, while accepting general-position stars.
+// - Public solver entry points (largest_rectangle, largest, largest_rectangles, largest_all,
+//   largest_rectangles_by_type) accept simple polygons with non-consecutive collinear vertices
+//   directly: the two corpus floor plans (and their exact 3-4-5 rotations), a non-consecutive
+//   notch, an oblique collinear wall, and an H-shape with exact ties.
+// - Full vs pruned (1 and 4 threads) and clockwise-reversed inputs produce identical canonical
+//   optima lists with exact areas and zero rejected invalid candidates.
 // - without_straight_angles: a star with the midpoint of every edge added (a ring the polygon
 //   class rejects) gives back the star exactly, and so the same largest rectangle.
 #include "choi/general_position.hpp"
@@ -11,6 +14,7 @@
 #include "polygons.hpp"
 
 #include <iostream>
+#include <optional>
 
 static long failures = 0, checks = 0;
 static void check(bool ok, const std::string& what) {
@@ -22,6 +26,23 @@ static std::vector<prs::Point> ring_of(const std::vector<std::pair<double, doubl
     std::vector<prs::Point> out;
     for (const auto& [x, y] : r) out.emplace_back(prs::exact(x), prs::exact(y));
     return out;
+}
+
+static std::vector<prs::Point> rotate_345(const std::vector<prs::Point>& ring) {
+    const choi::Rational c(3, 5), s(4, 5);
+    std::vector<prs::Point> out;
+    out.reserve(ring.size());
+    for (const auto& p : ring) out.emplace_back(c * p.x - s * p.y, s * p.x + c * p.y);
+    return out;
+}
+
+static bool same_optima(const std::vector<choi::Rectangle>& a, const std::vector<choi::Rectangle>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].type != b[i].type || a[i].area != b[i].area ||
+            choi::largest_detail::compare_corners(a[i], b[i]) != 0)
+            return false;
+    return true;
 }
 
 template <class F>
@@ -36,39 +57,114 @@ static bool throws_general_position(F f) {
     return false;
 }
 
+static void check_collinear_public_solve(const std::string& name, const std::vector<prs::Point>& ring,
+                                         std::optional<choi::Rational> expected_area = std::nullopt,
+                                         std::optional<size_t> expected_ties = std::nullopt,
+                                         bool check_all_entry_points = false) {
+    const prs::SimplePolygon P(ring);
+    check(choi::collinear_triple(P).has_value(), name + ": expected collinear triple");
+    check(throws_general_position([&] { choi::require_general_position(P); }),
+          name + ": require_general_position did not throw");
+
+    const long inv_before = choi::largest_detail::invalid_candidates().load();
+    const auto full = choi::largest_rectangles(P);
+    const auto fast2 = choi::largest_all(P, nullptr, 2);
+    const long inv_delta = choi::largest_detail::invalid_candidates().load() - inv_before;
+
+    check(!full.empty() && !fast2.empty(), name + ": public entry point returned empty");
+    if (full.empty() || fast2.empty()) return;
+
+    check(same_optima(full, fast2), name + ": largest_all(2) differs from largest_rectangles");
+    check(inv_delta == 0, name + ": unexpected invalid candidates rejected (" + std::to_string(inv_delta) + ")");
+
+    if (check_all_entry_points) {
+        const auto one = choi::largest_rectangle(P);
+        const auto fast_one = choi::largest(P, nullptr, 1);
+        const auto by_type = choi::largest_rectangles_by_type(P);
+        check(one.has_value() && fast_one.has_value() && !by_type.empty(), name + ": single/by_type entry point empty");
+        if (one && fast_one) {
+            check(one->area == full[0].area && choi::largest_detail::compare_corners(*one, full[0]) == 0,
+                  name + ": largest_rectangle differs from canonical first");
+            check(fast_one->area == full[0].area && choi::largest_detail::compare_corners(*fast_one, full[0]) == 0,
+                  name + ": largest differs from canonical first");
+        }
+    }
+
+    if (expected_area) {
+        check(full[0].area == choi::RealRoot(*expected_area),
+              name + ": area " + std::to_string(full[0].area.approx()) + " != expected " +
+                  std::to_string(choi::RealRoot(*expected_area).approx()));
+    }
+    if (expected_ties) {
+        check(full.size() == *expected_ties,
+              name + ": tie count " + std::to_string(full.size()) + " != expected " + std::to_string(*expected_ties));
+    }
+
+    // Reversed (clockwise) input must produce the exact same canonical list.
+    const prs::SimplePolygon Prev(std::vector<prs::Point>(ring.rbegin(), ring.rend()));
+    check(same_optima(full, choi::largest_all(Prev, nullptr, 2)), name + ": clockwise input produced different optima");
+}
+
 int main() {
-    // Corpus cases G3-01-rebate-collinear and G3-02-setbacks-same-line.
-    const std::vector<std::vector<std::pair<double, double>>> plans = {
-        {{0, 0}, {25.4, 0}, {25.4, 10.7}, {16.9, 10.7}, {16.9, 8.6}, {11.3, 8.6}, {11.3, 10.7}, {0, 10.7}},
-        {{0, 0}, {30, 0}, {30, 8}, {24, 8}, {24, 11}, {6, 11}, {6, 8}, {0, 8}}};
-    for (size_t k = 0; k < plans.size(); ++k) {
-        const std::string name = "floor plan " + std::to_string(k);
-        const prs::SimplePolygon P(ring_of(plans[k]));
+    // Corpus cases G3-01-rebate-collinear (exact area 218.44) and G3-02-setbacks-same-line (exact area 240).
+    const std::vector<prs::Point> g301 = {
+        {0, 0},
+        {choi::Rational(254, 10), 0},
+        {choi::Rational(254, 10), choi::Rational(107, 10)},
+        {choi::Rational(169, 10), choi::Rational(107, 10)},
+        {choi::Rational(169, 10), choi::Rational(86, 10)},
+        {choi::Rational(113, 10), choi::Rational(86, 10)},
+        {choi::Rational(113, 10), choi::Rational(107, 10)},
+        {0, choi::Rational(107, 10)},
+    };
+    const std::vector<prs::Point> g302 = {
+        {0, 0}, {30, 0}, {30, 8}, {24, 8}, {24, 11}, {6, 11}, {6, 8}, {0, 8},
+    };
+    for (const auto& [name, ring, area] :
+         std::vector<std::tuple<std::string, std::vector<prs::Point>, choi::Rational>>{
+             {"G3-01-rebate-collinear", g301, choi::Rational(21844, 100)},
+             {"G3-01-rot345", rotate_345(g301), choi::Rational(21844, 100)},
+             {"G3-02-setbacks-same-line", g302, choi::Rational(240)},
+             {"G3-02-rot345", rotate_345(g302), choi::Rational(240)},
+         }) {
+        const prs::SimplePolygon P(ring);
         const auto t = choi::collinear_triple(P);
         check(t.has_value(), name + ": no collinear triple found");
         if (t) {
             const auto& V = P.vertices();
             auto at = [&](int input) { return V[static_cast<size_t>(P.reversed() ? P.size() - 1 - input : input)]; };
-            check(prs::orient(at((*t)[0]), at((*t)[1]), at((*t)[2])) == 0, name + ": the reported triple is not collinear");
+            check(prs::orient(at((*t)[0]), at((*t)[1]), at((*t)[2])) == 0,
+                  name + ": the reported triple is not collinear");
         }
-        check(throws_general_position([&] { choi::largest_rectangle(P); }), name + ": largest_rectangle does not reject it");
-        check(throws_general_position([&] { choi::largest(P, nullptr, 2); }), name + ": largest does not reject it");
-        check(throws_general_position([&] { choi::largest_rectangles_by_type(P); }), name + ": largest_rectangles_by_type does not reject it");
-        check(throws_general_position([&] { choi::largest_all(P); }), name + ": largest_all does not reject it");
+        check_collinear_public_solve(name, ring, area, 1, name == "G3-01-rebate-collinear");
     }
+
     // A collinear triple that is not consecutive: vertices 2, 4 and 5 on the line y = 2, around
-    // a notch. The polygon class accepts it (it checks consecutive triples only).
+    // a notch. Both require_general_position and public solvers handle it as documented.
     {
-        const prs::SimplePolygon P(ring_of({{0, 0}, {6, 0}, {6, 2}, {4, 0.5}, {2, 2}, {0, 2}}));
+        const auto notch = ring_of({{0, 0}, {6, 0}, {6, 2}, {4, 0.5}, {2, 2}, {0, 2}});
+        const prs::SimplePolygon P(notch);
         const auto t = choi::collinear_triple(P);
         check(t && *t == std::array<int, 3>{2, 4, 5}, "the notch's collinear triple 2, 4, 5 is not reported");
-        check(throws_general_position([&] { choi::largest_rectangle(P); }), "notch: largest_rectangle does not reject it");
+        check_collinear_public_solve("notch", notch);
     }
-    // General position: accepted.
+
+    // Oblique (non-axis-aligned) collinear wall and H-shape with exact ties.
+    check_collinear_public_solve("oblique-collinear-wall",
+                                 {{0, 0}, {10, 0}, {10, 7}, {7, 7}, {6, 8}, {5, 5}, {2, 2}, {-1, 3}});
+    check_collinear_public_solve(
+        "H-shape-exact-ties",
+        {{0, 0}, {2, 0}, {2, 4}, {6, 4}, {6, 0}, {8, 0}, {8, 10}, {6, 10}, {6, 6}, {2, 6}, {2, 10}, {0, 10}},
+        choi::Rational(20), 2);
+
+    // General position: accepted by require_general_position.
     for (unsigned seed : {901u, 902u, 903u}) {
         const prs::SimplePolygon P(ring_of(prs_test::star(10, seed, 0.3)));
         check(!choi::collinear_triple(P).has_value(), "star " + std::to_string(seed) + ": a collinear triple reported");
+        check(!throws_general_position([&] { choi::require_general_position(P); }),
+              "star " + std::to_string(seed) + ": require_general_position threw");
     }
+
     // Straight angles.
     {
         const auto star = ring_of(prs_test::star(8, 904, 0.3));
