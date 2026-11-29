@@ -1912,7 +1912,8 @@ leaves its segment are known without per-step conditions. That is the derivation
 marks as open (G5 among it), and with E a small share of the run time it is not worth it now.
 The bound statement stays as it is (3.16, 3.18): above the paper's for E.
 
-**Kept: a fix to the one-sided end check.** `cd_detail::feasible_inside` (C, 3.29 and 3.31)
+**Kept: a fix to the one-sided end check.** `TypeC::feasible_inside` (a private member of
+`TypeC`; sharing it from `cd_detail` was deferred) (C, 3.29 and 3.31)
 widened its window a whole unit past t0 (`rational_strictly_below` and `_above`), so the
 window held most polynomials' other roots, almost every ball test failed, and each one fell
 through 24 halvings, with growing rationals, to an exact isolation. It now uses tight
@@ -1921,3 +1922,184 @@ the window still contains t0 and ts. Measured on `test_type_cd 10 C`: 411 maxima
 window, 53 s against 334 s.
 - Full suite: 38 of 38 pass (one serial run, 1,785 s). Corpus comparison: 23 cases compared,
   0 failing, 0 missing.
+
+## 3.37 Staircases exact after coincident changes; collinear input, step 2 (issue #3, 2026-11-29)
+
+**A general-position bug.** The polygon (2,1) (0,1) (-2,3) (-2,2) (-4,0) (-1,-3) (0,-2) (3,-1) has integer coordinates and no three collinear vertices.
+- At t = 2 in chart 2 for top 6, a merge event and a downward ray event coincide, and both change the staircase. Afterwards the last step had lost its oblique edge (edge 3), and no check failed.
+- 3.6's reading, that coincident events can be processed one by one in any order, holds when each handler writes the state just after the event from its own view. Here two changes interact.
+- Random test polygons rarely have such coincidences; lattice and grid polygons, and floor plans, have many.
+
+**The fix.** After the last candidate at an orientation where two or more events changed the staircase, it is rebuilt exactly for the gap that follows. The rebuild is an infinitesimal after a rational angle, or a rational sample inside the gap for an irrational one, as at the start.
+- A single event keeps the local rules.
+- The polygon above is a regression: every gap of every maintained staircase is compared with the staircase built exactly there.
+
+**Collinear input** (behind `AllowCollinearScope`, issue #3):
+- every orientation with two or more candidates is rebuilt;
+- so is every ray from u through a vertex collinear with u and another vertex;
+- a failed handler check there recovers by rebuilding instead of throwing (`Stats::recovered`, required to be 0 on input in general position).
+
+This removes the wrong staircases behind lattice 26 (D's rectangle outside P) and lattice 38 (the missed 8-rectangle). Both now agree with the perturbation limit.
+
+**`experiment_collinear`** (#60):
+- counts each solver's answers and its agreement with the limit;
+- requires the two solvers to be exactly equal;
+- checks every staircase gap against the exact staircase, for every reflex u;
+- exits nonzero on any failure.
+
+## 3.38 A B2 singleton at a structural boundary (issue #85)
+
+The engine omission from 3.33 reproduces on the five-vertex regression ring in
+general position. The synthetic family has area 1 and one closed condition,
+`-(t-r)^2 >= 0`. A reported point must have that exact area and be marked as an
+endpoint with side 0.
+
+| Cut and support | Incremental | Recompute |
+| --- | --- | --- |
+| Ordinary cut at chart 3, t = 3/4 | point | point |
+| Step change at chart 3, t = 2, support retained | point | absent |
+| Same step change, support inserted | absent | absent |
+| Same step change, support invalidated | absent | absent |
+| Rotation start at chart 3, t = 2/3 | absent | absent |
+
+For the real B2 witness from review #13, the independent pattern reference
+reports the box `[0,27/4] x [0,6]` as a singleton of the determining set
+`top=8, right=4, bottom=2, BL edge=0`. The angle is also a step change at top 8.
+Neither direct B2 mode reports those corners. Calling the B2 generator on
+both adjacent windows finds no support with those contacts, so changing the
+engine's handling of cuts on existing families would not recover this case.
+The full and pruned public solvers both return those exact corners and area `81/2`. The same checks pass after
+applying `(x,y) -> (3x-2y,2x+3y)`, with area `1053/2`.
+
+### Why C recovers this witness
+
+In chart 0, the local coordinates are `X=x+t*y`, `Y=y-t*x`. For the B2 family,
+`R=X(v)` and `T=Y(u)` with `v=4` and `u=8`. Transforming the corner
+`(R,T)` back to world coordinates gives velocity `(-171/50,891/400)` at
+`t=0`. Its signed cross product with the directed edge into that corner
+(edge 5) is positive, and with the directed edge out (edge 6) is negative. Thus
+edge 5 rules out the B2 continuation just before the angle, and edge 6 rules it
+out just after it. The obstruction is at the top-right corner.
+
+C3 at the same top retains the top and bottom vertex contacts and the
+bottom-left edge contact. It trades the right side contact at vertex 4 for a corner
+contact, setting `R` to the right ray's foot on edge 5 before the event and on
+edge 6 after it. Both exact candidates reach the box at their one-sided ends.
+The production sweep reports IDs `{33,2,0,5}` with side -1 and
+`{33,2,0,6}` with side +1. Other choices of top also give matching C2 and C3
+candidates. The same C3 IDs occur at `t=2/3` in the rotated copy.
+
+Locally, if both incident edges at the top-right contact have strictly positive
+outward normal components in the rectangle's frame, moving its right side
+inward to the first intersection at height `T` makes the whole box respect
+both edge half-planes. This explains the recovery when the rest of the B2
+continuation stays inside and the top and bottom side contacts stay strict.
+It does not cover a simultaneous obstruction at the top-left corner or a
+staircase support that never emits the replacement family.
+
+The area derivative at the cut is `107541/37600` for the edge-5 C3 branch
+and `-31077/800` for the edge-6 branch. To obtain it, write `s` for
+the slope of the edge through TR and `q` for the bottom contact. At `t=0`,
+`R' = H + (W - u.x)/s`, `L' = -q.x/s_BL`,
+and `(T-B)' = q.x-u.x`. The area factor `1/(1+t^2)` has zero derivative
+there. The feasible branches therefore attain a one-sided maximum at 0.
+
+### Additional corner contacts
+
+One variation places TL on an edge of slope 2 and BR on an edge of slope
+1/2. It preserves general position, the B2 contact pattern and the exact
+rectangle. For the same-top C3 branch the signed outward rate at TL
+is `531/400`, so both edge choices cross the TL edge for positive
+`t`. At BR, using the edge-5 C3 branch, the outward rate is
+`-67827/61100`, so it crosses the BR edge for negative `t`.
+The engine therefore needs another contact set to recover this box. The variation tests that situation
+without enumerating all determining sets.
+Production C2 still reports the exact rectangle. In the original ring, its
+top is vertex 2 at chart 2 and its ID is `{32,5,7,0}`. In the frame of the
+original B2 description, it retains the bottom and right contacts and the
+bottom-left edge, and trades the original top contact for the top-right edge.
+It starts at the cut on the positive side. The mirror sweep reports a matching
+C2 candidate as well.
+
+Steepening the TL contact to slope 3 also obstructs that particular C2
+continuation. The top-right edge has slope `-1/10`, so the C2 top ordinate
+satisfies `T' = (-1/10)*(v.y-H)-W = -801/125`. The outward rate at TL
+on the positive side is then `2367/1000`. On the negative side the
+unchanged right and bottom contacts give a BR outward rate of `-1077/400`.
+This construction tests recovery beyond the two specific C3 and C2 contact
+choices above.
+
+The slope-3 variant still returns the exact target, now from Type D. No
+direct C candidate matches that rectangle in either pass. A plausible D2
+continuation at the original top keeps the top and bottom contacts and
+moves both lateral sides to the top ray feet. For positive `t`, the TL
+foot has `L' = H-u.x/3 = 1797/400`, inward relative to the B2
+`L' = 123/40`. This removes the remaining TL obstruction. The probe
+checks the public Type D winner. Its exact D subtype was not traced.
+
+A tempting construction puts polygon vertices at both TL and TR, with
+their wedges cutting both sides of the angle. The resulting ring lies
+outside general position: its original top side contact and the two
+top corners are collinear. Edge-interior corner contacts avoid that
+restriction.
+
+### Reproduction and limits
+
+Build and run the opt-in experiment with the pinned ray-shooting v0.2.0
+revision `6f3314ac`:
+
+```text
+cmake --build build --target experiment_singletons -j1
+experiment_singletons --structural 5
+```
+
+The experiment passed on both sets below. Every singleton occurs at a
+step change, and neither direct B2 mode reports it.
+
+| Inputs | B2 supports on either side | Exact target recovered by C | Public winner D at exact target | Public area below target or disagreement |
+| --- | ---: | ---: | ---: | ---: |
+| Axis-aligned target, 6 cases | 0 | 5 | 1 | 0 |
+| Rotated target, 6 cases | 0 | 5 | 1 | 0 |
+
+A positive variation count also perturbs the overhangs at TR and adds exact
+corner contacts at TL and BR. Each reported B2 case is checked by the reference at
+the target angle and by both direct B2 modes. The public comparison detects a
+result smaller than the known feasible rectangle, or disagreement between the
+two public areas. Matching this rectangle does not prove that every orientation
+or every tied optimum is covered. Structural-boundary singleton completeness
+and completeness for all determining sets remain separate from the focused checks below.
+
+### Certified boundary points
+
+The sweep now considers exact condition roots of supports that arrive at a
+structural boundary, stay active through it, or are about to be invalidated.
+It also considers condition roots at the two rotation limits. Recompute tests
+the endpoints of each structural window. All paths require the closed
+conditions to hold at the cut and to fail on both sides when continued with the
+same formula. The first nonzero derivative of each vanishing condition gives
+both one-sided signs. An ordinary cut keeps its existing interval treatment.
+
+The resulting box must also pass exact containment at the cut and fail
+geometric containment on both sides. Reuse the one-sided containment check
+from Type C. A root-free open neighbourhood is found using the poles of the
+four sides, the width and height zeros, vertex-on-side-line equations and
+corner-on-edge-line equations. Inside that neighbourhood the positive box
+and boundary incidences stay constant; exact rational segment-containment
+queries decide the two sides. Chart coordinates extend across the cut,
+including a negative parameter at a chart start. A box that remains feasible
+on either side is an interval case. Feasible intervals of the same family ID
+also take precedence over point output.
+
+The registered regression exercises a box touching an interior boundary
+edge and moving outside the polygon on both sides. It covers the ordinary
+cut, the retained, inserted and invalidated supports at a step change, and
+both rotation limits in incremental, recompute and shared sweeps. A second
+box has the same algebraic conditions but stays inside near the event. The
+inserted and invalidated cases must be rejected as singleton candidates. A third
+box lies outside the polygon at the cut and is rejected by the exact point check.
+
+These checks apply to a family generated in an adjacent window. In the B2
+examples above there is no such B2 support, and the exact rectangle is
+reported by another family. General completeness for determining sets absent
+from both windows remains open. The collinear-input completeness work in #83
+covers that question for its supported scope.

@@ -14,6 +14,24 @@ Status column:
 - *tested*: an adversarial polygon exercises it;
 - *open*: not yet decided.
 
+## The staircase layer (`maintained_staircase.hpp`): found and fixed
+
+Root cause of lattice 26 (D's rectangle outside P) and of lattice 38 (the missed 8-rectangle). Neither was a defect of a type.
+
+- **What happened.** In a polygon with collinear vertices, the maintained staircase went wrong at coincident events, with no check failing. The events were a ray event and a left-foot event at one angle (top 10), or a ray through two collinear vertices (top 2, where u, v3 and v7 lie on x = 0). One step lost its oblique edge.
+- **Why.** The handlers' local rules assume that coincident events are independent, as they are in general position (3.6). Collinear vertices make them interact.
+- **The fix.**
+  - If P has three collinear vertices, the staircase is rebuilt from scratch after the last candidate at an orientation that had two or more candidates.
+  - A ray event whose ray from u holds another vertex triggers the same rebuild.
+  - The rebuild is exact: an infinitesimal after a rational angle, or a rational sample inside the following gap for an irrational one.
+  - It costs O(n log n) per such orientation, and is never taken in general position. `Stats::rebuilt` is required to be 0 by the staircase tests.
+- **The check.** `experiment_collinear` compares every maintained staircase with the one built exactly in every gap between its events, for every reflex u.
+- **Effect.** All 42 polygons of the collinear corpus agree with the perturbation limit (before: 40). That includes lattice 38, which no longer needs a separate fixed-orientation pass.
+
+**Consequence for the plan.** The isolated degenerate states that the fixed-orientation pass was meant to catch were, in the cases seen, wrong staircases after coincident events. With the staircases exact in every gap, the families see the right state on each side of every event, as in general position. What remains unproved:
+- **Families valid only at an event angle.** No case is known since the fix. Singletons in general position need their own families (3.32).
+- **The types' persistent degenerate forms** (below).
+
 ## E (`type_cd.hpp`, TypeE)
 
 The rectangle: top side through u; bottom-left corner on edge el (a low oblique step); bottom-right corner on edge er (a right oblique step); bottom height B.

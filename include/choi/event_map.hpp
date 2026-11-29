@@ -17,6 +17,7 @@
 // Size O(kn^2); construction O(kn^2 log n) up to the cost of exact roots.
 #pragma once
 
+#include "choi/general_position.hpp"
 #include "choi/parallel.hpp"
 #include "choi/rotation.hpp"
 #include "prs/ray_shooter.hpp"
@@ -25,6 +26,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 
 namespace choi {
 
@@ -47,7 +49,13 @@ class EventMap {
 
     // threads: build on that many threads (parallel.hpp). The map is the same for every value:
     // each vertex's (or vertex pair's) entries are computed independently and stored in place.
-    explicit EventMap(const prs::SimplePolygon& P, int threads = 1) : P_(P), n_(P.size()), threads_(std::max(1, threads)) {
+    // collinear_input: optional precomputed result of collinear_triple(P).has_value(), shared
+    // across all MaintainedStaircases built on this map.
+    explicit EventMap(const prs::SimplePolygon& P, int threads = 1, std::optional<bool> collinear_input = std::nullopt)
+        : P_(P),
+          n_(P.size()),
+          threads_(std::max(1, threads)),
+          has_collinear_triple_(collinear_input ? *collinear_input : collinear_triple(P).has_value()) {
         prs::Options opt;
         opt.check_simple = false;
         rs_ = std::make_unique<prs::RayShooter>(P.vertices(), opt);
@@ -57,6 +65,7 @@ class EventMap {
     }
 
     const prs::SimplePolygon& polygon() const { return P_; }
+    bool has_collinear_triple() const { return has_collinear_triple_; }
     const prs::VisibilityPolygon& V(int p) const { return V_[p]; }
     bool sees_vertex(int p, int v) const { return vis_[p][v] != 0; }
     // Vertices of V(p) met by the leftward / downward ray from p, sorted by orientation.
@@ -278,6 +287,7 @@ class EventMap {
     const prs::SimplePolygon& P_;
     int n_;
     int threads_ = 1;
+    bool has_collinear_triple_ = false;
     std::unique_ptr<prs::RayShooter> rs_;
     std::vector<prs::VisibilityPolygon> V_;
     std::vector<std::vector<char>> vis_;

@@ -7,7 +7,7 @@
 // invalidates changed supports and advances feasible intervals at their condition roots.
 #pragma once
 
-#include "choi/area_bounds.hpp"
+#include "choi/containment.hpp"
 #include "choi/sweep_stats.hpp"
 
 #include <functional>
@@ -254,7 +254,7 @@ class FamilyEngine {
     // Update after step changes or horizontal alignments of opposite extremal vertices.
     using Updater = std::function<void(const DoubleStaircase&, const Angle& sample, FamilyChanges&)>;
     FamilyEngine(const EventMap& M, int u, const Generator& gen, const Updater& update = {}, bool recompute = false,
-                 SweepStats* stats = nullptr) : stats_(stats) {
+                 SweepStats* stats = nullptr) : FamilyEngine(M, stats) {
         DoubleStaircase ds(M, u);
         if (update && !recompute) incremental(ds, gen, update);
         else recompute_windows(ds, gen);
@@ -269,7 +269,7 @@ class FamilyEngine {
     static std::vector<std::vector<LocalMaxF>> run_shared(const EventMap& M, int u,
                                                           const std::vector<std::pair<Generator, Updater>>& parts,
                                                           const std::vector<RotationListener>& listeners = {}) {
-        FamilyEngine engine(nullptr);
+        FamilyEngine engine(M, nullptr);
         std::vector<std::vector<LocalMaxF>> outs(parts.size());
         DoubleStaircase ds(M, u);
         engine.incremental_shared(ds, parts, outs, listeners);
@@ -280,7 +280,7 @@ class FamilyEngine {
     long pruned_maxima() const { return pruned_maxima_; }
 
    private:
-    explicit FamilyEngine(SweepStats* stats) : stats_(stats) {}
+    FamilyEngine(const EventMap& map, SweepStats* stats) : map_(map), stats_(stats) {}
     // Pruned mode: true if every rectangle of f with orientation in [at, end] has an area
     // below floor, by area_upper_bound on each chart piece (fails open: false if any piece
     // cannot be bounded). Sound for the maximum: f is then skipped, and a feasible interval
@@ -318,24 +318,40 @@ class FamilyEngine {
                 if (a < b) maxima_on(families_.at(id), a, b, out_);
         // Singletons not in a feasible interval of their id (issue #42), one per id and angle.
         std::set<std::pair<Id, Angle>> pushed;
-        for (const auto& [f, at] : singletons_) {
-            if (!pushed.insert({f.id, at}).second) continue;
+        for (const auto& [f, at, boundary] : singletons_) {
+            if (pushed.count({f.id, at})) continue;
             bool covered = false;
             if (const auto it = feasible_.find(f.id); it != feasible_.end())
                 for (const auto& [a, b] : it->second.unioned()) covered = covered || (!(at < a) && !(b < at));
-            if (!covered) push_point(f, at, out_);
+            if (!covered && push_point(f, at, out_, boundary)) pushed.emplace(f.id, at);
         }
     }
-    // A feasible point with infeasible orientations on both sides (issue #42): at a cut, every
-    // condition is >= 0 exactly there. Only at cuts: at a structural event the conditions
-    // refer to staircase steps that change there, so their holding at the event marks a
-    // hand-over to the next family, not a singleton (tried and reverted: it reported
-    // non-maxima of E and broke the agreement of the two modes; spec/03 3.33). Needs two condition roots at one angle (or a double
-    // root): a coincidence that the checked general position (no three collinear vertices)
-    // does not exclude. Reported as an endpoint with side 0; the type's containment check
-    // decides it.
+    // At an ordinary cut, the same support extends to both sides (issue #42).
+    // At a structural cut, test the closed conditions and both one-sided signs on the
+    // same formula, then certify geometric isolation in push_point (issue #85).
     static bool holds_at(const std::vector<Poly>& conds, const RealRoot& t) {
         return std::all_of(conds.begin(), conds.end(), [&](const Poly& g) { return sign_at(g, t) >= 0; });
+    }
+
+    static bool isolated_conditions(const std::vector<Poly>& conds, const RealRoot& t) {
+        bool fails_before = false, fails_after = false;
+        for (Poly g : conds) {
+            g = trim(std::move(g));
+            if (g.empty()) continue;
+            const int at = sign_at(g, t);
+            if (at < 0) return false;
+            if (at > 0) continue;
+            bool odd = false;
+            int sign;
+            do {
+                g = derivative(g);
+                odd = !odd;
+                sign = sign_at(g, t);
+            } while (sign == 0);
+            fails_before |= odd ? sign > 0 : sign < 0;
+            fails_after |= sign < 0;
+        }
+        return fails_before && fails_after;
     }
 
     using Id = std::vector<int>;
@@ -348,6 +364,7 @@ class FamilyEngine {
         size_t next = 0;
         int first_chart;
         bool feasible = false;
+        bool root_at_end = false;
     };
     struct OpenInterval {
         int count;
@@ -371,7 +388,7 @@ class FamilyEngine {
             return queue_.begin()->first;
         }
 
-        void apply(FamilyChanges changes, const Angle& at) {
+        void apply(FamilyChanges changes, const Angle& at, bool boundary = false) {
             std::set<Support> removed;
             for (const FamilyAnchor& anchor : changes.invalidated) {
                 const auto it = by_anchor_.find(anchor);
@@ -382,8 +399,13 @@ class FamilyEngine {
                 engine_.stats_->generated += changes.families.size();
             }
             pending_.clear();  // singleton candidates at `at`, with: their id was open before
-            for (const Support& key : removed) erase(key);
-            for (Family& family : changes.families) insert(std::move(family), at);
+            for (const Support& key : removed) {
+                const auto& active = active_.at(key);
+                if (boundary && active.next < active.cuts.size() && active.cuts[active.next] == at)
+                    consider_boundary(active, at);
+                erase(key);
+            }
+            for (Family& family : changes.families) insert(std::move(family), at, boundary);
 
             while (!queue_.empty() && queue_.begin()->first == at) {
                 const auto event = queue_.extract(queue_.begin());
@@ -393,9 +415,11 @@ class FamilyEngine {
                 if (engine_.stats_) ++engine_.stats_->updates[ConditionCut];
                 const bool was = current.feasible;
                 evaluate(current, at);
-                if (!was && !current.feasible &&
-                    holds_at(current.conditions[static_cast<size_t>(at.q - current.first_chart)], at.t))
-                    pending_.emplace_back(current.family, open_.count(current.family.id) != 0);
+                if (!was && !current.feasible) {
+                    if (boundary) consider_boundary(current, at);
+                    else if (holds_at(current.conditions[static_cast<size_t>(at.q - current.first_chart)], at.t))
+                        pending_.emplace_back(current.family, open_.count(current.family.id) != 0);
+                }
                 schedule(key, current);
             }
             for (const auto& [id, change] : changes_) {
@@ -412,16 +436,32 @@ class FamilyEngine {
                 }
             }
             changes_.clear();
-            std::set<Id> pushed;  // one per id (a support removed and another inserted at `at`)
-            for (const auto& [f, was_open] : pending_)
-                if (!was_open && !open_.count(f.id) && pushed.insert(f.id).second) engine_.push_point(f, at, *out_);
+            publish_points(at, boundary);
         }
 
         void finish() {
             for (const auto& [id, open] : open_) close(id, open, end_);
+            pending_.clear();
+            for (const auto& [key, active] : active_)
+                if (active.root_at_end && !open_.count(key.first)) consider_boundary(active, end_);
+            publish_points(end_, true);
         }
 
        private:
+        void consider_boundary(const Active& active, const Angle& at) {
+            if (!active.feasible &&
+                isolated_conditions(active.conditions[static_cast<size_t>(at.q - active.first_chart)], at.t))
+                pending_.emplace_back(active.family, open_.count(active.family.id) != 0);
+        }
+
+        void publish_points(const Angle& at, bool boundary) {
+            std::set<Id> pushed;
+            for (const auto& [f, was_open] : pending_)
+                if (!was_open && !open_.count(f.id) && !pushed.count(f.id) &&
+                    engine_.push_point(f, at, *out_, boundary))
+                    pushed.insert(f.id);
+        }
+
         void close(const Id& id, const OpenInterval& interval, const Angle& at) {
             if (interval.start < at) {
                 Family f;
@@ -469,7 +509,7 @@ class FamilyEngine {
             active_.erase(key);
         }
 
-        void insert(Family family, const Angle& at) {
+        void insert(Family family, const Angle& at, bool boundary) {
             if (const RealRoot* floor = area_floor(); floor && engine_.cannot_exceed(family, at, end_, *floor)) {
                 ++engine_.pruned_families_;
                 return;
@@ -480,20 +520,25 @@ class FamilyEngine {
             if (!added) return;
             Active& active = it->second;
             for (const FamilyAnchor& anchor : key.second) by_anchor_[anchor].insert(key);
+            bool root_at_start = false;
             for (int q = at.q; q <= end_.q; ++q) {
                 const Angle chart_start(q, Rational(0));
                 if (at < chart_start && chart_start < end_) active.cuts.push_back(chart_start);
                 auto conds = active.family.conditions(q);
                 for (Poly& cond : conds) {
                     cond = trim(std::move(cond));
-                    for (const auto& root : isolate_condition_angles(cond, q, engine_.stats_))
+                    for (const auto& root : isolate_condition_angles(cond, q, engine_.stats_)) {
                         if (at < root && root < end_) active.cuts.push_back(root);
+                        else if (boundary && root == at) root_at_start = true;
+                        else if (root == end_) active.root_at_end = true;
+                    }
                 }
                 active.conditions.push_back(std::move(conds));
             }
             std::sort(active.cuts.begin(), active.cuts.end());
             active.cuts.erase(std::unique(active.cuts.begin(), active.cuts.end()), active.cuts.end());
             evaluate(active, at);
+            if (root_at_start) consider_boundary(active, at);
             schedule(key, active);
         }
 
@@ -516,7 +561,7 @@ class FamilyEngine {
         Sweep sweep(*this, ds.end());
         FamilyChanges init;
         gen(ds, sample_after(ds.start()), init.families);
-        sweep.apply(std::move(init), ds.start());
+        sweep.apply(std::move(init), ds.start(), true);
         ds.clear_changes();
         for (;;) {
             const auto structural = ds.peek();
@@ -545,7 +590,7 @@ class FamilyEngine {
                     else ++stats_->full_other_scans;
                 }
             }
-            if (update_families || (cut && *cut == *structural)) sweep.apply(std::move(changes), *structural);
+            if (update_families || (cut && *cut == *structural)) sweep.apply(std::move(changes), *structural, true);
             ds.clear_changes();
         }
         sweep.finish();
@@ -564,7 +609,7 @@ class FamilyEngine {
             sweeps.push_back(std::make_unique<Sweep>(*this, ds.end(), &outs[i]));
             FamilyChanges init;
             parts[i].first(ds, sample_after(ds.start()), init.families);
-            sweeps[i]->apply(std::move(init), ds.start());
+            sweeps[i]->apply(std::move(init), ds.start(), true);
         }
         ds.clear_changes();
         for (const auto& l : listeners) l.start(ds);
@@ -590,7 +635,7 @@ class FamilyEngine {
                 changes.stats = stats_;
                 if (update_families) parts[i].second(ds, sample_after(*structural), changes);
                 const auto c = sweeps[i]->next_cut();
-                if (update_families || (c && *c == *structural)) sweeps[i]->apply(std::move(changes), *structural);
+                if (update_families || (c && *c == *structural)) sweeps[i]->apply(std::move(changes), *structural, true);
             }
             for (const auto& l : listeners) l.structural(ds, *structural);
             ds.clear_changes();
@@ -638,7 +683,10 @@ class FamilyEngine {
                         iv.add(Angle(qq, cuts[i]), tail ? (last ? b : Angle(qq + 1, Rational(0))) : Angle(qq, cuts[i + 1]));
                 }
             }
-            for (const Angle& at : singles) singletons_.emplace_back(f, at);
+            for (const Angle& at : singles) singletons_.push_back({f, at, false});
+            for (const Angle* cut : {&a, &b})
+                if (isolated_conditions(f.conditions(cut->q), cut->t))
+                    singletons_.push_back({f, *cut, true});
             if (iv.v.empty()) continue;
             families_.emplace(f.id, f);
             for (const auto& [x, y] : iv.v) feasible_[f.id].add(x, y);
@@ -655,18 +703,33 @@ class FamilyEngine {
         return reduced(Frac{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}});
     }
     // The rectangle of f at the single orientation at (a singleton, issue #42).
-    void push_point(const Family& f, const Angle& at, std::vector<LocalMaxF>& out) {
-        const auto r = sides(f, at.q);
-        for (const Frac& x : r)
-            if (sign_at(x.D, at.t) == 0) return;
+    bool push_point(const Family& f, const Angle& at, std::vector<LocalMaxF>& out, bool boundary) {
+        auto r = f.rect(at.q);
+        for (Frac& x : r) {
+            // Reduction can turn a zero numerator into 0/1. An identically undefined
+            // geometric side must be rejected before that on the boundary path.
+            if (boundary && trim(x.D).empty()) return false;
+            x = reduced(x);
+            if (sign_at(x.D, at.t) == 0) return false;
+        }
         const FieldValue a = value_at(area(f, at.q), at.t);
-        if (sgn(a) <= 0) return;
+        if (sgn(a) <= 0) return false;
         if (const RealRoot* floor = area_floor(); floor && a.below(*floor)) {
             ++pruned_maxima_;
-            return;
+            return false;
         }
-        out.push_back({f.id, at, a.to_root(), true,
-                       {value_at(r[0], at.t), value_at(r[1], at.t), value_at(r[2], at.t), value_at(r[3], at.t)}, 0, r});
+        const std::array<FieldValue, 4> box{value_at(r[0], at.t), value_at(r[1], at.t),
+                                            value_at(r[2], at.t), value_at(r[3], at.t)};
+        if (boundary) {
+            const auto& P = map_.polygon();
+            const auto& rays = map_.ray_shooter();
+            if (!containment_detail::box_in_polygon(P, at, box) ||
+                containment_detail::inside_on_side(P, rays, at, r, -1) ||
+                containment_detail::inside_on_side(P, rays, at, r, 1))
+                return false;
+        }
+        out.push_back({f.id, at, a.to_root(), true, box, 0, r});
+        return true;
     }
     void maxima_on(const Family& f, const Angle& a, const Angle& b, std::vector<LocalMaxF>& out) {
         SweepTimer timer(stats_ ? &stats_->maxima_seconds : nullptr);
@@ -700,10 +763,16 @@ class FamilyEngine {
         }
     }
 
+    const EventMap& map_;
     SweepStats* stats_;
     std::map<std::vector<int>, Family> families_;
     std::map<std::vector<int>, b_detail::Intervals> feasible_;
-    std::vector<std::pair<Family, Angle>> singletons_;  // recompute mode, issue #42
+    struct Singleton {
+        Family family;
+        Angle at;
+        bool boundary;
+    };
+    std::vector<Singleton> singletons_;  // recompute mode, issues #42 and #85
     std::vector<LocalMaxF> out_;
     long pruned_families_ = 0, pruned_maxima_ = 0;
 };

@@ -94,7 +94,7 @@ class TypeC {
     // family, not a maximum of its own. So containment is also decided just inside the
     // interval, exactly:
     // - Containment of the family's rectangle can change only at a root of one of these
-    //   rational functions of t: a vertex of P on the line of a side (x_w - L, x_w - R,
+    //   rational functions of t: a side length, a vertex of P on a side line (x_w - L, x_w - R,
     //   y_w - B, y_w - T), a corner on the line of an edge of P (the cross product), or a pole
     //   of a side. Between two consecutive roots it is constant.
     // - So the nearest root r on the interval's side of t0 is found, and the four sides of the
@@ -104,116 +104,8 @@ class TypeC {
     //   sampled at a negative t, with the same formulas.
     // This replaces a test of the touching contacts alone, which missed a reflex vertex's edges
     // cutting into the rectangle while the vertex moved out (review 3).
-    // Whether p certainly has no root in [lo, hi] (a ball evaluation; false when unsure).
-    static bool root_free(const Poly& p, const Rational& lo, const Rational& hi) {
-        arb_poly_t a;
-        arb_poly_init(a);
-        area_bound_detail::to_arb_poly(a, p);
-        arf_t l, h;
-        arf_init(l);
-        arf_init(h);
-        fmpq_t q;
-        fmpq_init(q);
-        detail::to_fmpq(q, lo);
-        arf_set_fmpq(l, q, 64, ARF_RND_DOWN);
-        detail::to_fmpq(q, hi);
-        arf_set_fmpq(h, q, 64, ARF_RND_UP);
-        arb_t x, y;
-        arb_init(x);
-        arb_init(y);
-        arb_set_interval_arf(x, l, h, 64);
-        arb_poly_evaluate(y, a, x, 64);
-        const bool free = !arb_contains_zero(y);
-        arb_clear(x);
-        arb_clear(y);
-        fmpq_clear(q);
-        arf_clear(l);
-        arf_clear(h);
-        arb_poly_clear(a);
-        return free;
-    }
     bool feasible_inside(const LocalMaxF& m, const prs::RayShooter& rays) const {
-        if (!m.endpoint || m.side == 0) return true;
-        const RealRoot& t0 = m.th.t;
-        const int c = m.th.quadrant();
-        const auto& [Lf, Bf, Rf, Tf] = m.sides;
-        const int n = P_.size();
-        std::vector<Poly> events;
-        for (const Frac* f : {&Lf, &Bf, &Rf, &Tf}) events.push_back(f->D);
-        for (int w = 0; w < n; ++w) {
-            const LocalLin V = local_lin(P_.vertex(w), c);
-            for (const Frac* f : {&Lf, &Rf}) events.push_back(V.X * f->D - f->N);
-            for (const Frac* f : {&Bf, &Tf}) events.push_back(V.Y * f->D - f->N);
-        }
-        const std::array<std::pair<const Frac*, const Frac*>, 4> corner{{{&Lf, &Tf}, {&Rf, &Tf}, {&Rf, &Bf}, {&Lf, &Bf}}};
-        for (int e = 0; e < n; ++e) {
-            const LocalLin E1 = local_lin(P_.vertex(e), c), E2 = local_lin(P_.vertex(P_.next(e)), c);
-            const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
-            for (const auto& [fx, fy] : corner)  // cross(E2 - E1, C - E1), times fx.D fy.D
-                events.push_back(dX * (fy->N - E1.Y * fy->D) * fx->D - dY * (fx->N - E1.X * fx->D) * fy->D);
-        }
-        // A rational sample ts on the interval's side with no root of any event polynomial
-        // between t0 and ts. The polynomials vanishing at t0 (the contacts there) are isolated
-        // exactly; the others are shown root-free on the window by ball evaluation, which is
-        // fast, with the window halved when it is inconclusive and an exact isolation as the
-        // last resort.
-        auto nearest = [&](const Poly& p, std::optional<RealRoot>& near) {
-            for (const auto& r : RealRoot::real_roots(p)) {
-                if (m.side > 0 ? !(r > t0) : !(r < t0)) continue;
-                if (!near || (m.side > 0 ? r < *near : r > *near)) near = r;
-            }
-        };
-        std::optional<RealRoot> near;
-        std::vector<Poly> others;
-        for (const Poly& p0 : events) {
-            Poly p = trim(p0);
-            if (p.size() < 2) continue;
-            if (sign_at(p, t0) == 0) nearest(p, near);
-            else others.push_back(std::move(p));
-        }
-        const Rational t0_below = rational_strictly_below(t0), t0_above = rational_strictly_above(t0);
-        const Rational t0_lo = choi::rational_below(t0), t0_hi = choi::rational_above(t0);  // t0_lo <= t0 <= t0_hi
-        auto sample = [&] {
-            return m.side > 0 ? (near ? rational_between(t0, *near) : t0_above) : (near ? rational_between(*near, t0) : t0_below);
-        };
-        Rational ts = sample();
-        for (const Poly& p : others) {
-            for (int halvings = 0;; ++halvings) {
-                // The closed window from t0 to ts, widened to rationals around t0: tight ones
-                // (t0_below and t0_above are a unit off, and with them the window held most
-                // polynomials' other roots, so almost every check fell through to an exact
-                // isolation; spec/03 3.36).
-                const Rational lo = m.side > 0 ? t0_lo : ts, hi = m.side > 0 ? ts : t0_hi;
-                if (root_free(p, lo, hi)) break;
-                if (halvings == 24) {  // inconclusive: isolate exactly and move the window's end
-                    nearest(p, near);
-                    // Only ever towards t0: the polynomials before p were cleared up to ts.
-                    const Rational t1 = sample();
-                    if (m.side > 0 ? t1 < ts : t1 > ts) ts = t1;
-                    break;
-                }
-                ts = m.side > 0 ? rational_between(t0, RealRoot(ts)) : rational_between(RealRoot(ts), t0);
-            }
-        }
-        // An explicit Rational: an auto return would be a gmpxx expression over temporaries.
-        auto at = [&](const Frac& f) -> Rational { return b_detail::eval_poly(f.N, ts) / b_detail::eval_poly(f.D, ts); };
-        const Rational L = at(Lf), B = at(Bf), R = at(Rf), T = at(Tf);
-        if (!(L < R && B < T)) return false;
-        // World coordinates: x = (X - tY) / (1 + t^2), y = (Y + tX) / (1 + t^2), then c quarter turns.
-        const Rational den = 1 + ts * ts;
-        auto world = [&](const Rational& X, const Rational& Y) {
-            Rational x = (X - ts * Y) / den, y = (Y + ts * X) / den;
-            for (int i = 0; i < c; ++i) {
-                const Rational nx = -y;
-                y = x;
-                x = nx;
-            }
-            return prs::Point(x, y);
-        };
-        const std::array<prs::Point, 4> q{world(L, B), world(R, B), world(R, T), world(L, T)};
-        for (int k = 0; k < 4; ++k)
-            if (!rays.segment_inside(q[static_cast<size_t>(k)], q[static_cast<size_t>((k + 1) % 4)])) return false;
-        return true;
+        return !m.endpoint || m.side == 0 || containment_detail::inside_on_side(P_, rays, m.th, m.sides, m.side);
     }
 
     void generate(const DoubleStaircase& ds, const Angle& s, std::vector<Family>& out, FamilyChanges* changes = nullptr) const {

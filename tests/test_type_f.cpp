@@ -18,6 +18,7 @@
 //   sample has a larger area than the largest local maximum or interval end of its DS;
 // - at every feasibility check, of run() and of the brute force, the ray-shooting test
 //   (algebraic coordinates) agrees with the earlier O(n) scan in Q(t*) (cross-check mode).
+#include "choi/general_position.hpp"
 #include "choi/staircase.hpp"
 #include "choi/type_f.hpp"
 #include "polygons.hpp"
@@ -313,12 +314,76 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
 }
 
 int main(int argc, char** argv) {
+    long shots_opt_compared = 0, shots_reference = 0;
+    long staged_pruned = 0, staged_diagonal = 0, staged_total = 0;
+    long diagonal_skips = 0;
     check_samples_canonical();
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 8;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // debugging
     const auto t0 = std::chrono::steady_clock::now();
     long mcs = 0, bcs = 0, ds = 0, feasible_ds = 0, events1 = 0, events2 = 0, cand2 = 0, shots = 0, found_ds = 0;
     long fchecks = 0, fshots = 0, ffaces = 0, fmax = 0, all_checks = 0, disagreements = 0;
+    long trace_chart_boundary_events = 0, trace_coincident_events = 0;
+    auto compare_with_reference = [&](const prs::RayShooter& R, const std::string& name,
+                                      const choi::TypeF& F, const std::vector<choi::FCandidate>& got,
+                                      choi::TypeF::GenerationTrace trace_opt) {
+        choi::TypeF Ref(R);
+        Ref.set_reference_generation(true);
+        choi::TypeF::GenerationTrace trace_ref;
+        Ref.set_generation_trace(&trace_ref);
+        std::vector<choi::FCandidate> ref;
+        try {
+            ref = Ref.run();
+        } catch (const std::exception& e) {
+            check(false, name + " (reference generation): " + e.what());
+        }
+        const auto& a = F.stats();
+        const auto& b = Ref.stats();
+        check(a.ds == b.ds && a.case1_candidates == b.case1_candidates && a.case1_events == b.case1_events &&
+                  a.case2_candidates == b.case2_candidates && a.case2_events == b.case2_events,
+              name + ": the generator's DSs or event counts differ from the reference generator's");
+        auto sort_trace = [](choi::TypeF::GenerationTrace& tr) {
+            std::sort(tr.case1_events.begin(), tr.case1_events.end());
+            std::sort(tr.case2_candidates.begin(), tr.case2_candidates.end());
+            std::sort(tr.case2_events.begin(), tr.case2_events.end());
+        };
+        sort_trace(trace_opt);
+        sort_trace(trace_ref);
+        check(trace_opt.ds == trace_ref.ds,
+              name + ": exact generated determining-set identities differ from the reference generator's");
+        check(trace_opt.case1_events == trace_ref.case1_events,
+              name + ": exact case (1) event keys differ from the reference generator's");
+        check(trace_opt.case2_candidates == trace_ref.case2_candidates,
+              name + ": exact case (2) candidate keys differ from the reference generator's");
+        check(trace_opt.case2_events == trace_ref.case2_events,
+              name + ": exact case (2) event keys differ from the reference generator's");
+        // Count chart-boundary events (t == 0) and coincident events (equal orientation across events).
+        const RealRoot zero(Rational(0));
+        std::vector<Angle> all_event_angles;
+        for (const auto& ev : trace_opt.case1_events) {
+            if (ev.th.t == zero) ++trace_chart_boundary_events;
+            all_event_angles.push_back(ev.th);
+        }
+        for (const auto& ev : trace_opt.case2_events) {
+            if (ev.th.t == zero) ++trace_chart_boundary_events;
+            all_event_angles.push_back(ev.th);
+        }
+        std::sort(all_event_angles.begin(), all_event_angles.end());
+        for (size_t i = 1; i < all_event_angles.size(); ++i)
+            if (all_event_angles[i] == all_event_angles[i - 1]) ++trace_coincident_events;
+        auto keys = [](const std::vector<choi::FCandidate>& v) {
+            std::vector<Key> k;
+            for (const auto& c : v) k.push_back(canon({c.Z, {c.th.quadrant(), c.th.t}}));
+            std::sort(k.begin(), k.end(), key_less);
+            return k;
+        };
+        const auto ka = keys(got), kb = keys(ref);
+        bool same = ka.size() == kb.size();
+        for (size_t i = 0; same && i < ka.size(); ++i) same = !key_less(ka[i], kb[i]) && !key_less(kb[i], ka[i]);
+        check(same, name + ": the candidates differ from the reference generator's");
+        shots_opt_compared += a.shots;
+        shots_reference += b.shots;
+    };
     // After the generated polygons: review 4's octagon, whose largest rectangle is an F2
     // stationary maximum exactly at a chart boundary (area 16000000).
     const prs_test::Ring octagon{{-2003, -1998}, {-1997, -2002}, {1995, -2006}, {2005, -1994},
@@ -335,6 +400,8 @@ int main(int argc, char** argv) {
         const prs::RayShooter R(ring);
         choi::TypeF F(R);
         F.set_cross_check(true);
+        choi::TypeF::GenerationTrace trace_opt;
+        F.set_generation_trace(&trace_opt);
         std::vector<choi::FCandidate> got;
         try {
             got = F.run();
@@ -342,6 +409,8 @@ int main(int argc, char** argv) {
             check(false, name + ": " + e.what());
             continue;
         }
+        // Issue #50: exact DS identities, event keys, and final candidates equal the reference generator's.
+        compare_with_reference(R, name, F, got, std::move(trace_opt));
         events1 += F.stats().case1_events;
         events2 += F.stats().case2_events;
         cand2 += F.stats().case2_candidates;
@@ -393,6 +462,82 @@ int main(int argc, char** argv) {
             }
         check(missing_bc == 0, name + ": " + std::to_string(missing_bc) + " brute-force BCs not found by run()");
         check(!B.best || (gbest && !(*gbest < *B.best)), name + ": run()'s largest area is below the brute force's");
+        // Issue #52: the bounds (with F1's pinned corner) stay upper bounds: every candidate's
+        // squared area is at most its DS's bound and its chart's bound.
+        for (const auto& c : got) {
+            const choi::FieldValue a2 = choi::FieldValue::generator(c.area) * choi::FieldValue::generator(c.area);
+            check(!(choi::FieldValue(F.area_bound_sq(c.Z)) < a2), name + ": a candidate exceeds its DS's area bound");
+            check(!(choi::FieldValue(F.chart_bound_sq(c.Z, ((c.th.quadrant() % 4) + 4) % 4)) < a2),
+                  name + ": a candidate exceeds its chart's bound");
+        }
+        diagonal_skips += F.stats().diagonal_skips;
+        // Issue #49: the staged bounds equal the direct ones, and a pruned run with the floor at
+        // the best area keeps every candidate of that area (ties) and finds nothing larger.
+        {
+            choi::TypeF G(R);
+            check(G.staged_bound_mismatches() == 0, name + ": staged bounds differ from area_bound_sq");
+            if (gbest) {
+                choi::TypeF H(R);
+                std::vector<Key> want, have;
+                for (const auto& c : got)
+                    if (!(c.area < *gbest)) want.push_back(canon({c.Z, {c.th.quadrant(), c.th.t}}));
+                for (const auto& c : H.run(nullptr, &*gbest))
+                    if (!(c.area < *gbest)) have.push_back(canon({c.Z, {c.th.quadrant(), c.th.t}}));
+                for (auto* v : {&want, &have}) {
+                    std::sort(v->begin(), v->end(), key_less);
+                    v->erase(std::unique(v->begin(), v->end(), [](const Key& x, const Key& y) { return !key_less(x, y) && !key_less(y, x); }),
+                             v->end());
+                }
+                bool same = want.size() == have.size();
+                for (size_t i = 0; same && i < want.size(); ++i) same = !key_less(want[i], have[i]) && !key_less(have[i], want[i]);
+                check(same, name + ": the pruned run (floor at the best area) loses or adds a best candidate");
+                check(H.stats().pruned_diagonal == F.stats().diagonal_skips && H.stats().diagonal_skips == 0,
+                      name + ": staged diagonal rejections should be counted in pruned_diagonal, not re-skipped in evaluate()");
+                staged_diagonal += H.stats().pruned_diagonal;
+                staged_pruned += H.stats().pruned_diagonal + H.stats().pruned_distance + H.stats().pruned_triangle +
+                                 H.stats().pruned_charts;
+                staged_total += H.stats().ds;
+            }
+        }
+    }
+    // Issue #52: touching diagonal-sum intervals are kept; strictly disjoint ones are rejected in
+    // staging as Bounded::Diagonal (separate from distance pruning) and carried on Bounded.
+    {
+        const prs_test::Ring hex{{0, 0}, {2, 0}, {5, 2}, {4, 5}, {1, 5}, {-1, 2}};
+        const prs::RayShooter R(hex);
+        const choi::TypeF F(R);
+        const choi::FDS touch{0, 2, 5, 1, choi::FDS::Fixed};     // y ranges [0, 2] and [2, 7] touch at 2
+        const choi::FDS disjoint{0, 2, 3, 5, choi::FDS::Fixed};  // y ranges [0, 2] and [7, 10] are disjoint
+        check(!F.diagonal_sums_disjoint(touch), "issue #52: touching diagonal-sum intervals were rejected");
+        check(F.diagonal_sums_disjoint(disjoint), "issue #52: disjoint diagonal-sum intervals were not rejected");
+        choi::TypeF::BoundCache cache;
+        const choi::FieldValue pos_floor(1);
+        choi::TypeF::Bounded bt{choi::Rational(0), touch, {}, choi::TypeF::Bounded::Kept, false};
+        F.stage_bounds(bt, pos_floor, cache);
+        check(!bt.diagonal_disjoint && bt.dropped != choi::TypeF::Bounded::Diagonal,
+              "issue #52: touching F2 set was marked diagonally disjoint in staging");
+        choi::TypeF::Bounded bd{choi::Rational(0), disjoint, {}, choi::TypeF::Bounded::Kept, false};
+        F.stage_bounds(bd, pos_floor, cache);
+        check(bd.diagonal_disjoint && bd.dropped == choi::TypeF::Bounded::Diagonal && bd.bound == 0,
+              "issue #52: disjoint F2 set was not dropped as Bounded::Diagonal in staging");
+    }
+    // Issue #50: dedicated general-position fixture with chart-boundary (t = 0) and coincident
+    // events (parallel horizontal/vertical and oblique vertex pairs plus a reflex notch).
+    {
+        const prs_test::Ring chart_coinc{{0, 0}, {10, 0}, {12, 2}, {12, 5}, {9, 6}, {5, 4}, {1, 6}, {-2, 4}, {-2, 1}};
+        const prs::RayShooter R(chart_coinc);
+        check(!choi::collinear_triple(R.polygon()).has_value(), "chart-boundary/coincident fixture: not in general position");
+        choi::TypeF F(R);
+        choi::TypeF::GenerationTrace trace_opt;
+        F.set_generation_trace(&trace_opt);
+        const auto got = F.run();
+        const long boundary_before = trace_chart_boundary_events;
+        const long coincident_before = trace_coincident_events;
+        compare_with_reference(R, "chart-boundary/coincident fixture", F, got, std::move(trace_opt));
+        check(trace_chart_boundary_events > boundary_before,
+              "issue #50: chart-boundary fixture produced no t = 0 events");
+        check(trace_coincident_events > coincident_before,
+              "issue #50: coincident fixture produced no coincident events");
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "polygons " << polygons << ": brute force " << ds << " DSs (" << feasible_ds << " feasible somewhere), "
@@ -402,6 +547,13 @@ int main(int argc, char** argv) {
     std::cout << "feasibility in run(): " << fchecks << " checks, " << fshots << " shots, " << ffaces
               << " triangles crossed (" << (fshots ? double(ffaces) / double(fshots) : 0.0) << " per shot, at most " << fmax
               << "); cross-checked against the scan at " << all_checks << " checks, " << disagreements << " disagreements\n";
+    std::cout << "F2 DSs skipped by their diagonal sums (issue #52): " << diagonal_skips << " in evaluate(), "
+              << staged_diagonal << " in staging\n";
+    std::cout << "staged bounds (issue #49): " << staged_pruned << " of " << staged_total
+              << " DSs dropped before the sort with the floor at the best area\n";
+    std::cout << "generation (issue #50): " << shots_opt_compared << " vertex and foot ray shots, against " << shots_reference
+              << " for the reference generator (" << trace_chart_boundary_events << " chart-boundary, "
+              << trace_coincident_events << " coincident events compared)\n";
     std::cout << "test_type_f: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
