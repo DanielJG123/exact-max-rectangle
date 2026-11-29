@@ -2029,6 +2029,14 @@ unchanged right and bottom contacts give a BR outward rate of `-1077/400`.
 This construction tests recovery beyond the two specific C3 and C2 contact
 choices above.
 
+The slope-3 variant still returns the exact target, now from Type D. No
+direct C candidate matches that rectangle in either pass. A plausible D2
+continuation at the original top keeps the top and bottom contacts and
+moves both lateral sides to the top ray feet. For positive `t`, the TL
+foot has `L' = H-u.x/3 = 1797/400`, inward relative to the B2
+`L' = 123/40`. This removes the remaining TL obstruction. The probe
+checks the public Type D winner. Its exact D subtype was not traced.
+
 A tempting construction puts polygon vertices at both TL and TR, with
 their wedges cutting both sides of the angle. The resulting ring lies
 outside general position: its original top side contact and the two
@@ -2042,8 +2050,16 @@ revision `6f3314ac`:
 
 ```text
 cmake --build build --target experiment_singletons -j1
-experiment_singletons --structural 0
+experiment_singletons --structural 5
 ```
+
+The experiment passed on both sets below. Every singleton occurs at a
+step change, and neither direct B2 mode reports it.
+
+| Inputs | B2 supports on either side | Exact target recovered by C | Public winner D at exact target | Public area below target or disagreement |
+| --- | ---: | ---: | ---: | ---: |
+| Axis-aligned target, 6 cases | 0 | 5 | 1 | 0 |
+| Rotated target, 6 cases | 0 | 5 | 1 | 0 |
 
 A positive variation count also perturbs the overhangs at TR and adds exact
 corner contacts at TL and BR. Each reported B2 case is checked by the reference at
