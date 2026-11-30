@@ -235,6 +235,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Align MACOSX_DEPLOYMENT_TARGET with runner Homebrew bottles (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
+          echo "CIBW_ENVIRONMENT_MACOS=MACOSX_DEPLOYMENT_TARGET=${MACOS_MAJOR}.0 CMAKE_PREFIX_PATH=/tmp/emr-prs:/opt/homebrew PRS_SOURCE_DIR=/nonexistent" >> "$GITHUB_ENV"
       - name: Install MSYS2 UCRT64 toolchain and dependencies (Windows)
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
@@ -242,6 +247,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            git
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -262,7 +268,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
             -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$SYS_PREFIX"
           cmake --install "$TMP_WIN/prs-build" --prefix "$TMP_WIN/prs-install"
-          echo "CIBW_ENVIRONMENT_WINDOWS=PATH=C:/msys64/ucrt64/bin;\$PATH CC=C:/msys64/ucrt64/bin/gcc.exe CXX=C:/msys64/ucrt64/bin/g++.exe CMAKE_GENERATOR=Ninja CMAKE_PREFIX_PATH=${TMP_WIN}/prs-install;${SYS_PREFIX} CMAKE_ARGS=-DPRS_SOURCE_DIR=/nonexistent" >> "$GITHUB_ENV"
+          echo "CIBW_ENVIRONMENT_WINDOWS=PATH=\"${SYS_PREFIX}/bin;\$PATH\" CC=\"${SYS_PREFIX}/bin/gcc.exe\" CXX=\"${SYS_PREFIX}/bin/g++.exe\" CMAKE_GENERATOR=Ninja CMAKE_PREFIX_PATH=\"${TMP_WIN}/prs-install;${SYS_PREFIX}\" CMAKE_ARGS=\"-DPRS_SOURCE_DIR=/nonexistent\"" >> "$GITHUB_ENV"
+          echo "CIBW_REPAIR_WHEEL_COMMAND_WINDOWS=delvewheel repair --add-path \"${SYS_PREFIX}/bin\" -w {dest_dir} {wheel}" >> "$GITHUB_ENV"
       - name: Build and test wheels with cibuildwheel
         uses: pypa/cibuildwheel@v2.23.3
         env:
