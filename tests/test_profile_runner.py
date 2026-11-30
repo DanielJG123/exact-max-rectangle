@@ -53,8 +53,8 @@ if check_mode:
     if name == "case-timeout":
         time.sleep(2.5)
         sys.exit(0)
-    if name == "case-collinear":
-        print(f"{name},8,,error" + ("," * 28) + "choi: vertices 0  3 and 5 are collinear; the solver requires general position (no three collinear vertices)")
+    if name == "case-straight":
+        print(f"{name},5,,error" + ("," * 28) + "prs: degenerate input: vertex 1 is collinear with its neighbours")
         sys.exit(0)
     if name == "case-empty-err":
         print(f"{name},8,,error" + ("," * 28))
