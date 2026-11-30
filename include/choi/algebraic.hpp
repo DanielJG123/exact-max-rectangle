@@ -308,9 +308,22 @@ class RealRoot {
         } else {
             // Squarefree decomposition + Sturm root-count filtering so factors with no
             // real (or no positive real) roots skip qqbar complex root isolation entirely.
-            fmpz_poly_t sqf;
+            // Portable squarefree part: sqf = z / gcd(z, z') (fmpz_poly_squarefree_part
+            // requires FLINT >= 3.1, while Ubuntu 24.04 ships FLINT 3.0.1).
+            fmpz_poly_t sqf, zp, g;
             fmpz_poly_init(sqf);
-            fmpz_poly_squarefree_part(sqf, z);
+            fmpz_poly_init(zp);
+            fmpz_poly_init(g);
+            fmpz_poly_derivative(zp, z);
+            fmpz_poly_gcd(g, z, zp);
+            if (fmpz_poly_degree(g) == 0) {
+                fmpz_poly_set(sqf, z);
+            } else {
+                fmpz_poly_divexact(sqf, z, g);
+                fmpz_poly_primitive_part(sqf, sqf);
+            }
+            fmpz_poly_clear(g);
+            fmpz_poly_clear(zp);
             if (fmpz_sgn(fmpz_poly_lead(sqf)) < 0) fmpz_poly_neg(sqf, sqf);
             bool has_zero = false;
             if (fmpz_poly_length(sqf) > 0 && fmpz_is_zero(sqf->coeffs + 0)) {
