@@ -234,63 +234,69 @@ inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_
                     return c;
                 });
         }
-        const Timer tf(seconds, "F");
-        TypeF f(R);
-        for (const auto& m : f.run())
-            best.offer("F", m.area, [&] {
-                const auto r = f.rect(m.Z, m.th.quadrant());
-                return corners(m.th, {value_at(r.L, m.th.t), value_at(r.B, m.th.t), value_at(r.R, m.th.t), value_at(r.T, m.th.t)},
-                               false);
-            });
-    }
-    std::optional<Timer> setup(std::in_place, seconds, "setup");
-    const Mirror Mi(P);
-    setup.reset();
-    for (const prs::SimplePolygon* Q : {&P, &Mi.polygon()}) {
-        const bool mirror = Q != &P;
-        setup.emplace(seconds, "setup");
-        const EventMap M(*Q, 1, has_collinear);
-        setup.reset();
-        for (int u = 0; u < Q->size(); ++u) {
-            if (!Q->is_reflex(u) || !DoubleStaircase::tangent_range(*Q, u)) continue;
-            auto offer_all = [&](const std::string& type, const auto& maxima) {
-                for (const auto& m : maxima)
-                    best.offer(type, m.area, [&] { return corners(m.th, m.box, mirror); },
-                               [&] { return containment_detail::box_in_polygon(*Q, m.th, m.box); });
-            };
-            // Each solver in its own scope, timed. (Named objects: a range-for over a
-            // temporary's maxima() would dangle.)
-            if (!mirror) {
-                {
-                    const Timer t(seconds, "B1");
-                    const TypeB1 b1(M, u);
-                    offer_all("B1", b1.maxima());
+        {
+            const Timer tf(seconds, "F");
+            TypeF f(R);
+            for (const auto& m : f.run())
+                best.offer("F", m.area, [&] {
+                    const auto r = f.rect(m.Z, m.th.quadrant());
+                    return corners(m.th, {value_at(r.L, m.th.t), value_at(r.B, m.th.t), value_at(r.R, m.th.t), value_at(r.T, m.th.t)},
+                                   false);
+                });
+        }
+        // Convex polygons have zero reflex vertices, so Types B1-E have no top-vertex tasks;
+        // skip Mirror and both EventMap constructions entirely.
+        if (!P.strictly_convex()) {
+            setup.emplace(seconds, "setup");
+            const Mirror Mi(P);
+            setup.reset();
+            for (const prs::SimplePolygon* Q : {&P, &Mi.polygon()}) {
+                const bool mirror = Q != &P;
+                setup.emplace(seconds, "setup");
+                const EventMap M(*Q, 1, has_collinear, mirror ? nullptr : &R);
+                setup.reset();
+                for (int u = 0; u < Q->size(); ++u) {
+                    if (!Q->is_reflex(u) || !DoubleStaircase::tangent_range(*Q, u)) continue;
+                    auto offer_all = [&](const std::string& type, const auto& maxima) {
+                        for (const auto& m : maxima)
+                            best.offer(type, m.area, [&] { return corners(m.th, m.box, mirror); },
+                                       [&] { return containment_detail::box_in_polygon(*Q, m.th, m.box); });
+                    };
+                    // Each solver in its own scope, timed. (Named objects: a range-for over a
+                    // temporary's maxima() would dangle.)
+                    if (!mirror) {
+                        {
+                            const Timer t(seconds, "B1");
+                            const TypeB1 b1(M, u);
+                            offer_all("B1", b1.maxima());
+                        }
+                        {
+                            const Timer t(seconds, "D");
+                            const TypeD d(M, u);
+                            offer_all("D", d.maxima());
+                        }
+                        {
+                            const Timer t(seconds, "E");
+                            const TypeE e(M, u);
+                            offer_all("E", e.maxima());
+                        }
+                    }
+                    {
+                        const Timer t(seconds, "B2");
+                        const TypeB2 b2(M, u);
+                        offer_all("B2", b2.maxima());
+                    }
+                    {
+                        const Timer t(seconds, "B3");
+                        const TypeB3 b3(M, u);
+                        offer_all("B3", b3.maxima());
+                    }
+                    {
+                        const Timer t(seconds, "C");
+                        const TypeC c(M, u);
+                        offer_all("C", c.maxima());
+                    }
                 }
-                {
-                    const Timer t(seconds, "D");
-                    const TypeD d(M, u);
-                    offer_all("D", d.maxima());
-                }
-                {
-                    const Timer t(seconds, "E");
-                    const TypeE e(M, u);
-                    offer_all("E", e.maxima());
-                }
-            }
-            {
-                const Timer t(seconds, "B2");
-                const TypeB2 b2(M, u);
-                offer_all("B2", b2.maxima());
-            }
-            {
-                const Timer t(seconds, "B3");
-                const TypeB3 b3(M, u);
-                offer_all("B3", b3.maxima());
-            }
-            {
-                const Timer t(seconds, "C");
-                const TypeC c(M, u);
-                offer_all("C", c.maxima());
             }
         }
     }
@@ -373,7 +379,22 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     Incumbent incumbent;
     prs::Options opt;
     opt.check_simple = false;
-    const prs::RayShooter R(P.vertices(), opt);
+    const bool convex = P.strictly_convex();
+    // Skip Mirror and EventMap construction on strictly convex polygons (zero reflex vertices).
+    // On non-convex polygons with threads > 1, build the RayShooters for P and Mirror(P) in
+    // parallel, and reuse both inside EventMap so P's RayShooter is never built twice.
+    std::optional<Mirror> Mi;
+    std::optional<prs::RayShooter> R_opt, R_mirror_opt;
+    if (convex) {
+        R_opt.emplace(P.vertices(), opt);
+    } else {
+        Mi.emplace(P);
+        parallel_for(2, threads, [&](size_t idx, int) {
+            if (idx == 0) R_opt.emplace(P.vertices(), opt);
+            else R_mirror_opt.emplace(Mi->polygon().vertices(), opt);
+        });
+    }
+    const prs::RayShooter& R = *R_opt;
     std::vector<Found> found_a;
     {
         const auto A = type_a(R);
@@ -384,11 +405,12 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             incumbent.offer(found_a.back().area);
         }
     }
-    // The event maps of P and of its mirror image, each built on all threads.
-    const Mirror Mi(P);
-    const prs::SimplePolygon* passes[2] = {&P, &Mi.polygon()};
+    const prs::SimplePolygon* passes[2] = {&P, convex ? nullptr : &Mi->polygon()};
     std::optional<EventMap> maps[2];
-    for (int i = 0; i < 2; ++i) maps[i].emplace(*passes[i], threads, has_collinear);
+    if (!convex) {
+        maps[0].emplace(*passes[0], threads, has_collinear, &R);
+        maps[1].emplace(*passes[1], threads, has_collinear, &*R_mirror_opt);
+    }
     const double setup_s = since(t_setup);
     const auto t_tasks = Clock::now();
     // Tasks, in the serial order: per pass and top vertex u, B1, B2, C, D and E (B1, D and E on
@@ -399,12 +421,14 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         Kind kind;
     };
     std::vector<Task> tasks;
-    for (int pass = 0; pass < 2; ++pass) {
-        const prs::SimplePolygon& Q = *passes[pass];
-        for (int u = 0; u < Q.size(); ++u) {
-            if (!Q.is_reflex(u) || !DoubleStaircase::tangent_range(Q, u)) continue;
-            tasks.push_back({pass, u, Kind::Shared});
-            tasks.push_back({pass, u, Kind::B3});
+    if (!convex) {
+        for (int pass = 0; pass < 2; ++pass) {
+            const prs::SimplePolygon& Q = *passes[pass];
+            for (int u = 0; u < Q.size(); ++u) {
+                if (!Q.is_reflex(u) || !DoubleStaircase::tangent_range(Q, u)) continue;
+                tasks.push_back({pass, u, Kind::Shared});
+                tasks.push_back({pass, u, Kind::B3});
+            }
         }
     }
     struct View {  // a worker's copy of the running best, published as its area floor
