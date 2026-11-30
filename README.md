@@ -123,16 +123,43 @@ and an L-shaped floor plan against an installed package.
 
 ## Installing the C++ package
 
-The versioned `exact-max-rectangle-<version>.tar.gz` archive is a relocatable CMake
-package for a C++17 compiler on Linux, macOS, or Windows (MSYS2 MinGW-w64). Install
-FLINT 3, MPFR, and GMP with GMPXX for your compiler, and extract the
-[ray-shooting CMake package](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)
-at version 0.2.0 or a compatible 0.2.x version (its package accepts the same minor version only). CMake resolves these dependencies
-and thread support on the consumer's machine.
+Versioned `exact-max-rectangle-<version>.tar.gz` archives are published on
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) as
+architecture-independent, relocatable CMake packages for C++17 consumers.
 
-Add both extracted prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard
-dependency prefix such as `C:/msys64/mingw64`. The two archives may also be installed
-into a single prefix. A minimal consumer `CMakeLists.txt` is:
+### Supported platforms & system dependencies
+
+| Platform | Toolchain | System dependencies |
+| --- | --- | --- |
+| **Linux** (Ubuntu / Debian) | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev` |
+| **macOS** (Apple Silicon / Intel) | Apple Clang (C++17), CMake ≥ 3.18 | `brew install gmp mpfr flint` |
+| **Windows** (MSYS2 UCRT64 / MinGW64) | MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-mpfr mingw-w64-ucrt-x86_64-flint` |
+
+You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, matching the
+pinned `v0.2.0` release of
+[pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)).
+Extract a release archive or install it to a prefix from the `v0.2.0` tag:
+
+```sh
+git clone --branch v0.2.0 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
+cmake -S prs-src -B prs-build -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
+cmake --install prs-build --prefix /path/to/prs-install
+```
+
+### Downloading and consuming a release
+
+Download `exact-max-rectangle-0.1.0.tar.gz` and `SHA256SUMS.txt` from the
+[v0.1.0 release](https://github.com/DanielJG123/exact-max-rectangle/releases/tag/v0.1.0),
+verify the checksum, and extract:
+
+```sh
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf exact-max-rectangle-0.1.0.tar.gz
+```
+
+Add both prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard dependency prefix
+(such as `$(brew --prefix)` on macOS or `C:/msys64/ucrt64` on Windows MSYS2). Both
+packages may also be installed into a single prefix. A minimal consumer `CMakeLists.txt` is:
 
 ```cmake
 cmake_minimum_required(VERSION 3.18)
@@ -146,7 +173,7 @@ Use [`tests/package_consumer/main.cpp`](tests/package_consumer/main.cpp) as
 `main.cpp`. It calls `choi::largest_rectangle` and checks that the area is exactly 12.
 
 ```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-0.1.0;/path/to/pedestrian-ray-shooting-0.2.0"
+cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-0.1.0;/path/to/prs-install"
 cmake --build build
 ```
 
@@ -154,6 +181,55 @@ To install the package from a source checkout, configure with
 `-DCHOI_BUILD_TESTS=OFF` and run `cmake --install build --prefix /path/to/install`.
 To produce the release archive from that configuration, run
 `cpack --config build/CPackConfig.cmake -B dist`.
+
+## Python package
+
+Install from PyPI (or a GitHub Release wheel / source distribution):
+
+```sh
+pip install exact-max-rectangle
+```
+
+Prebuilt wheels bundle FLINT 3, MPFR, and GMP dynamically, so no C++ toolchain or math
+library installation is required. On platforms without a prebuilt wheel, `pip` builds the
+source distribution against system FLINT 3, MPFR, GMP/GMPXX, and a C++17 compiler.
+
+### Example
+
+```python
+from fractions import Fraction
+import exact_max_rectangle as emr
+
+r = emr.largest_rectangle([(0, 0), (4, 0), (4, 3), (1, 3)])  # vertices in boundary order
+r.type       # "A", "B1", ..., "F"
+r.area       # float approximation (9.0)
+r.corners    # four (x, y) float pairs, counterclockwise
+r.angle      # direction of the first side, radians in [0, pi/2)
+
+# Exact algebraic values (never silently rounded):
+r.exact.area                     # ExactNumber backed by FLINT qqbar
+r.exact.area.minimal_polynomial  # primitive integer coefficients (c_0, ..., c_d), c_d > 0
+r.exact.area.isolating_interval(bits=64)  # exact (Fraction, Fraction) isolating bounds
+r.exact.area.decimal(digits=50)  # decimal string to arbitrary precision
+r.exact.corners                  # four (ExactNumber, ExactNumber) pairs, counterclockwise
+
+emr.largest_rectangles(poly)            # every tied largest rectangle, in canonical order
+emr.largest_by_type(poly)               # largest rectangle of each type present
+emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL released)
+```
+
+- **Exactness of `float` inputs:** coordinates may be `int`, `fractions.Fraction`,
+  `decimal.Decimal`, or `float`. Every finite IEEE-754 `float` is converted **exactly** to
+  its dyadic rational (`Fraction(x)`), with zero rounding. For decimal values such as `0.1`,
+  pass `Fraction(1, 10)` or `Decimal("0.1")` if you mean the exact tenth rather than the
+  binary float `3602879701896397 / 2**55`.
+- **Orientation & errors:** both counterclockwise and clockwise simple polygons are accepted
+  (clockwise rings are normalized automatically). Invalid inputs (non-simple polygons,
+  general-position violations, non-finite coordinates) raise `ValueError` with the C++
+  library's diagnostic message.
+- **LGPL notice:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR, and GMP
+  (LGPL-3.0-or-later). License notices and relinking instructions are shipped inside every
+  wheel in `exact_max_rectangle/licenses/THIRD_PARTY_LICENSES.md`.
 
 ### Releasing
 

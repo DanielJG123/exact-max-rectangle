@@ -13,8 +13,12 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'tools/release_helper.py'
+      - 'tools/python/**'
       - 'CMakeLists.txt'
       - 'CITATION.cff'
+      - 'pyproject.toml'
+      - 'python/**'
+      - 'tests/python/**'
       - 'tests/package_consumer/**'
       - 'examples/largest_rectangle/**'
   workflow_dispatch:
@@ -200,6 +204,10 @@ jobs:
           python -m venv "$RUNNER_TEMP/sdist-venv"
           "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install --upgrade pip pytest
           CMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-install" \
+          CMAKE_ARGS="-DPRS_SOURCE_DIR=/nonexistent" \
+            "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install --no-build-isolation --no-deps dist/*.tar.gz || \
+          CMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-install" \
+          CMAKE_ARGS="-DPRS_SOURCE_DIR=/nonexistent" \
             "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install dist/*.tar.gz
           "$RUNNER_TEMP/sdist-venv/bin/python" -c "import exact_max_rectangle"
           if [ -d tests/python ]; then
@@ -227,6 +235,34 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install MSYS2 UCRT64 toolchain and dependencies (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gmp
+            mingw-w64-ucrt-x86_64-mpfr
+            mingw-w64-ucrt-x86_64-flint
+      - name: Install pinned pedestrian-ray-shooting (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
+        run: |
+          SYS_PREFIX="$(cygpath -m "$MINGW_PREFIX")"
+          TMP_WIN="$(cygpath -m "$RUNNER_TEMP")"
+          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$TMP_WIN/prs-src"
+          git -C "$TMP_WIN/prs-src" checkout "$PRS_GIT_TAG"
+          cmake -S "$TMP_WIN/prs-src" -B "$TMP_WIN/prs-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
+            -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$SYS_PREFIX"
+          cmake --install "$TMP_WIN/prs-build" --prefix "$TMP_WIN/prs-install"
+          echo "CIBW_ENVIRONMENT_WINDOWS=PATH=C:/msys64/ucrt64/bin;\$PATH CC=C:/msys64/ucrt64/bin/gcc.exe CXX=C:/msys64/ucrt64/bin/g++.exe CMAKE_GENERATOR=Ninja CMAKE_PREFIX_PATH=${TMP_WIN}/prs-install;${SYS_PREFIX} CMAKE_ARGS=-DPRS_SOURCE_DIR=/nonexistent" >> "$GITHUB_ENV"
       - name: Build and test wheels with cibuildwheel
         uses: pypa/cibuildwheel@v2.23.3
         env:
