@@ -381,6 +381,32 @@ int main(int argc, char** argv) {
         bool same = ka.size() == kb.size();
         for (size_t i = 0; same && i < ka.size(); ++i) same = !key_less(ka[i], kb[i]) && !key_less(kb[i], ka[i]);
         check(same, name + ": the candidates differ from the reference generator's");
+        // Issue #101: parallel generate() (4 threads) matches the 1-thread and reference traces and candidates.
+        choi::TypeF Par(R);
+        choi::TypeF::GenerationTrace trace_par;
+        Par.set_generation_trace(&trace_par);
+        std::vector<choi::FCandidate> par;
+        try {
+            par = Par.run(nullptr, nullptr, 4);
+        } catch (const std::exception& e) {
+            check(false, name + " (4-thread generation): " + e.what());
+        }
+        const auto& p = Par.stats();
+        check(p.ds == a.ds && p.case1_candidates == a.case1_candidates && p.case1_events == a.case1_events &&
+                  p.case2_candidates == a.case2_candidates && p.case2_events == a.case2_events,
+              name + ": 4-thread generator DSs or event counts differ from 1-thread");
+        sort_trace(trace_par);
+        check(trace_par.ds == trace_opt.ds, name + ": 4-thread generated DS identities differ from 1-thread");
+        check(trace_par.case1_events == trace_opt.case1_events,
+              name + ": 4-thread case (1) event keys differ from 1-thread");
+        check(trace_par.case2_candidates == trace_opt.case2_candidates,
+              name + ": 4-thread case (2) candidate keys differ from 1-thread");
+        check(trace_par.case2_events == trace_opt.case2_events,
+              name + ": 4-thread case (2) event keys differ from 1-thread");
+        const auto kp = keys(par);
+        bool same_par = kp.size() == ka.size();
+        for (size_t i = 0; same_par && i < kp.size(); ++i) same_par = !key_less(kp[i], ka[i]) && !key_less(ka[i], kp[i]);
+        check(same_par, name + ": 4-thread candidates differ from 1-thread");
         shots_opt_compared += a.shots;
         shots_reference += b.shots;
     };
@@ -538,6 +564,27 @@ int main(int argc, char** argv) {
               "issue #50: chart-boundary fixture produced no t = 0 events");
         check(trace_coincident_events > coincident_before,
               "issue #50: coincident fixture produced no coincident events");
+    }
+    // Issue #101: exercise strictly-convex binary-search ray shooting (against RayShooter in
+    // the reference generator) and 4-thread parallel TypeF::run() on strictly convex polygons.
+    {
+        const std::vector<std::pair<std::string, prs_test::Ring>> convex_cases{
+            {"review 4 octagon (convex)", octagon},
+            {"convex(8, 501)", prs_test::convex(8, 501)},
+            {"convex(10, 502)", prs_test::convex(10, 502)},
+            {"convex(12, 503)", prs_test::convex(12, 503)},
+        };
+        for (const auto& [cname, cring] : convex_cases) {
+            const prs::RayShooter R(cring);
+            check(R.polygon().strictly_convex(), cname + ": expected strictly convex polygon");
+            choi::TypeF F(R);
+            F.set_cross_check(true);
+            choi::TypeF::GenerationTrace trace_opt;
+            F.set_generation_trace(&trace_opt);
+            const auto got = F.run();
+            check(F.stats().scan_disagreements == 0, cname + ": feasibility scan disagreements");
+            compare_with_reference(R, cname, F, got, std::move(trace_opt));
+        }
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "polygons " << polygons << ": brute force " << ds << " DSs (" << feasible_ds << " feasible somewhere), "

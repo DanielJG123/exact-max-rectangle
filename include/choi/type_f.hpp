@@ -574,7 +574,7 @@ class TypeF {
     // or -1 if the ray leaves P at once.
     int shoot_vertex(int u, int q, const Rational& t, Dir d) const {
         ++st().shots;
-        if (convex_ && d == Dir::MinusX) {
+        if (convex_ && !reference_generation_ && d == Dir::MinusX) {
             const int hit = convex_shoot_vertex_minus_x(u, q, t);
             if (hit != -2) return hit;
         }
@@ -603,7 +603,7 @@ class TypeF {
     // Downward ray from a known point on stored edge e (no point location).
     int shoot_down_from_edge(int e, const Rational& e1x, const Rational& e2x, const Rational& X, const Rational& Y, int q,
                              const Rational& t) const {
-        if (convex_) {
+        if (convex_ && !reference_generation_) {
             ++st().shots;
             const int hit = convex_shoot_edge_minus_y(e, e1x, e2x, X, q, t);
             if (hit != -2) return hit;
