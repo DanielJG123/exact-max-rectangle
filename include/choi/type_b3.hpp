@@ -38,6 +38,8 @@
 #include "prs/field_ray_shooter.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -58,13 +60,149 @@ class TypeB3 {
         const auto I = DoubleStaircase::tangent_range(P_, u);
         if (!I) throw std::invalid_argument("choi: empty tangent interval");
         I_ = *I;
+        init_bounds();
         top_ends_ = alignments(u, true);
         for (int v = 0; v < P_.size(); ++v) {
             if (v == u || !P_.is_reflex(v) || !M.sees_vertex(u, v)) continue;
-            const auto right_ends = alignments(v, false);
-            const auto corners = corner_events(v);
-            for (int e = 0; e < P_.size(); ++e) run_pair(e, v, right_ends, corners);
+            run_for_v(v);
         }
+        finish(sweep_stats);
+    }
+    const std::vector<LocalMaxB3>& maxima() const { return out_; }
+    const Stats& stats() const { return *stats_; }
+
+   private:
+    enum class Shape { Mid, EndA, EndB };
+
+    struct Sides {
+        Frac L, B, R, T;
+    };
+    struct ChartData {
+        Frac s, s1;
+        std::array<Sides, 3> sides;
+        std::array<Frac, 3> A;
+        std::array<Poly, 3> g;
+        bool has_g = false;
+    };
+    struct VecBound {
+        double d2_ub = 0;   // upper bound on dx^2 + dy^2
+        double x2_ub = 0;   // upper bound on dx^2
+        double y2_ub = 0;   // upper bound on dy^2
+        int prod_sgn = 0;   // sign of dx * dy (exact)
+    };
+    static int chart(int q) { return ((q % 4) + 4) % 4; }
+    Charts H() const { return Charts{P_}; }
+
+    static double lower_sq_double(const RealRoot& r) {
+        arb_t x, sq;
+        arb_init(x);
+        arb_init(sq);
+        r.enclosure(x, 64);
+        arb_sqr(sq, x, 64);
+        arf_t lb;
+        arf_init(lb);
+        arb_get_lbound_arf(lb, sq, 64);
+        const double d = arf_get_d(lb, ARF_RND_DOWN);
+        arf_clear(lb);
+        arb_clear(sq);
+        arb_clear(x);
+        return d;
+    }
+
+    static VecBound vec_bound(const prs::Point& from, const prs::Point& to) {
+        const Rational dx = to.x - from.x, dy = to.y - from.y;
+        VecBound b;
+        b.prod_sgn = sgn(dx) * sgn(dy);
+        fmpq_t fq;
+        fmpq_init(fq);
+        arb_t ax, ay, ax2, ay2, ad2;
+        arb_init(ax);
+        arb_init(ay);
+        arb_init(ax2);
+        arb_init(ay2);
+        arb_init(ad2);
+        arf_t ub;
+        arf_init(ub);
+        detail::to_fmpq(fq, dx);
+        arb_set_fmpq(ax, fq, 64);
+        detail::to_fmpq(fq, dy);
+        arb_set_fmpq(ay, fq, 64);
+        arb_sqr(ax2, ax, 64);
+        arb_sqr(ay2, ay, 64);
+        arb_add(ad2, ax2, ay2, 64);
+        arb_get_ubound_arf(ub, ax2, 64);
+        b.x2_ub = arf_get_d(ub, ARF_RND_UP);
+        arb_get_ubound_arf(ub, ay2, 64);
+        b.y2_ub = arf_get_d(ub, ARF_RND_UP);
+        arb_get_ubound_arf(ub, ad2, 64);
+        b.d2_ub = arf_get_d(ub, ARF_RND_UP);
+        arf_clear(ub);
+        arb_clear(ax);
+        arb_clear(ay);
+        arb_clear(ax2);
+        arb_clear(ay2);
+        arb_clear(ad2);
+        fmpq_clear(fq);
+        return b;
+    }
+
+    // Rigorous upper bound on max_{phi in [0, pi/2]} ((to - from) . axis)^2 in chart c.
+    // local_lin rotates (dx, dy) clockwise c times: even c preserves (x^2, y^2) and sign(dx*dy);
+    // odd c swaps (x^2, y^2) and negates sign(dx*dy).
+    static double chart_proj_x_sq_ub(const VecBound& b, int c) {
+        const int ps = (c & 1) ? -b.prod_sgn : b.prod_sgn;
+        if (ps > 0) return b.d2_ub;
+        return std::max(b.x2_ub, b.y2_ub);
+    }
+    static double chart_proj_y_sq_ub(const VecBound& b, int c) {
+        const int ps = (c & 1) ? -b.prod_sgn : b.prod_sgn;
+        if (ps < 0) return b.d2_ub;
+        return std::max(b.x2_ub, b.y2_ub);
+    }
+    static double mul_up(double a, double b) {
+        const double p = a * b;
+        if (!std::isfinite(p)) return p;
+        return std::nextafter(p, std::numeric_limits<double>::infinity());
+    }
+
+    void init_bounds() {
+        const RealRoot* floor = area_floor();
+        if (!floor) return;
+        floor_lb_ = lower_double(*floor);
+        floor_sq_lb_ = lower_sq_double(*floor);
+        has_floor_bound_ = std::isfinite(floor_sq_lb_) && floor_sq_lb_ > 0.0;
+        if (!has_floor_bound_) return;
+        const int n = P_.size();
+        u_bounds_.resize(static_cast<size_t>(n));
+        const prs::Point& U = P_.vertex(u_);
+        for (int i = 0; i < n; ++i) u_bounds_[static_cast<size_t>(i)] = vec_bound(P_.vertex(i), U);
+    }
+
+    void run_for_v(int v) {
+        const auto right_ends = alignments(v, false);
+        const auto corners = corner_events(v);
+        std::vector<VecBound> v_bounds;
+        if (has_floor_bound_) {
+            const int n = P_.size();
+            v_bounds.resize(static_cast<size_t>(n));
+            const prs::Point& V = P_.vertex(v);
+            for (int i = 0; i < n; ++i) v_bounds[static_cast<size_t>(i)] = vec_bound(P_.vertex(i), V);
+        }
+        for (int e = 0; e < P_.size(); ++e) {
+            if (has_floor_bound_) {
+                const int e2 = P_.next(e);
+                const double u_d2 = std::max(u_bounds_[static_cast<size_t>(e)].d2_ub,
+                                             u_bounds_[static_cast<size_t>(e2)].d2_ub);
+                const double v_d2 = std::max(v_bounds[static_cast<size_t>(e)].d2_ub,
+                                             v_bounds[static_cast<size_t>(e2)].d2_ub);
+                const double prod_ub = mul_up(u_d2, v_d2);
+                if (std::isfinite(prod_ub) && prod_ub < floor_sq_lb_) continue;
+            }
+            run_pair(e, v, right_ends, corners, has_floor_bound_ ? &v_bounds : nullptr);
+        }
+    }
+
+    void finish(SweepStats* sweep_stats) {
         std::sort(out_.begin(), out_.end(), [](const LocalMaxB3& a, const LocalMaxB3& b) {
             return std::tie(a.edge, a.right, a.corner, a.th) < std::tie(b.edge, b.right, b.corner, b.th);
         });
@@ -79,17 +217,6 @@ class TypeB3 {
             sweep_stats->evaluations += static_cast<size_t>(stats_->checks);
         }
     }
-    const std::vector<LocalMaxB3>& maxima() const { return out_; }
-    const Stats& stats() const { return *stats_; }
-
-   private:
-    enum class Shape { Mid, EndA, EndB };
-
-    struct Sides {
-        Frac L, B, R, T;
-    };
-    static int chart(int q) { return ((q % 4) + 4) % 4; }
-    Charts H() const { return Charts{P_}; }
 
     // The midpoint of pq and its parameter s along e (0 at e's first endpoint, 1 at its second).
     std::pair<Sides, Frac> midpoint(int e, int v, int c) const {
@@ -104,20 +231,50 @@ class TypeB3 {
         const Frac s{num.N, num.D * (dX * dX + dY * dY)};
         return {r, reduced(s)};
     }
-    Sides sides(int e, int v, int c, Shape S) const {
-        auto [r, s] = midpoint(e, v, c);
-        if (S != Shape::Mid) {
-            const Charts h = H();
-            const int w = S == Shape::EndA ? e : P_.next(e);
-            r.L = h.X(w, c);
-            r.B = h.Y(w, c);
-        }
-        for (Frac* f : {&r.L, &r.B, &r.R, &r.T}) *f = reduced(*f);
-        return r;
-    }
     static Frac area(const Sides& r) {
         const Frac w = b_detail::frac_sub(r.R, r.L), h = b_detail::frac_sub(r.T, r.B);
         return reduced(Frac{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}});
+    }
+    // Area for EndA/EndB: L, B, R, T all have denominator 1 and degree <= 1, so w*h has rational
+    // linear factors and cannot share a nonconstant factor with the irreducible 1 + t^2.
+    static Frac area_linear(const Sides& r) {
+        const Poly w = trim(r.R.N - r.L.N), h = trim(r.T.N - r.B.N);
+        const Poly num = w * h;
+        if (num.empty()) return {Poly{}, Poly{Rational(1)}};
+        return {num, Poly{Rational(1), Rational(0), Rational(1)}};
+    }
+    ChartData build_chart(int e, int v, int c) const {
+        ChartData cd;
+        auto [mid_r, s] = midpoint(e, v, c);
+        // R and T have denominator 1 (linear polynomials); only L and B need reduction.
+        mid_r.L = reduced(mid_r.L);
+        mid_r.B = reduced(mid_r.B);
+        cd.s = std::move(s);
+        // Since gcd(s.N, s.D) = 1, gcd(s.N - s.D, s.D) = 1; no extra GCD needed.
+        Poly s1N = trim(cd.s.N - cd.s.D);
+        cd.s1 = s1N.empty() ? Frac{Poly{}, Poly{Rational(1)}} : Frac{std::move(s1N), cd.s.D};
+        const Charts h = H();
+        const Frac& R = mid_r.R;
+        const Frac& T = mid_r.T;
+        const int e2 = P_.next(e);
+        cd.sides[static_cast<int>(Shape::Mid)] = mid_r;
+        cd.sides[static_cast<int>(Shape::EndA)] = Sides{h.X(e, c), h.Y(e, c), R, T};
+        cd.sides[static_cast<int>(Shape::EndB)] = Sides{h.X(e2, c), h.Y(e2, c), R, T};
+        cd.A[static_cast<int>(Shape::Mid)] = area(cd.sides[static_cast<int>(Shape::Mid)]);
+        cd.A[static_cast<int>(Shape::EndA)] = area_linear(cd.sides[static_cast<int>(Shape::EndA)]);
+        cd.A[static_cast<int>(Shape::EndB)] = area_linear(cd.sides[static_cast<int>(Shape::EndB)]);
+        return cd;
+    }
+    const ChartData& get_chart(int e, int v, int c, std::array<std::optional<ChartData>, 4>& cache) const {
+        auto& slot = cache[static_cast<size_t>(c)];
+        if (!slot) slot = build_chart(e, v, c);
+        return *slot;
+    }
+    static void ensure_derivatives(ChartData& cd) {
+        if (cd.has_g) return;
+        for (int k = 0; k < 3; ++k)
+            cd.g[k] = trim(derivative(cd.A[k].N) * cd.A[k].D - cd.A[k].N * derivative(cd.A[k].D));
+        cd.has_g = true;
     }
     // Which piece is active, from the signs of s and s - 1.
     static Shape shape_of(int s_sign, int s1_sign) {
@@ -150,20 +307,18 @@ class TypeB3 {
 
     // Step 4 for the pair (e, v): ends where another vertex w reaches the top side (top) or the
     // right side (!top), at the alignment angle th.
-    void contact_end(int e, int v, const Angle& th, int w, bool top, const std::array<Poly, 3>& g) {
+    void contact_end(int e, int v, const Angle& th, int w, bool top, const ChartData& cd,
+                     std::array<std::optional<ChartData>, 4>& cache) {
         if (w == u_ || w == v) return;
         const int c = chart(th.q);
-        const Frac s = midpoint(e, v, c).second;
-        if (sign_at(s.D, th.t) == 0) return;
-        const Frac s1 = reduced(b_detail::frac_sub(s, frac(Poly{Rational(1)})));
-        const Shape before = shape_of(frac_sign_before(s, th.t), frac_sign_before(s1, th.t));
-        const Shape after = shape_of(sign_after(s, th.t), sign_after(s1, th.t));
-        const FieldValue sv = value_at(s, th.t);
-        const Sides r = sides(e, v, c, shape_of(sgn(sv), sgn(sv - FieldValue(1))));
+        if (sign_at(cd.s.D, th.t) == 0) return;
+        const FieldValue sv = value_at(cd.s, th.t);
+        const Shape S = shape_of(sgn(sv), sgn(sv - FieldValue(1)));
+        const Sides& r = cd.sides[static_cast<int>(S)];
         for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
             if (sign_at(f->D, th.t) == 0) return;
         const LocalLin W = local_lin(P_.vertex(w), c);
-        // w strictly inside the side.
+        // w strictly inside the side (checked before expensive one-sided sign queries).
         if (top) {
             const FieldValue wx = value_at(W.X, th.t);
             if (!(sgn(wx - value_at(r.L, th.t)) > 0 && sgn(value_at(r.R, th.t) - wx) > 0)) return;
@@ -171,15 +326,34 @@ class TypeB3 {
             const FieldValue wy = value_at(W.Y, th.t);
             if (!(sgn(wy - value_at(r.B, th.t)) > 0 && sgn(value_at(r.T, th.t) - wy) > 0)) return;
         }
+        // In pruned mode, drop before computing one-sided derivative signs if area is below floor.
+        if (const RealRoot* floor = area_floor()) {
+            const Frac& Ak = cd.A[static_cast<int>(S)];
+            if (sign_at(Ak.D, th.t) != 0 && value_at(Ak, th.t).below(*floor)) return;
+        }
         // The side where w is outside the rectangle: above the top line, right of the right
-        // side's line.
+        // side's line. out is linear and vanishes at th.t, so its one-sided signs follow from out[1].
         const LocalLin X = local_lin(P_.vertex(top ? u_ : v), c);
         const Poly out = top ? trim(W.Y - X.Y) : trim(W.X - X.X);
-        const bool feasible_after = sign_after(out, th.t) > 0, feasible_before = b_detail::sign_before(out, th.t) > 0;
+        bool feasible_after, feasible_before;
+        if (out.size() == 2) {
+            const int slope = sgn(out[1]);
+            feasible_after = slope > 0;
+            feasible_before = slope < 0;
+        } else {
+            feasible_after = sign_after(out, th.t) > 0;
+            feasible_before = b_detail::sign_before(out, th.t) > 0;
+        }
         bool report = false;
-        if (feasible_after && sign_after(g[static_cast<int>(after)], th.t) <= 0) report = true;
-        if (feasible_before && b_detail::sign_before(g[static_cast<int>(before)], th.t) >= 0) report = true;
-        if (report) check(e, v, th, true);
+        if (feasible_after) {
+            const Shape after = shape_of(sign_after(cd.s, th.t), sign_after(cd.s1, th.t));
+            if (sign_after(cd.g[static_cast<int>(after)], th.t) <= 0) report = true;
+        }
+        if (!report && feasible_before) {
+            const Shape before = shape_of(frac_sign_before(cd.s, th.t), frac_sign_before(cd.s1, th.t));
+            if (b_detail::sign_before(cd.g[static_cast<int>(before)], th.t) >= 0) report = true;
+        }
+        if (report) check(e, v, th, true, cache);
     }
 
     // The corner events of (u, v) in I (C(v, u) a half turn later), with whether the top-right
@@ -205,37 +379,49 @@ class TypeB3 {
         return out;
     }
 
-    void run_pair(int e, int v, const std::vector<std::pair<Angle, int>>& right_ends, const std::vector<CornerEvent>& corners) {
+    void run_pair(int e, int v, const std::vector<std::pair<Angle, int>>& right_ends,
+                  const std::vector<CornerEvent>& corners, const std::vector<VecBound>* v_bounds) {
         ++stats_->pairs;
+        std::array<std::optional<ChartData>, 4> cache;
         for (int qq = I_.first.q; qq <= I_.second.q; ++qq) {
             const int c = chart(qq);
             const bool first = qq == I_.first.q, last = qq == I_.second.q;
             const RealRoot lo = first ? I_.first.t : RealRoot(Rational(0));
             if (last && !(lo < I_.second.t)) continue;
-            const Frac s = midpoint(e, v, c).second;
-            const Frac s1 = reduced(b_detail::frac_sub(s, frac(Poly{Rational(1)})));
-            std::array<Poly, 3> g;
-            std::array<Frac, 3> A;
-            for (int k = 0; k < 3; ++k) A[k] = area(sides(e, v, c, static_cast<Shape>(k)));
+            // O(1) chart-level geometric bound before polynomial construction (pruned mode).
+            if (has_floor_bound_ && v_bounds) {
+                const int e2 = P_.next(e);
+                const double w2_ub = std::max(chart_proj_x_sq_ub((*v_bounds)[static_cast<size_t>(e)], c),
+                                              chart_proj_x_sq_ub((*v_bounds)[static_cast<size_t>(e2)], c));
+                const double h2_ub = std::max(chart_proj_y_sq_ub(u_bounds_[static_cast<size_t>(e)], c),
+                                              chart_proj_y_sq_ub(u_bounds_[static_cast<size_t>(e2)], c));
+                const double prod_ub = mul_up(w2_ub, h2_ub);
+                if (std::isfinite(prod_ub) && prod_ub < floor_sq_lb_) continue;
+            }
+            auto& slot = cache[static_cast<size_t>(c)];
+            if (!slot) slot = build_chart(e, v, c);
+            ChartData& cd = *slot;
             // Pruned mode (largest(), area_bounds.hpp): every candidate here has the area of one
             // of the three shapes, so the chart is skipped if all three are bounded below the floor.
             if (const RealRoot* floor = area_floor()) {
                 Rational lo_q = rational_below(lo);
                 if (lo_q < 0) lo_q = 0;
                 const std::optional<Rational> hi_q = last ? std::optional<Rational>(rational_above(I_.second.t)) : std::nullopt;
-                const double fl = lower_double(*floor);
+                const double fl = has_floor_bound_ ? floor_lb_ : lower_double(*floor);
                 bool below = true;
                 for (int k = 0; k < 3 && below; ++k) {
-                    const auto ub = area_upper_bound(A[k].N, A[k].D, lo_q, hi_q);
+                    const auto ub = area_upper_bound(cd.A[k].N, cd.A[k].D, lo_q, hi_q);
                     below = ub && *ub < fl;
                 }
                 if (below) continue;
             }
-            for (int k = 0; k < 3; ++k) g[k] = trim(derivative(A[k].N) * A[k].D - A[k].N * derivative(A[k].D));
+            ensure_derivatives(cd);
+            const Frac& s = cd.s;
+            const Frac& s1 = cd.s1;
             std::set<RealRoot> seen;
             for (int k = 0; k < 3; ++k) {
-                if (g[k].size() < 2) continue;
-                for (const auto& x : RealRoot::real_roots(g[k])) {
+                if (cd.g[k].size() < 2) continue;
+                for (const auto& x : RealRoot::real_roots(cd.g[k])) {
                     if (first ? !(x > lo) : !(x >= lo)) continue;  // the open interval I
                     if (last && !(x < I_.second.t)) continue;
                     if (sign_at(s.D, x) == 0) continue;  // p or q undefined: no rectangle
@@ -245,11 +431,11 @@ class TypeB3 {
                     // Only a root processed for an active shape counts as seen: an inactive
                     // shape's root at the same angle must not hide it (review 3).
                     if (!seen.insert(x).second) continue;
-                    if (!(b_detail::sign_before(g[static_cast<int>(before)], x) > 0 &&
-                          sign_after(g[static_cast<int>(after)], x) < 0))
+                    if (!(b_detail::sign_before(cd.g[static_cast<int>(before)], x) > 0 &&
+                          sign_after(cd.g[static_cast<int>(after)], x) < 0))
                         continue;
                     ++stats_->theta_z;
-                    candidate(e, v, Angle(qq, x));
+                    candidate(e, v, Angle(qq, x), cache);
                 }
             }
             // The ends of I as theta_Z (issue #44): where the area still grows towards an end of I,
@@ -260,13 +446,13 @@ class TypeB3 {
                 if (sign_at(s.D, t) == 0) return;
                 const Shape k = at_start ? shape_of(sign_after(s, t), sign_after(s1, t))
                                          : shape_of(frac_sign_before(s, t), frac_sign_before(s1, t));
-                const Poly& gk = g[static_cast<int>(k)];
+                const Poly& gk = cd.g[static_cast<int>(k)];
                 const bool grows = at_start ? sign_after(gk, t) < 0 : b_detail::sign_before(gk, t) > 0;
                 if (!grows) return;
                 const Angle th(qq, t);
                 if (corner_contained(v, th)) return;
                 ++stats_->theta_z;
-                candidate(e, v, th);
+                candidate(e, v, th, cache);
             };
             if (first) end_of_I(lo, true);
             if (last) end_of_I(I_.second.t, false);
@@ -278,21 +464,21 @@ class TypeB3 {
                 if (ce.th.q != qq || ce.before == ce.after || sign_at(s.D, ce.th.t) == 0) continue;
                 const Shape kb = shape_of(frac_sign_before(s, ce.th.t), frac_sign_before(s1, ce.th.t));
                 const Shape ka = shape_of(sign_after(s, ce.th.t), sign_after(s1, ce.th.t));
-                const bool falls = ce.after ? sign_after(g[static_cast<int>(ka)], ce.th.t) <= 0
-                                            : b_detail::sign_before(g[static_cast<int>(kb)], ce.th.t) >= 0;
-                if (falls) check(e, v, ce.th, true);
+                const bool falls = ce.after ? sign_after(cd.g[static_cast<int>(ka)], ce.th.t) <= 0
+                                            : b_detail::sign_before(cd.g[static_cast<int>(kb)], ce.th.t) >= 0;
+                if (falls) check(e, v, ce.th, true, cache);
             }
             for (const auto& [a, w] : top_ends_)
-                if (a.q == qq) contact_end(e, v, a, w, true, g);
+                if (a.q == qq) contact_end(e, v, a, w, true, cd, cache);
             for (const auto& [a, w] : right_ends)
-                if (a.q == qq) contact_end(e, v, a, w, false, g);
+                if (a.q == qq) contact_end(e, v, a, w, false, cd, cache);
         }
     }
 
     // Step 2 for one theta_Z.
-    void candidate(int e, int v, const Angle& th) {
+    void candidate(int e, int v, const Angle& th, std::array<std::optional<ChartData>, 4>& cache) {
         if (corner_contained(v, th)) {
-            check(e, v, th, false);
+            check(e, v, th, false, cache);
             return;
         }
         ++stats_->searches;
@@ -307,7 +493,7 @@ class TypeB3 {
         const Angle next = it == list.end() ? back(list.front().th, 1) : back(it->th, 0);
         const Angle prev = it == list.begin() ? back(list.back().th, -1) : back(std::prev(it)->th, 0);
         for (const Angle& a : {prev, next})
-            if (I_.first < a && a < I_.second) check(e, v, a, true);
+            if (I_.first < a && a < I_.second) check(e, v, a, true, cache);
     }
 
     // The FieldValues of a local point and of a vertex at th, and world coordinates.
@@ -362,14 +548,14 @@ class TypeB3 {
     }
 
     // Step 3: Gamma_theta(Z) at th, with the piece active there, lies in P with its contacts.
-    void check(int e, int v, const Angle& th, bool endpoint) {
+    void check(int e, int v, const Angle& th, bool endpoint, std::array<std::optional<ChartData>, 4>& cache) {
         ++stats_->checks;
         const int c = chart(th.q);
-        const Frac s = midpoint(e, v, c).second;
-        if (sign_at(s.D, th.t) == 0) return;
-        const FieldValue sv = value_at(s, th.t);
+        const ChartData& cd = get_chart(e, v, c, cache);
+        if (sign_at(cd.s.D, th.t) == 0) return;
+        const FieldValue sv = value_at(cd.s, th.t);
         const Shape S = shape_of(sgn(sv), sgn(sv - FieldValue(1)));
-        const Sides r = sides(e, v, c, S);
+        const Sides& r = cd.sides[static_cast<int>(S)];
         for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
             if (sign_at(f->D, th.t) == 0) return;
         const FieldValue L = value_at(r.L, th.t), B = value_at(r.B, th.t), R = value_at(r.R, th.t),
@@ -382,6 +568,8 @@ class TypeB3 {
         const int w = S == Shape::Mid ? -1 : S == Shape::EndA ? e : P_.next(e);
         if (w == u_ || w == v) return;
         const At at(*this, th);
+        const FieldValue a = (R - L) * (T - B) / at.s;
+        if (const RealRoot* floor = area_floor(); floor && a.below(*floor)) return;
         const auto TL = at.world(L, T), TR = at.world(R, T), BL = at.world(L, B), BR = at.world(R, B);
         const auto Uw = at.vertex(u_), Vw = at.vertex(v);
         const bool ok = reaches_from_vertex(u_, Uw, TR) && reaches_from_vertex(u_, Uw, TL) &&
@@ -389,7 +577,6 @@ class TypeB3 {
                         (w >= 0 ? reaches_from_vertex(w, BL, BR) && reaches_from_vertex(w, BL, TL)
                                 : reaches_from_edge(e, BL, BR) && reaches_from_edge(e, BL, TL));
         if (!ok) return;
-        const FieldValue a = (R - L) * (T - B) / at.s;
         out_.push_back({u_, w >= 0 ? -1 : e, v, w, th, a.to_root(), endpoint, {L, B, R, T}});
     }
 
@@ -398,6 +585,10 @@ class TypeB3 {
     int u_;
     std::pair<Angle, Angle> I_;
     std::vector<std::pair<Angle, int>> top_ends_;  // step 4: u's horizontal alignments in I
+    bool has_floor_bound_ = false;
+    double floor_lb_ = 0.0;
+    double floor_sq_lb_ = 0.0;
+    std::vector<VecBound> u_bounds_;
     prs::FieldRayShooter<FieldValue> FR_;
     Stats own_;
     Stats* stats_;
