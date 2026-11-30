@@ -20,10 +20,12 @@
 #include <flint/fmpq.h>
 #include <flint/fmpq_poly.h>
 #include <flint/fmpz_poly.h>
+#include <flint/fmpz_poly_factor.h>
 #include <flint/qqbar.h>
 #include <gmpxx.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -79,6 +81,139 @@ class RealRoot {
     // Distinct real roots of the polynomial with rational coefficients c[0] + c[1] x + ...,
     // in increasing order. The polynomial must be nonzero.
     static std::vector<RealRoot> real_roots(const std::vector<Rational>& c) {
+        return real_roots_impl(c, false);
+    }
+
+    // Distinct nonnegative (x >= 0) real roots of c[0] + c[1] x + ..., in increasing order.
+    // Uses Descartes' sign rule and Sturm positive-root counts to skip polynomials and
+    // irreducible factors with no nonnegative real roots without computing complex roots.
+    static std::vector<RealRoot> nonneg_real_roots(const std::vector<Rational>& c) {
+        // Fast O(d) pre-filters before touching FLINT or the shared roots memo.
+        size_t len = c.size();
+        while (len > 0 && c[len - 1] == 0) --len;
+        if (len == 0) throw std::invalid_argument("choi: roots of the zero polynomial");
+        if (len == 1) return {};
+        if (len == 2) {
+            const Rational r = -c[0] / c[1];
+            if (r < 0) return {};
+            return {RealRoot(r)};
+        }
+        // Descartes' rule of signs: if c[0] != 0 and all nonzero coefficients share a sign,
+        // there are zero roots in [0, +infinity).
+        if (c[0] != 0) {
+            const int s0 = sgn(c[0]);
+            bool same_sign = true;
+            for (size_t i = 1; i < len; ++i) {
+                const int si = sgn(c[i]);
+                if (si != 0 && si != s0) {
+                    same_sign = false;
+                    break;
+                }
+            }
+            if (same_sign) return {};
+        }
+        if (len == 3) {
+            Rational a = c[0], b = c[1], cc = c[2];
+            if (cc < 0) {
+                a = -a;
+                b = -b;
+                cc = -cc;
+            }
+            const Rational disc = b * b - Rational(4) * a * cc;
+            if (disc < 0) return {};
+            if (disc == 0) {
+                const Rational r = -b / (Rational(2) * cc);
+                if (r < 0) return {};
+                return {RealRoot(r)};
+            }
+        }
+        return real_roots_impl(c, true);
+    }
+
+   private:
+    static bool poly_has_same_sign_coeffs(const fmpz_poly_t p) {
+        const slong len = fmpz_poly_length(p);
+        if (len <= 0 || fmpz_is_zero(p->coeffs + 0)) return false;
+        const int s0 = fmpz_sgn(p->coeffs + 0);
+        for (slong i = 1; i < len; ++i) {
+            const int si = fmpz_sgn(p->coeffs + i);
+            if (si != 0 && si != s0) return false;
+        }
+        return true;
+    }
+
+    static void append_quad_roots(const fmpz_poly_t f, bool nonneg_only, std::vector<RealRoot>& out) {
+        // f(x) = c0 + c1*x + c2*x^2 with c2 > 0 (primitive irreducible or degree-2 poly).
+        fmpz_t disc, tmp;
+        fmpz_init(disc);
+        fmpz_init(tmp);
+        fmpz_mul(disc, f->coeffs + 1, f->coeffs + 1);
+        fmpz_mul(tmp, f->coeffs + 0, f->coeffs + 2);
+        fmpz_mul_2exp(tmp, tmp, 2);
+        fmpz_sub(disc, disc, tmp);
+        const int sd = fmpz_sgn(disc);
+        if (sd < 0) {
+            fmpz_clear(disc);
+            fmpz_clear(tmp);
+            return;
+        }
+        if (sd == 0) {
+            fmpq_t r;
+            fmpq_init(r);
+            fmpz_neg(fmpq_numref(r), f->coeffs + 1);
+            fmpz_mul_2exp(fmpq_denref(r), f->coeffs + 2, 1);
+            fmpq_canonicalise(r);
+            if (!nonneg_only || fmpq_sgn(r) >= 0) {
+                RealRoot x;
+                qqbar_set_fmpq(x.x_, r);
+                out.push_back(std::move(x));
+            }
+            fmpq_clear(r);
+            fmpz_clear(disc);
+            fmpz_clear(tmp);
+            return;
+        }
+        if (fmpz_is_square(disc)) {
+            fmpz_sqrt(tmp, disc);
+            fmpz_t den;
+            fmpz_init(den);
+            fmpz_mul_2exp(den, f->coeffs + 2, 1);
+            fmpq_t r;
+            fmpq_init(r);
+            for (int sign : {-1, 1}) {
+                fmpz_neg(fmpq_numref(r), f->coeffs + 1);
+                if (sign < 0) fmpz_sub(fmpq_numref(r), fmpq_numref(r), tmp);
+                else fmpz_add(fmpq_numref(r), fmpq_numref(r), tmp);
+                fmpz_set(fmpq_denref(r), den);
+                fmpq_canonicalise(r);
+                if (!nonneg_only || fmpq_sgn(r) >= 0) {
+                    RealRoot x;
+                    qqbar_set_fmpq(x.x_, r);
+                    out.push_back(std::move(x));
+                }
+            }
+            fmpq_clear(r);
+            fmpz_clear(den);
+            fmpz_clear(disc);
+            fmpz_clear(tmp);
+            return;
+        }
+        fmpz_clear(disc);
+        fmpz_clear(tmp);
+        if (nonneg_only && poly_has_same_sign_coeffs(f)) return;
+        qqbar_ptr r = _qqbar_vec_init(2);
+        qqbar_roots_fmpz_poly(r, f, QQBAR_ROOTS_IRREDUCIBLE | QQBAR_ROOTS_UNSORTED);
+        for (slong i = 0; i < 2; ++i) {
+            if (!qqbar_is_real(r + i)) continue;
+            if (nonneg_only && qqbar_sgn_re(r + i) < 0) continue;
+            RealRoot x;
+            qqbar_set(x.x_, r + i);
+            out.push_back(std::move(x));
+        }
+        _qqbar_vec_clear(r, 2);
+    }
+
+    static std::vector<RealRoot> real_roots_impl(const std::vector<Rational>& c, bool nonneg_only) {
         fmpq_poly_t q;
         fmpq_poly_init(q);
         fmpq_t f;
@@ -100,12 +235,31 @@ class RealRoot {
         // the memo below. The same polynomials recur across determining sets and events.
         fmpz_poly_primitive_part(z, z);
         if (fmpz_sgn(fmpz_poly_lead(z)) < 0) fmpz_poly_neg(z, z);
+        const slong d = fmpz_poly_degree(z);
+        if (d <= 0) {
+            fmpz_poly_clear(z);
+            return {};
+        }
+        if (d == 1) {  // a z1 x + z0: the rational root -z0 / z1, without qqbar root finding
+            fmpq_t r;
+            fmpq_init(r);
+            fmpz_neg(fmpq_numref(r), z->coeffs + 0);
+            fmpz_set(fmpq_denref(r), z->coeffs + 1);
+            fmpq_canonicalise(r);
+            std::vector<RealRoot> out;
+            if (!nonneg_only || fmpq_sgn(r) >= 0) {
+                RealRoot x;
+                qqbar_set_fmpq(x.x_, r);
+                out.push_back(std::move(x));
+            }
+            fmpq_clear(r);
+            fmpz_poly_clear(z);
+            return out;
+        }
         std::vector<mpz_class> key(static_cast<size_t>(fmpz_poly_length(z)));
         for (slong i = 0; i < fmpz_poly_length(z); ++i) fmpz_get_mpz(key[static_cast<size_t>(i)].get_mpz_t(), z->coeffs + i);
         {
-            // The memo is shared by all threads (parallel.hpp). Only a pointer is copied under
-            // the lock; the roots are copied, or computed, outside it, and a duplicate insert by
-            // another thread is harmless.
+            // Check the full-roots memo first (reusable for both real_roots and nonneg_real_roots).
             std::shared_ptr<const std::vector<RealRoot>> hit;
             {
                 const std::lock_guard<std::mutex> lock(roots_memo_mutex());
@@ -114,42 +268,121 @@ class RealRoot {
             }
             if (hit) {
                 fmpz_poly_clear(z);
+                if (!nonneg_only) return *hit;
+                std::vector<RealRoot> out;
+                const RealRoot zero(Rational(0));
+                for (const auto& r : *hit)
+                    if (r >= zero) out.push_back(r);
+                return out;
+            }
+        }
+        if (nonneg_only) {
+            std::shared_ptr<const std::vector<RealRoot>> hit;
+            {
+                const std::lock_guard<std::mutex> lock(nonneg_memo_mutex());
+                auto& memo = nonneg_memo();
+                if (auto it = memo.find(key); it != memo.end()) hit = it->second;
+            }
+            if (hit) {
+                fmpz_poly_clear(z);
                 return *hit;
             }
         }
-        auto remember = [&key](const std::vector<RealRoot>& roots) {
+        auto remember = [&key, nonneg_only](const std::vector<RealRoot>& roots) {
             auto shared = std::make_shared<const std::vector<RealRoot>>(roots);
-            const std::lock_guard<std::mutex> lock(roots_memo_mutex());
-            auto& memo = roots_memo();
-            if (memo.size() >= 200000) memo.clear();
-            memo.emplace(std::move(key), std::move(shared));
+            if (nonneg_only) {
+                const std::lock_guard<std::mutex> lock(nonneg_memo_mutex());
+                auto& memo = nonneg_memo();
+                if (memo.size() >= 200000) memo.clear();
+                memo.emplace(std::move(key), std::move(shared));
+            } else {
+                const std::lock_guard<std::mutex> lock(roots_memo_mutex());
+                auto& memo = roots_memo();
+                if (memo.size() >= 200000) memo.clear();
+                memo.emplace(std::move(key), std::move(shared));
+            }
         };
         std::vector<RealRoot> out;
-        const slong d = fmpz_poly_degree(z);
-        if (d == 1) {  // a z1 x + z0: the rational root -z0 / z1, without qqbar root finding
-            fmpq_t r;
-            fmpq_init(r);
-            fmpz_neg(fmpq_numref(r), z->coeffs + 0);
-            fmpz_set(fmpq_denref(r), z->coeffs + 1);
-            fmpq_canonicalise(r);
-            RealRoot x;
-            qqbar_set_fmpq(x.x_, r);
-            fmpq_clear(r);
-            fmpz_poly_clear(z);
-            out.push_back(std::move(x));
-            remember(out);
-            return out;
-        }
-        if (d > 0) {
-            qqbar_ptr r = _qqbar_vec_init(d);
-            qqbar_roots_fmpz_poly(r, z, 0);
-            for (slong i = 0; i < d; ++i) {
-                if (!qqbar_is_real(r + i)) continue;
-                RealRoot x;
-                qqbar_set(x.x_, r + i);
-                out.push_back(std::move(x));
+        if (d == 2) {
+            append_quad_roots(z, nonneg_only, out);
+        } else {
+            // Squarefree decomposition + Sturm root-count filtering so factors with no
+            // real (or no positive real) roots skip qqbar complex root isolation entirely.
+            fmpz_poly_t sqf;
+            fmpz_poly_init(sqf);
+            fmpz_poly_squarefree_part(sqf, z);
+            if (fmpz_sgn(fmpz_poly_lead(sqf)) < 0) fmpz_poly_neg(sqf, sqf);
+            bool has_zero = false;
+            if (fmpz_poly_length(sqf) > 0 && fmpz_is_zero(sqf->coeffs + 0)) {
+                has_zero = true;
+                fmpz_poly_shift_right(sqf, sqf, 1);
             }
-            _qqbar_vec_clear(r, d);
+            if (has_zero) out.emplace_back(Rational(0));
+            const slong sd = fmpz_poly_degree(sqf);
+            if (sd == 1) {
+                fmpq_t r;
+                fmpq_init(r);
+                fmpz_neg(fmpq_numref(r), sqf->coeffs + 0);
+                fmpz_set(fmpq_denref(r), sqf->coeffs + 1);
+                fmpq_canonicalise(r);
+                if (!nonneg_only || fmpq_sgn(r) >= 0) {
+                    RealRoot x;
+                    qqbar_set_fmpq(x.x_, r);
+                    out.push_back(std::move(x));
+                }
+                fmpq_clear(r);
+            } else if (sd == 2) {
+                append_quad_roots(sqf, nonneg_only, out);
+            } else if (sd >= 3) {
+                slong n_neg = 0, n_pos = 0;
+                bool skip_all = nonneg_only && poly_has_same_sign_coeffs(sqf);
+                if (!skip_all) {
+                    _fmpz_poly_num_real_roots_sturm(&n_neg, &n_pos, sqf->coeffs, fmpz_poly_length(sqf));
+                    skip_all = nonneg_only ? (n_pos == 0) : (n_neg + n_pos == 0);
+                }
+                if (!skip_all) {
+                    fmpz_poly_factor_t fac;
+                    fmpz_poly_factor_init(fac);
+                    fmpz_poly_factor(fac, sqf);
+                    for (slong fi = 0; fi < fac->num; ++fi) {
+                        fmpz_poly_struct* fp = fac->p + fi;
+                        const slong fd = fmpz_poly_degree(fp);
+                        if (fd <= 0) continue;
+                        if (fd == 1) {
+                            fmpq_t r;
+                            fmpq_init(r);
+                            fmpz_neg(fmpq_numref(r), fp->coeffs + 0);
+                            fmpz_set(fmpq_denref(r), fp->coeffs + 1);
+                            fmpq_canonicalise(r);
+                            if (!nonneg_only || fmpq_sgn(r) >= 0) {
+                                RealRoot x;
+                                qqbar_set_fmpq(x.x_, r);
+                                out.push_back(std::move(x));
+                            }
+                            fmpq_clear(r);
+                        } else if (fd == 2) {
+                            append_quad_roots(fp, nonneg_only, out);
+                        } else {
+                            if (nonneg_only && poly_has_same_sign_coeffs(fp)) continue;
+                            slong fn = 0, fpos = 0;
+                            _fmpz_poly_num_real_roots_sturm(&fn, &fpos, fp->coeffs, fmpz_poly_length(fp));
+                            if (nonneg_only ? (fpos == 0) : (fn + fpos == 0)) continue;
+                            qqbar_ptr r = _qqbar_vec_init(fd);
+                            qqbar_roots_fmpz_poly(r, fp, QQBAR_ROOTS_IRREDUCIBLE | QQBAR_ROOTS_UNSORTED);
+                            for (slong i = 0; i < fd; ++i) {
+                                if (!qqbar_is_real(r + i)) continue;
+                                if (nonneg_only && qqbar_sgn_re(r + i) < 0) continue;
+                                RealRoot x;
+                                qqbar_set(x.x_, r + i);
+                                out.push_back(std::move(x));
+                            }
+                            _qqbar_vec_clear(r, fd);
+                        }
+                    }
+                    fmpz_poly_factor_clear(fac);
+                }
+            }
+            fmpz_poly_clear(sqf);
         }
         fmpz_poly_clear(z);
         std::sort(out.begin(), out.end());
@@ -157,6 +390,8 @@ class RealRoot {
         remember(out);
         return out;
     }
+
+   public:
 
     int degree() const { return static_cast<int>(qqbar_degree(x_)); }
     bool is_rational() const { return degree() == 1; }
@@ -196,6 +431,14 @@ class RealRoot {
         return m;
     }
     static std::mutex& roots_memo_mutex() {
+        static std::mutex m;
+        return m;
+    }
+    static std::map<std::vector<mpz_class>, std::shared_ptr<const std::vector<RealRoot>>>& nonneg_memo() {
+        static std::map<std::vector<mpz_class>, std::shared_ptr<const std::vector<RealRoot>>> m;
+        return m;
+    }
+    static std::mutex& nonneg_memo_mutex() {
         static std::mutex m;
         return m;
     }
@@ -276,60 +519,131 @@ inline Rational rational_between(const RealRoot& a, const RealRoot& b) {
 
 class FieldValue {
    public:
-    FieldValue() { fmpq_poly_init(v_); }
+    FieldValue() {
+        fmpq_poly_init(v_);
+        arb_init(ball_);
+        arb_zero(ball_);
+    }
     FieldValue(int k) : FieldValue(Rational(k)) {}
     FieldValue(const Rational& q) {
         fmpq_poly_init(v_);
+        arb_init(ball_);
         fmpq_t f;
         fmpq_init(f);
         detail::to_fmpq(f, q);
         fmpq_poly_set_fmpq(v_, f);
+        arb_set_fmpq(ball_, f, 64);
         fmpq_clear(f);
     }
     FieldValue(const FieldValue& o) : K_(o.K_) {
         fmpq_poly_init(v_);
         fmpq_poly_set(v_, o.v_);
+        arb_init(ball_);
+        arb_set(ball_, o.ball_);
     }
     FieldValue(FieldValue&& o) noexcept : K_(std::move(o.K_)) {
         fmpq_poly_init(v_);
         fmpq_poly_swap(v_, o.v_);
+        arb_init(ball_);
+        arb_swap(ball_, o.ball_);
     }
     FieldValue& operator=(FieldValue o) noexcept {
         K_ = std::move(o.K_);
         fmpq_poly_swap(v_, o.v_);
+        arb_swap(ball_, o.ball_);
         return *this;
     }
-    ~FieldValue() { fmpq_poly_clear(v_); }
+    ~FieldValue() {
+        fmpq_poly_clear(v_);
+        arb_clear(ball_);
+    }
+
+    // Release thread-local cached Field objects (must be called before flint_cleanup() on worker exit).
+    static void clear_thread_cache() {
+        auto& cache = field_cache();
+        for (auto& slot : cache) slot.reset();
+    }
 
     // The root r itself, as an element of Q(r).
     static FieldValue generator(const RealRoot& r) {
         if (r.is_rational()) return FieldValue(r.rational_value());
         FieldValue g;
-        g.K_ = std::make_shared<Field>(r);
+        g.K_ = field_for(r);
         fmpq_poly_set_coeff_si(g.v_, 1, 1);
+        arb_set(g.ball_, g.K_->root_arb64);
         return g;
     }
     // p(r) for the polynomial c[0] + c[1] r + ... .
     // The result is the remainder of c modulo r's minimal polynomial, as the earlier Horner
     // scheme (a reduction after every multiplication) gave: the remainder is unique.
     static FieldValue polynomial(const std::vector<Rational>& c, const RealRoot& r) {
+        if (c.empty()) return FieldValue(0);
+        if (c.size() == 1) return FieldValue(c[0]);
         if (r.is_rational()) {
             const Rational x = r.rational_value();
             Rational acc = 0;
             for (auto it = c.rbegin(); it != c.rend(); ++it) acc = acc * x + *it;
             return FieldValue(acc);
         }
-        FieldValue out = generator(r);
-        fmpq_poly_zero(out.v_);
+        FieldValue out;
+        out.K_ = field_for(r);
         fmpq_t f;
         fmpq_init(f);
-        for (size_t i = 0; i < c.size(); ++i) {
+        arb_t coeff;
+        arb_init(coeff);
+        arb_zero(out.ball_);
+        for (size_t i = c.size(); i-- > 0;) {
             detail::to_fmpq(f, c[i]);
             fmpq_poly_set_coeff_fmpq(out.v_, static_cast<slong>(i), f);
+            arb_mul(out.ball_, out.ball_, out.K_->root_arb64, 64);
+            arb_set_fmpq(coeff, f, 64);
+            arb_add(out.ball_, out.ball_, coeff, 64);
         }
+        arb_clear(coeff);
         fmpq_clear(f);
         fmpq_poly_rem(out.v_, out.v_, out.K_->modulus);
         return out;
+    }
+    // Arb-ball filtered sign of c(r): evaluates c on a 64-bit enclosure of r directly without
+    // modular polynomial reduction, falling back to exact FieldValue::polynomial only when the
+    // enclosure contains 0.
+    static int poly_sign(const std::vector<Rational>& c, const RealRoot& r) {
+        size_t len = c.size();
+        while (len > 0 && c[len - 1] == 0) --len;
+        if (len == 0) return 0;
+        if (len == 1) return sgn(c[0]);
+        if (r.is_rational()) {
+            const Rational x = r.rational_value();
+            Rational acc = 0;
+            for (size_t i = len; i-- > 0;) acc = acc * x + c[i];
+            return sgn(acc);
+        }
+        arb_t x, acc, coeff;
+        arb_init(x);
+        arb_init(acc);
+        arb_init(coeff);
+        r.enclosure(x, 64);
+        fmpq_t f;
+        fmpq_init(f);
+        detail::to_fmpq(f, c[len - 1]);
+        arb_set_fmpq(acc, f, 64);
+        for (size_t i = len - 1; i-- > 0;) {
+            arb_mul(acc, acc, x, 64);
+            if (c[i] != 0) {
+                detail::to_fmpq(f, c[i]);
+                arb_set_fmpq(coeff, f, 64);
+                arb_add(acc, acc, coeff, 64);
+            }
+        }
+        fmpq_clear(f);
+        int decided = 0;
+        if (arb_is_positive(acc)) decided = 1;
+        else if (arb_is_negative(acc)) decided = -1;
+        arb_clear(x);
+        arb_clear(acc);
+        arb_clear(coeff);
+        if (decided != 0) return decided;
+        return sgn(polynomial(c, r));
     }
     bool is_rational() const { return !K_ || fmpq_poly_degree(v_) <= 0; }
     Rational rational_value() const {
@@ -344,8 +658,11 @@ class FieldValue {
 
     friend int sgn(const FieldValue& a) {
         if (fmpq_poly_is_zero(a.v_)) return 0;
-        if (a.is_rational()) return sgn(a.rational_value());
-        // Nonzero element of Q(r): refine until the enclosure excludes 0.
+        // fmpq_poly_t always stores positive denominator, so degree-0 sign is coeff[0]'s sign.
+        if (!a.K_ || fmpq_poly_degree(a.v_) <= 0) return fmpz_sgn(a.v_->coeffs + 0);
+        if (arb_is_positive(a.ball_)) return 1;
+        if (arb_is_negative(a.ball_)) return -1;
+        // Nonzero element of Q(r) whose 64-bit propagated ball contains 0: refine until it excludes 0.
         fmpz_poly_t num;
         fmpz_poly_init(num);
         fmpq_poly_get_numerator(num, a.v_);  // the denominator is positive
@@ -389,25 +706,27 @@ class FieldValue {
     bool below(const RealRoot& b) const { return compare_filtered(b) < 0; }
     int compare_filtered(const RealRoot& b) const {
         if (is_rational()) return compare(RealRoot(rational_value()), b);
-        arb_t x, y, v;
-        arb_init(x);
+        arb_t y;
         arb_init(y);
-        arb_init(v);
-        const slong prec = 64;
-        K_->root.enclosure(x, prec);
-        fmpz_poly_t num;
-        fmpz_poly_init(num);
-        fmpq_poly_get_numerator(num, v_);
-        arb_fmpz_poly_evaluate_arb(v, num, x, prec);
-        arb_div_fmpz(v, v, fmpq_poly_denref(v_), prec);  // v_ = num / den, den > 0
-        fmpz_poly_clear(num);
-        b.enclosure(y, prec);
-        int decided = 0;  // 1: greater, -1: smaller, 0: the balls overlap
-        if (arb_gt(v, y)) decided = 1;
-        else if (arb_lt(v, y)) decided = -1;
-        arb_clear(x);
+        b.enclosure(y, 64);
+        int decided = 0;
+        if (arb_gt(ball_, y)) decided = 1;
+        else if (arb_lt(ball_, y)) decided = -1;
+        if (decided == 0) {
+            // Re-evaluate directly from reduced polynomial at 64 bits if propagated ball widened.
+            arb_t v;
+            arb_init(v);
+            fmpz_poly_t num;
+            fmpz_poly_init(num);
+            fmpq_poly_get_numerator(num, v_);
+            arb_fmpz_poly_evaluate_arb(v, num, K_->root_arb64, 64);
+            arb_div_fmpz(v, v, fmpq_poly_denref(v_), 64);
+            fmpz_poly_clear(num);
+            if (arb_gt(v, y)) decided = 1;
+            else if (arb_lt(v, y)) decided = -1;
+            arb_clear(v);
+        }
         arb_clear(y);
-        arb_clear(v);
         if (decided != 0) return decided;
         return compare(to_root(), b);
     }
@@ -416,12 +735,14 @@ class FieldValue {
         FieldValue r;
         r.K_ = common(a, b);
         fmpq_poly_add(r.v_, a.v_, b.v_);
+        arb_add(r.ball_, a.ball_, b.ball_, 64);
         return r;
     }
     friend FieldValue operator-(const FieldValue& a, const FieldValue& b) {
         FieldValue r;
         r.K_ = common(a, b);
         fmpq_poly_sub(r.v_, a.v_, b.v_);
+        arb_sub(r.ball_, a.ball_, b.ball_, 64);
         return r;
     }
     friend FieldValue operator*(const FieldValue& a, const FieldValue& b) {
@@ -429,6 +750,7 @@ class FieldValue {
         r.K_ = common(a, b);
         fmpq_poly_mul(r.v_, a.v_, b.v_);
         if (r.K_) fmpq_poly_rem(r.v_, r.v_, r.K_->modulus);
+        arb_mul(r.ball_, a.ball_, b.ball_, 64);
         return r;
     }
     // Division by a nonzero value: b is inverted modulo the minimal polynomial (extended gcd).
@@ -446,6 +768,7 @@ class FieldValue {
             fmpq_poly_clear(g);
             fmpq_poly_clear(s);
         }
+        arb_inv(inv.ball_, b.ball_, 64);
         return a * inv;
     }
     FieldValue& operator/=(const FieldValue& b) { return *this = *this / b; }
@@ -453,6 +776,7 @@ class FieldValue {
         FieldValue r;
         r.K_ = a.K_;
         fmpq_poly_neg(r.v_, a.v_);
+        arb_neg(r.ball_, a.ball_);
         return r;
     }
     FieldValue& operator+=(const FieldValue& b) { return *this = *this + b; }
@@ -469,14 +793,37 @@ class FieldValue {
     struct Field {
         RealRoot root;
         fmpq_poly_t modulus;  // minimal polynomial of root
+        arb_t root_arb64;     // cached 64-bit enclosure of root
         explicit Field(const RealRoot& r) : root(r) {
             fmpq_poly_init(modulus);
             fmpq_poly_set_fmpz_poly(modulus, QQBAR_POLY(root.raw()));
+            arb_init(root_arb64);
+            root.enclosure(root_arb64, 64);
         }
-        ~Field() { fmpq_poly_clear(modulus); }
+        ~Field() {
+            fmpq_poly_clear(modulus);
+            arb_clear(root_arb64);
+        }
         Field(const Field&) = delete;
         Field& operator=(const Field&) = delete;
     };
+    static std::array<std::shared_ptr<Field>, 4>& field_cache() {
+        static thread_local std::array<std::shared_ptr<Field>, 4> cache;
+        return cache;
+    }
+    static std::shared_ptr<Field> field_for(const RealRoot& r) {
+        auto& cache = field_cache();
+        for (size_t i = 0; i < cache.size(); ++i) {
+            if (cache[i] && cache[i]->root == r) {
+                if (i != 0) std::swap(cache[0], cache[i]);
+                return cache[0];
+            }
+        }
+        auto f = std::make_shared<Field>(r);
+        for (size_t i = cache.size() - 1; i > 0; --i) cache[i] = std::move(cache[i - 1]);
+        cache[0] = f;
+        return f;
+    }
     static bool same_field(const std::shared_ptr<Field>& a, const std::shared_ptr<Field>& b) {
         return a == b || (a && b && a->root == b->root);
     }
@@ -493,6 +840,113 @@ class FieldValue {
 
     std::shared_ptr<Field> K_;
     fmpq_poly_t v_;
+    arb_t ball_;
 };
+
+// Exception thrown by ArbFilterFT::sgn when a 64-bit ball enclosure contains 0 with nonzero radius.
+struct ArbAmbiguous {};
+
+// 64-bit FLINT Arb interval ring type for speculative filtering in prs::MeshWalker and
+// geometric predicates. Every resolved sign (+1, -1, or exact 0) is mathematically guaranteed
+// identical to exact FieldValue; any ambiguous ball throws ArbAmbiguous so the caller falls
+// back to exact FieldValue arithmetic.
+class ArbFilterFT {
+   public:
+    static constexpr slong prec = 64;
+    arb_t v;
+    ArbFilterFT() {
+        arb_init(v);
+        arb_zero(v);
+    }
+    ArbFilterFT(int k) {
+        arb_init(v);
+        arb_set_si(v, k);
+    }
+    ArbFilterFT(const Rational& q) {
+        arb_init(v);
+        fmpq_t f;
+        fmpq_init(f);
+        detail::to_fmpq(f, q);
+        arb_set_fmpq(v, f, prec);
+        fmpq_clear(f);
+    }
+    explicit ArbFilterFT(const arb_t a) {
+        arb_init(v);
+        arb_set(v, a);
+    }
+    ArbFilterFT(const ArbFilterFT& o) {
+        arb_init(v);
+        arb_set(v, o.v);
+    }
+    ArbFilterFT(ArbFilterFT&& o) noexcept {
+        arb_init(v);
+        arb_swap(v, o.v);
+    }
+    ArbFilterFT& operator=(ArbFilterFT o) noexcept {
+        arb_swap(v, o.v);
+        return *this;
+    }
+    ~ArbFilterFT() { arb_clear(v); }
+
+    friend ArbFilterFT operator+(const ArbFilterFT& a, const ArbFilterFT& b) {
+        ArbFilterFT r;
+        arb_add(r.v, a.v, b.v, prec);
+        return r;
+    }
+    friend ArbFilterFT operator-(const ArbFilterFT& a, const ArbFilterFT& b) {
+        ArbFilterFT r;
+        arb_sub(r.v, a.v, b.v, prec);
+        return r;
+    }
+    friend ArbFilterFT operator*(const ArbFilterFT& a, const ArbFilterFT& b) {
+        ArbFilterFT r;
+        arb_mul(r.v, a.v, b.v, prec);
+        return r;
+    }
+    friend ArbFilterFT operator/(const ArbFilterFT& a, const ArbFilterFT& b) {
+        ArbFilterFT r;
+        arb_div(r.v, a.v, b.v, prec);
+        return r;
+    }
+    friend ArbFilterFT operator-(const ArbFilterFT& a) {
+        ArbFilterFT r;
+        arb_neg(r.v, a.v);
+        return r;
+    }
+    friend int sgn(const ArbFilterFT& a) {
+        if (arb_is_zero(a.v)) return 0;
+        if (arb_is_positive(a.v)) return 1;
+        if (arb_is_negative(a.v)) return -1;
+        throw ArbAmbiguous{};
+    }
+};
+
+// Evaluate c[0] + c[1]*x + ... at arb_t x using Horner's method at `prec` bits.
+inline void eval_poly_arb(arb_t out, const std::vector<Rational>& c, const arb_t x, slong prec = 64) {
+    size_t len = c.size();
+    while (len > 0 && c[len - 1] == 0) --len;
+    if (len == 0) {
+        arb_zero(out);
+        return;
+    }
+    fmpq_t f;
+    fmpq_init(f);
+    detail::to_fmpq(f, c[len - 1]);
+    arb_set_fmpq(out, f, prec);
+    if (len > 1) {
+        arb_t coeff;
+        arb_init(coeff);
+        for (size_t i = len - 1; i-- > 0;) {
+            arb_mul(out, out, x, prec);
+            if (c[i] != 0) {
+                detail::to_fmpq(f, c[i]);
+                arb_set_fmpq(coeff, f, prec);
+                arb_add(out, out, coeff, prec);
+            }
+        }
+        arb_clear(coeff);
+    }
+    fmpq_clear(f);
+}
 
 }  // namespace choi
