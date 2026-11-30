@@ -169,6 +169,68 @@ jobs:
             ctest --test-dir "$RUNNER_TEMP/example-build" --output-on-failure --no-tests=error
           fi
 
+  verify-cpp-package-windows:
+    name: Verify C++ tarball consumer (windows-latest MSYS2)
+    needs: [prepare, package-cpp]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cpp-package
+          path: dist
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gmp
+            mingw-w64-ucrt-x86_64-mpfr
+            mingw-w64-ucrt-x86_64-flint
+      - name: Install pinned pedestrian-ray-shooting to clean prefix
+        env:
+          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
+        run: |
+          SYS_PREFIX="$(cygpath -m "$MINGW_PREFIX")"
+          TMP_WIN="$(cygpath -m "$RUNNER_TEMP")"
+          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$TMP_WIN/prs-src"
+          git -C "$TMP_WIN/prs-src" checkout "$PRS_GIT_TAG"
+          cmake -S "$TMP_WIN/prs-src" -B "$TMP_WIN/prs-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
+            -DCMAKE_PREFIX_PATH="$SYS_PREFIX"
+          cmake --install "$TMP_WIN/prs-build" --prefix "$TMP_WIN/prs-install"
+      - name: Extract tarball and test standalone consumers
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          SYS_PREFIX="$(cygpath -m "$MINGW_PREFIX")"
+          TMP_WIN="$(cygpath -m "$RUNNER_TEMP")"
+          mkdir -p "$TMP_WIN/extracted"
+          tar -xzf "dist/exact-max-rectangle-${VERSION}.tar.gz" -C "$TMP_WIN/extracted"
+          CHOI_PREFIX="$TMP_WIN/extracted/exact-max-rectangle-${VERSION}"
+          PREFIXES="${CHOI_PREFIX};${TMP_WIN}/prs-install;${SYS_PREFIX}"
+
+          cmake -S tests/package_consumer -B "$TMP_WIN/consumer-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PREFIXES"
+          cmake --build "$TMP_WIN/consumer-build" -j 1
+          ctest --test-dir "$TMP_WIN/consumer-build" --output-on-failure --no-tests=error
+
+          if [ -f examples/largest_rectangle/CMakeLists.txt ]; then
+            cmake -S examples/largest_rectangle -B "$TMP_WIN/example-build" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PREFIXES"
+            cmake --build "$TMP_WIN/example-build" -j 1
+            ctest --test-dir "$TMP_WIN/example-build" --output-on-failure --no-tests=error
+          fi
+
   build-python-sdist:
     name: Build Python sdist (#48)
     needs: prepare
@@ -244,6 +306,7 @@ jobs:
       - verify-suite
       - package-cpp
       - verify-cpp-package
+      - verify-cpp-package-windows
       - build-python-sdist
       - build-python-wheels
     if: >-
@@ -252,6 +315,7 @@ jobs:
       needs.verify-suite.result == 'success' &&
       needs.package-cpp.result == 'success' &&
       needs.verify-cpp-package.result == 'success' &&
+      needs.verify-cpp-package-windows.result == 'success' &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
