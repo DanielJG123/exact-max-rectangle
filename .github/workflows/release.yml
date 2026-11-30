@@ -190,6 +190,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            git
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -214,8 +215,9 @@ jobs:
         run: |
           SYS_PREFIX="$(cygpath -m "$MINGW_PREFIX")"
           TMP_WIN="$(cygpath -m "$RUNNER_TEMP")"
-          mkdir -p "$TMP_WIN/extracted"
-          tar -xzf "dist/exact-max-rectangle-${VERSION}.tar.gz" -C "$TMP_WIN/extracted"
+          TMP_UNIX="$(cygpath -u "$RUNNER_TEMP")"
+          mkdir -p "$TMP_UNIX/extracted"
+          tar -xzf "dist/exact-max-rectangle-${VERSION}.tar.gz" -C "$TMP_UNIX/extracted"
           CHOI_PREFIX="$TMP_WIN/extracted/exact-max-rectangle-${VERSION}"
           PREFIXES="${CHOI_PREFIX};${TMP_WIN}/prs-install;${SYS_PREFIX}"
 
