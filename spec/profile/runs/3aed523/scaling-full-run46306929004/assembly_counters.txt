@@ -1,0 +1,3 @@
+mode,type,wall_s,rotations,events,generated,evaluations,low,right,pair,cut,fanout,root_calls,roots,maxima,root_s,sign_s,maxima_s,batches,peak_families,scanned,peak_scanned,pairs,peak_pairs,C_foot_edge_scans,C_other_scans
+
+[experiment_assembly timed out after 600.0s]

@@ -22,19 +22,26 @@ Reported wall times are medians across repeats, with min/max spread retained in 
   - `experiment_assembly`: deterministic operation counters (`events`, `generated`,
     `evaluations`, `root_calls`, `roots`, `maxima`, `root_s`, `sign_s`, `maxima_s`).
 
-| Dataset | Environment | Solver SHA | Ray-shooting SHA | Modes × Repeats | CSVs |
+| Dataset | Environment | Solver SHA | Ray-shooting SHA | Modes × Repeats | Raw Bundles & Summary CSVs |
 | --- | --- | --- | --- | --- | --- |
-| Hosted `general-smoke` (release `v0.1.0`, run `46304636234`) | GitHub Actions `ubuntu-24.04` (`20261122.23.1`), 4 vCPU x86_64, g++ 13.3.0 (`-O3`), FLINT 3.0.1, GMP 6.3.0, MPFR 4.2.1 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 120s) | `spec/profile/general_smoke_summary.csv`, `general_smoke_per_type.csv` |
-| Hosted `scaling-full` (run `46306929004`) | GitHub Actions `ubuntu-24.04` (`20261122.23.1`), 4 vCPU x86_64, g++ 13.3.0 (`-O3`), FLINT 3.0.1, GMP 6.3.0, MPFR 4.2.1 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 300s) | `spec/profile/scaling_full_summary.csv`, `scaling_full_per_type.csv`, `scaling_full_exponents.csv` |
-| Hosted `general-stress` (run `46306926496`, 6h cap partial) | GitHub Actions `ubuntu-24.04` (`20261122.23.1`), 4 vCPU x86_64, g++ 13.3.0 (`-O3`), FLINT 3.0.1, GMP 6.3.0, MPFR 4.2.1 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `1, 4` × 3 (timeout 300s) | `spec/profile/general_stress_summary.csv` |
-| Local thread sweep & assembly counters | Windows 11, Intel Core i7-1280P (14 cores / 20 logical CPUs), 15.7 GB RAM, MSYS2 MinGW-w64 g++ 16.2.0 (`-O3`), FLINT 3, MPFR 4.2.2 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `1, 2, 4, 8, 12` × 3; `experiment_assembly` `n=8..20` | `spec/profile/thread_scaling_local.csv`, `assembly_scaling_local.csv` |
-| Local dissertation realistic corpus (#11) | Same local Windows 11 / i7-1280P machine, MSYS2 g++ 16.2.0 (`-O3`), corpus assembler `3eacd65` | `ac5aab2` | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 120s) | Summary in §9.7 (raw dissertation inputs kept private) |
+| Hosted `general-smoke` (release `v0.1.0`, run `46304636234`) | GitHub Actions `ubuntu-24.04` (`20261122.23.1`), 4 vCPU x86_64, g++ 13.3.0 (`-O3`), FLINT 3.0.1, GMP 6.3.0, MPFR 4.2.1 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 120s) | `spec/profile/runs/3aed523/general-smoke-run46304636234/`, `general_smoke_summary.csv`, `general_smoke_per_type.csv` |
+| Hosted `scaling-full` (run `46306929004`) | GitHub Actions `ubuntu-24.04` (`20261122.23.1`), 4 vCPU x86_64, g++ 13.3.0 (`-O3`), FLINT 3.0.1, GMP 6.3.0, MPFR 4.2.1 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 300s) | `spec/profile/runs/3aed523/scaling-full-run46306929004/`, `scaling_full_summary.csv`, `scaling_full_per_type.csv`, `scaling_full_exponents.csv` |
+| Hosted `general-stress` (run `46306926496`, 6h cap partial) | GitHub Actions `ubuntu-24.04` (`20261122.23.1`), 4 vCPU x86_64, g++ 13.3.0 (`-O3`), FLINT 3.0.1, GMP 6.3.0, MPFR 4.2.1 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `1, 4` × 3 (timeout 300s) | `spec/profile/runs/3aed523/general-stress-run46306926496/`, `general_stress_summary.csv` |
+| Local thread sweep & assembly counters | Windows 11, Intel Core i7-1280P (14 cores / 20 logical CPUs), 15.7 GB RAM, MSYS2 MinGW-w64 g++ 16.2.0 (`-O3`), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `1, 2, 4, 8, 12` × 3 interleaved (`--stats`); `experiment_assembly` `n=8..20` (`incremental`) | `spec/profile/runs/3aed523/thread-sweep-local-star24/`, `thread-sweep-local-convex64/`, `thread_scaling_local.csv`, `assembly_scaling_local.csv` |
+| Local dissertation realistic corpus (#11) | Same local Windows 11 / i7-1280P machine, MSYS2 g++ 16.2.0 (`-O3`), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0; private assembler branch `corpus-issue-11` (`3eacd65`) | `ac5aab2` (identical `include/` to `3aed5238`) | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 120s) | Summary & private bundle SHA-256 digests in §9.7 (raw inputs kept private) |
 
-Input and binary SHA-256 digests recorded in the hosted runs:
+**Archiving policy:**
+- **Runs cited by a spec:** commit the raw output bundle (raw `repeats.jsonl`, `summary.csv`, `report.md`, `run.json`, environment log, and input hashes) under `spec/profile/runs/<solver-sha>/` in the same PR so evidence survives GitHub Actions' 90-day artifact expiry.
+- **Release-triggered runs:** `profile.yml` runs `general-smoke` on every release; attaching `profile-general-smoke-<version>.tar.gz` + SHA-256 to the GitHub Release is tracked in #120.
+- **Scratch / ad-hoc runs:** remain 90-day GitHub Actions artifacts.
+
+Input and binary SHA-256 digests recorded in the runs:
 - `choi_benchmark` binary (`ubuntu-24.04` `3aed5238`): `9586460766004cd86121f3e346c831401083599b60dff83310f03b6079e1ec0e`
+- `choi_benchmark` binary (local Windows MSYS2 `3aed5238`): `bb22c38e4cbcb3d36da026c24afb346723c3b168ba7b812abccc76c3f00d5ba9`
 - `general-smoke` manifest: `b5caa24ea1594352a9baf8efb95f66f0bd6124df75fbfc5ee5bd8d01a00a4556`
 - `scaling-full` rings: `4a30123493c9bc629f9b6752d142f7bead2bc93337343a56fb3d867735ee3007`
 - `general-stress` manifest: `11108cfdaf3de5f3f5228a9e8a6fac244d979645d126f302305a536d51c2dbfe`
+- Local thread sweep `star-n24-s0` ring (`star24.txt`): `f34d8e505838cc5d86080b59b0218b4c9fd85d692b353912f97e38e28ed19add`
 
 ## 9.2 Per-stage breakdown of `largest()`
 
@@ -146,26 +153,36 @@ Measured on `star(n, s=0)` for `n ∈ {8, 12, 16, 20}` (deterministic across mac
   to **`1.40×`** (`n = 64`) to **`1.11×`** (`n = 128`) as serial `TypeF::generate()` grows
   to 77% of 1-thread time.
 
-### Local multi-core sweep (`1, 2, 4, 8, 12` threads on i7-1280P, `spec/profile/thread_scaling_local.csv`)
+### Local multi-core sweep (`1, 2, 4, 8, 12` threads on i7-1280P, interleaved via `profile_runner.py --stats`, `spec/profile/thread_scaling_local.csv`)
 
 | Case | `1t` (s) | `2t` (s) | `4t` (s) | `8t` (s) | `12t` (s) | Speedup `2t` | Speedup `4t` | Speedup `8t` | Speedup `12t` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `star-n24-s0` | 27.19 | 17.97 | 11.98 | 9.47 | 8.94 | 1.51× | 2.27× | 2.87× | 3.04× |
-| `g2-convex-n64-s0` | 30.03 | 27.40 | 22.26 | 20.84 | 20.17 | 1.10× | 1.35× | 1.44× | 1.49× |
+| `star-n24-s0` | 24.37 | 13.89 | 9.26 | 7.32 | 6.75 | 1.76× | 2.63× | 3.33× | 3.61× |
+| `g2-convex-n64-s0` | 26.79 | 21.90 | 19.77 | 18.86 | 17.49 | 1.22× | 1.36× | 1.42× | 1.53× |
 
-**Where scaling stops and why:**
+**Where scaling stops and why (measured stage breakdowns in `spec/profile/thread_scaling_local.csv`):**
+- *Note on `ae_s` at `≥ 2` threads:* when `threads > 1`, `largest_all()` schedules
+  `TypeF::prepare()` (`f_gen_s`) inside the parallel A–E phase, so `ae_s` records the wall
+  time of that entire phase (including `f_gen_s`). On `g2-convex-n64-s0` (zero reflex
+  vertices), `ae_s` is `0.0002 s` at `1t` and `13.4–14.6 s` at `2–12t` (matching `f_gen_s`
+  within 3 ms); the two columns overlap and should not be summed.
 1. **Serial `TypeF::generate()` (`include/choi/type_f.hpp`):** scheduled as a single task
    (`f_item`) in `largest_all()`, and its `u = 0..n-1` `down_from()` loop runs serially. On
-   `g2-convex-n64-s0` this creates an ~18 s serial floor, capping 12-thread speedup at `1.49×`.
+   `g2-convex-n64-s0`, `f_eval_s` drops from `12.84 s` (1t) to `3.85 s` (12t, `3.33×`), while
+   `f_gen_s` stays pinned at `13.4–14.6 s` across all thread counts, capping 12-thread speedup
+   at `1.53×`.
 2. **Serial `RayShooter` construction (`include/choi/largest.hpp`) and coarse `A-E` task
-   granularity:** `prs::RayShooter` builds serially; in `A-E`, each `(pass, u)` `TypeB3`
-   invocation is a single indivisible task, so the slowest reflex vertex straggler bounds the
-   parallel phase (limiting `star-n24-s0` to `3.04×` at 12 threads on a 14-core hybrid CPU).
+   granularity:** `prs::RayShooter` builds serially (`setup_s` plateaus near `~1.0 s` on
+   `star-n24-s0`); in `A-E`, each `(pass, u)` `TypeB3` invocation is a single indivisible task,
+   so `ae_s` flattens from `17.42 s` (1t) to `5.23 s` (8t) and `5.10 s` (12t), limiting
+   `star-n24-s0` to `3.61×` at 12 threads on a 14-core hybrid CPU.
 
-## 9.6 Hot spots
+## 9.6 Hot spots (inferred from stage timers and code inspection)
 
-Combining the per-stage timers, per-type medians, `experiment_assembly` sub-timers
-(`root_s`, `sign_s`, `maxima_s`), and code inspection of the dominant paths:
+> **Note:** This section is inferred from `LargestStats` stage timers, per-type medians,
+> `experiment_assembly` sub-timers (`root_s`, `sign_s`, `maxima_s`), and code inspection rather
+> than a hardware sampling profiler capture. A measured `perf record` / VTune function-level
+> capture (`star-n32-s1` at 1 thread and `g2-convex-n128-s0`) is tracked separately in #121.
 
 1. **`TypeB3` (`include/choi/type_b3.hpp`) — #1 hotspot on non-convex polygons (~70% of pruned `largest()` on `n = 8..32`):**
    - For every `(u, v, e)` triple and chart, `run_pair()` computes `midpoint(e, v, c)` and
@@ -196,9 +213,22 @@ Combining the per-stage timers, per-type medians, `experiment_assembly` sub-time
 
 ## 9.7 Dissertation realistic corpus & office-style workload report (#11)
 
-Measured locally on the 59-case realistic corpus (`tools/realistic_corpus.py`, commit
-`3eacd65`) against solver `ac5aab2` (`v0.1.0`-era general-position scope; raw corpus files
-kept private outside this public repository):
+Measured locally on the 59-case realistic corpus against solver commit `ac5aab2` (same
+`include/` solver sources as `v0.1.0` `3aed5238`; pre-release workflow commits) and the
+private local corpus-assembler branch `corpus-issue-11` (`3eacd65`, not pushed to this public
+repository). Raw inputs, per-case repeats, and reports are archived privately outside the
+public repository in the local bundle `exact-max-rectangle-issue-10/run-2026-11-29/` with the
+following SHA-256 provenance digests:
+
+- `choi_benchmark.exe` (`ac5aab2` Release, Windows MSYS2): `636f1e11d4a1a55efb681cabdb3194e125d1e352f79aa5db557d95797530c0bf`
+- `corpus-smoke/corpus.json`: `4a274e424ed732cc94e32fe0ce8f0e2d23cc92f4d5e126826110542bc63ca541`
+- `corpus-core/corpus.json`: `b7d5606c9bee20bb31123265993f71e1929f37acfd07f8690b466f236fa9135f`
+- `corpus-all/corpus.json`: `e217e8cc341db6fc94c4da17f9780a725fb2aca5c73c16a0591e061aee6864e0`
+- `smoke-run/repeats.jsonl`: `a7ef02a3dfd55f1f1850c1109e8b1c5be8ac5a73681866afe656894902704413`
+- `core-run/repeats.jsonl`: `7360b326a7f088fe49f016324d6140ffa35b8468bfc793a54e2282477d5df2c7`
+- `stress-run/repeats.jsonl`: `400ab9944248ce4215dd6023abb3f9eed9bf19482ec8403031389b99384b20d1`
+- `core-run/summary.csv`: `a047cc5b35ec19f7e09e5179438c060b6f956b90e2d6b43751b82cda200ce941`
+- `RUN-REPORT.md`: `4144895a20058d4bcc6d6d4a72d640799002f4f5112b9800ed78969f09b20e3d`
 
 ### Tier outcomes (timeout 120 s per invocation, 3 repeats interleaved)
 
@@ -262,8 +292,11 @@ python3 tools/profile_runner.py build/choi_benchmark build/general-smoke/general
   --build "Release local" --modes full 1 4 --repeats 3 --timeout 120 \
   --assembly-binary build/experiment_assembly
 
-# Reproduce scaling-full rings & per-size assembly operation counters
-python3 tools/benchmark.py rings --sizes 8 12 16 24 32 --seeds 3 > build/scaling_rings.txt
+# Reproduce scaling-full rings (all three families: 45 cases) & per-size assembly counters
+: > build/scaling_rings.txt
+for fam in star spiky mild; do
+  python3 tools/benchmark.py rings --family "$fam" --sizes 8 12 16 24 32 --seeds 3 >> build/scaling_rings.txt
+done
 python3 tools/profile_runner.py build/choi_benchmark build/scaling_rings.txt build/profile-scaling \
   --workload-name scaling-full --solver-rev "$(git rev-parse HEAD)" \
   --ray-rev "$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' CMakeLists.txt | awk '{print $2}')" \
@@ -271,12 +304,19 @@ python3 tools/profile_runner.py build/choi_benchmark build/scaling_rings.txt bui
 
 for n in 8 12 16 20; do
   python3 tools/benchmark.py rings --sizes "$n" --seeds 1 > "build/asm_n${n}.txt"
-  ./build/experiment_assembly "build/asm_n${n}.txt"
+  ./build/experiment_assembly "build/asm_n${n}.txt" incremental
 done
 
-# Reproduce local thread sweep (1, 2, 4, 8, 12 threads) on star-n24-s0
-python3 tools/benchmark.py rings --sizes 24 --seeds 1 > build/n24.txt
-for th in 1 2 4 8 12; do
-  ./build/choi_benchmark build/n24.txt 3 "$th"
-done
+# Reproduce interleaved local thread sweeps (1, 2, 4, 8, 12 threads with --stats)
+python3 tools/benchmark.py rings --sizes 24 --seeds 1 > build/star24.txt
+python3 tools/profile_runner.py build/choi_benchmark build/star24.txt build/thread-sweep-local-star24 \
+  --workload-name thread-sweep-local-star24 --solver-rev "$(git rev-parse HEAD)" \
+  --ray-rev "$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' CMakeLists.txt | awk '{print $2}')" \
+  --build "Release local" --modes 1 2 4 8 12 --repeats 3 --timeout 180
+
+python3 tools/general_corpus.py rings --tier stress --output build/general-stress
+python3 tools/profile_runner.py build/choi_benchmark build/general-stress/general_manifest.json build/thread-sweep-local-convex64 \
+  --workload-name thread-sweep-local-convex64 --solver-rev "$(git rev-parse HEAD)" \
+  --ray-rev "$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' CMakeLists.txt | awk '{print $2}')" \
+  --build "Release local" --modes 1 2 4 8 12 --repeats 3 --timeout 180 --case g2-convex-n64-s0
 ```
