@@ -32,6 +32,7 @@
 #pragma once
 
 #include "choi/algebraic.hpp"
+#include "choi/area_bounds.hpp"
 #include "choi/parallel.hpp"
 #include "choi/rotation.hpp"
 #include "choi/sweep_stats.hpp"
@@ -51,6 +52,154 @@
 namespace choi {
 
 namespace fdetail {
+// Native FLINT fmpq_poly_t wrapper to avoid repeated std::vector<mpq_class> <-> fmpq_poly_t
+// conversions and per-coefficient GMP GCD canonicalization during Type F polynomial algebra.
+struct QPoly {
+    fmpq_poly_t p;
+    QPoly() { fmpq_poly_init(p); }
+    explicit QPoly(long c) {
+        fmpq_poly_init(p);
+        fmpq_poly_set_si(p, c);
+    }
+    QPoly(const QPoly& o) {
+        fmpq_poly_init(p);
+        fmpq_poly_set(p, o.p);
+    }
+    QPoly(QPoly&& o) noexcept {
+        fmpq_poly_init(p);
+        fmpq_poly_swap(p, o.p);
+    }
+    QPoly& operator=(QPoly o) noexcept {
+        fmpq_poly_swap(p, o.p);
+        return *this;
+    }
+    ~QPoly() { fmpq_poly_clear(p); }
+
+    bool is_zero() const { return fmpq_poly_is_zero(p) != 0; }
+    slong degree() const { return fmpq_poly_degree(p); }
+
+    static QPoly linear(const Rational& c0, const Rational& c1) {
+        QPoly r;
+        fmpq_t f;
+        fmpq_init(f);
+        choi::detail::to_fmpq(f, c0);
+        fmpq_poly_set_coeff_fmpq(r.p, 0, f);
+        choi::detail::to_fmpq(f, c1);
+        fmpq_poly_set_coeff_fmpq(r.p, 1, f);
+        fmpq_clear(f);
+        return r;
+    }
+    static QPoly from_poly(const Poly& v) {
+        QPoly r;
+        fmpq_t f;
+        fmpq_init(f);
+        for (size_t i = 0; i < v.size(); ++i) {
+            choi::detail::to_fmpq(f, v[i]);
+            fmpq_poly_set_coeff_fmpq(r.p, static_cast<slong>(i), f);
+        }
+        fmpq_clear(f);
+        return r;
+    }
+    Poly to_poly() const {
+        Poly out;
+        const slong len = fmpq_poly_length(p);
+        out.reserve(static_cast<size_t>(len));
+        fmpq_t f;
+        fmpq_init(f);
+        for (slong i = 0; i < len; ++i) {
+            fmpq_poly_get_coeff_fmpq(f, p, i);
+            out.push_back(choi::detail::from_fmpq(f));
+        }
+        fmpq_clear(f);
+        return trim(std::move(out));
+    }
+    friend QPoly operator+(const QPoly& a, const QPoly& b) {
+        QPoly r;
+        fmpq_poly_add(r.p, a.p, b.p);
+        return r;
+    }
+    friend QPoly operator-(const QPoly& a, const QPoly& b) {
+        QPoly r;
+        fmpq_poly_sub(r.p, a.p, b.p);
+        return r;
+    }
+    friend QPoly operator-(const QPoly& a) {
+        QPoly r;
+        fmpq_poly_neg(r.p, a.p);
+        return r;
+    }
+    friend QPoly operator*(const QPoly& a, const QPoly& b) {
+        QPoly r;
+        fmpq_poly_mul(r.p, a.p, b.p);
+        return r;
+    }
+    friend bool operator==(const QPoly& a, const QPoly& b) { return fmpq_poly_equal(a.p, b.p) != 0; }
+};
+
+struct QLocalLin {
+    QPoly X, Y;
+};
+inline QLocalLin local_lin_q(const prs::Point& pt, int quadrant) {
+    Rational X = pt.x, Y = pt.y;
+    for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
+        Rational nx = Y, ny = -X;
+        X = nx;
+        Y = ny;
+    }
+    return {QPoly::linear(X, Y), QPoly::linear(Y, -X)};
+}
+
+struct QFrac {
+    QPoly N, D;
+    Frac to_frac() const { return {N.to_poly(), D.to_poly()}; }
+};
+inline QFrac qconst(long c) { return {QPoly(c), QPoly(1)}; }
+inline QFrac qlin(const QPoly& p) { return {p, QPoly(1)}; }
+inline QFrac qsub(const QFrac& a, const QFrac& b) {
+    if (a.D == b.D) return {a.N - b.N, a.D};
+    return {a.N * b.D - b.N * a.D, a.D * b.D};
+}
+inline QFrac qadd(const QFrac& a, const QFrac& b) {
+    if (a.D == b.D) return {a.N + b.N, a.D};
+    return {a.N * b.D + b.N * a.D, a.D * b.D};
+}
+inline QFrac qmul(const QFrac& a, const QFrac& b) { return {a.N * b.N, a.D * b.D}; }
+inline QFrac qdiv(const QFrac& a, const QFrac& b) { return {a.N * b.D, a.D * b.N}; }
+inline QFrac qhalf(const QFrac& a) {
+    QFrac r = a;
+    fmpq_poly_scalar_mul_si(r.D.p, r.D.p, 2);
+    return r;
+}
+inline QFrac qreduce(QFrac f) {
+    if (f.N.is_zero()) return {QPoly(), QPoly(1)};
+    if (f.D.degree() <= 0) return f;
+    fmpq_poly_t G;
+    fmpq_poly_init(G);
+    fmpq_poly_gcd(G, f.N.p, f.D.p);
+    if (fmpq_poly_degree(G) > 0) {
+        fmpq_poly_div(f.N.p, f.N.p, G);
+        fmpq_poly_div(f.D.p, f.D.p, G);
+    }
+    fmpq_poly_clear(G);
+    return f;
+}
+inline QFrac qx_at(const QLocalLin& E1, const QLocalLin& E2, const QFrac& Y) {
+    const QPoly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+    return {E1.X * dY * Y.D + (Y.N - E1.Y * Y.D) * dX, dY * Y.D};
+}
+inline QFrac qy_at(const QLocalLin& E1, const QLocalLin& E2, const QFrac& X) {
+    const QPoly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
+    return {E1.Y * dX * X.D + (X.N - E1.X * X.D) * dY, dX * X.D};
+}
+inline QFrac qcorner_gap(const QFrac& X, const QFrac& Y, const QLocalLin& E1, const QLocalLin& E2) {
+    return qsub(qmul(qsub(X, qlin(E1.X)), qlin(E2.Y - E1.Y)), qmul(qsub(Y, qlin(E1.Y)), qlin(E2.X - E1.X)));
+}
+inline QPoly qderiv(const QPoly& a) {
+    QPoly r;
+    fmpq_poly_derivative(r.p, a.p);
+    return r;
+}
+
 inline Frac sub(const Frac& a, const Frac& b) {
     if (a.D == b.D) return {a.N - b.N, a.D};
     return {a.N * b.D - b.N * a.D, a.D * b.D};
@@ -66,42 +215,11 @@ inline Frac lin(const Poly& p) { return frac(p); }
 // N/D in lowest terms (gcd cancelled), so that no removable 0/0 is mistaken for a
 // degenerate rectangle.
 inline Frac reduce(const Frac& f) {
-    auto to = [](fmpq_poly_t out, const Poly& p) {
-        fmpq_poly_zero(out);
-        fmpq_t c;
-        fmpq_init(c);
-        for (size_t i = 0; i < p.size(); ++i) {
-            choi::detail::to_fmpq(c, p[i]);
-            fmpq_poly_set_coeff_fmpq(out, static_cast<slong>(i), c);
-        }
-        fmpq_clear(c);
-    };
-    auto from = [](const fmpq_poly_t in) {
-        Poly p;
-        fmpq_t c;
-        fmpq_init(c);
-        for (slong i = 0; i < fmpq_poly_length(in); ++i) {
-            fmpq_poly_get_coeff_fmpq(c, in, i);
-            p.push_back(choi::detail::from_fmpq(c));
-        }
-        fmpq_clear(c);
-        return trim(p);
-    };
     if (trim(f.N).empty()) return {Poly{}, Poly{Rational(1)}};
-    fmpq_poly_t N, D, G, Q;
-    fmpq_poly_init(N), fmpq_poly_init(D), fmpq_poly_init(G), fmpq_poly_init(Q);
-    to(N, f.N);
-    to(D, f.D);
-    fmpq_poly_gcd(G, N, D);
-    Frac out = f;
-    if (fmpq_poly_degree(G) > 0) {
-        fmpq_poly_div(Q, N, G);
-        out.N = from(Q);
-        fmpq_poly_div(Q, D, G);
-        out.D = from(Q);
-    }
-    fmpq_poly_clear(N), fmpq_poly_clear(D), fmpq_poly_clear(G), fmpq_poly_clear(Q);
-    return out;
+    const Poly td = trim(f.D);
+    if (td.size() <= 1) return {trim(f.N), td};
+    QFrac qf{QPoly::from_poly(f.N), QPoly::from_poly(td)};
+    return qreduce(std::move(qf)).to_frac();
 }
 inline Rational eval(const Poly& p, const Rational& t) {
     Rational r = 0;
@@ -182,78 +300,99 @@ class TypeF {
     struct Rect {
         Frac L, B, R, T;
         Frac s;  // parameter of c along e1 (0 at e1's start, 1 at its end)
+        fdetail::QFrac qL, qB, qR, qT, qs;  // native FLINT fmpq_poly_t forms (no re-conversion)
     };
     LocalLin V(int i, int q) const { return local_lin(P_.vertex(i), q); }
+    fdetail::QLocalLin Vq(int i, int q) const { return fdetail::local_lin_q(P_.vertex(i), q); }
     // Gamma_theta(Z)'s sides as rational functions of t: deterministic, so memoized. One
     // evaluation asks for the same (Z, q) many times (area, its BC polynomials, feasibility
-    // and the shape test at every candidate angle). The cache is cleared when it is large.
+    // and the shape test at every candidate angle). The cache scales with n and clears when full.
     const Rect& rect(const FDS& Z, int q) const {
         const auto key = std::make_pair(Z, q);
         auto& cache = worker_ ? worker_->rect_cache : rect_cache_;
         auto it = cache.find(key);
         if (it != cache.end()) return it->second;
-        if (cache.size() >= 4096) cache.clear();
+        const size_t cap = std::max<size_t>(4096, static_cast<size_t>(n_) * 256);
+        if (cache.size() >= cap) cache.clear();
         return cache.emplace(key, compute_rect(Z, q)).first->second;
     }
     Rect compute_rect(const FDS& Z, int q) const {
         using namespace fdetail;
-        const LocalLin A = V(Z.e1, q), Bv = V(P_.next(Z.e1), q);
-        const LocalLin E2a = V(Z.e2, q), E2b = V(P_.next(Z.e2), q), Ela = V(Z.el, q), Elb = V(P_.next(Z.el), q);
+        const QLocalLin A = Vq(Z.e1, q), Bv = Vq(P_.next(Z.e1), q);
+        const QLocalLin E2a = Vq(Z.e2, q), E2b = Vq(P_.next(Z.e2), q), Ela = Vq(Z.el, q), Elb = Vq(P_.next(Z.el), q);
         // c(s) = A + s (Bv - A): X = aX + s dX, Y = aY + s dY.
-        const Frac aX = lin(A.X), aY = lin(A.Y), dX = lin(Bv.X - A.X), dY = lin(Bv.Y - A.Y);
+        const QFrac aX = qlin(A.X), aY = qlin(A.Y), dX = qlin(Bv.X - A.X), dY = qlin(Bv.Y - A.Y);
         // Width W(s) = x_e2(c_y) - c_x and height H(s) = c_y - y_el(c_x) are linear in s:
         // value at s = 0 and slope.
-        auto at_s = [&](const Frac& s) { return std::make_pair(add(aX, mul(s, dX)), add(aY, mul(s, dY))); };
-        auto W = [&](const Frac& s) {
+        auto at_s = [&](const QFrac& s) { return std::make_pair(qadd(aX, qmul(s, dX)), qadd(aY, qmul(s, dY))); };
+        auto W = [&](const QFrac& s) {
             const auto [cx, cy] = at_s(s);
-            return sub(x_at(E2a, E2b, cy), cx);
+            return qsub(qx_at(E2a, E2b, cy), cx);
         };
-        auto H = [&](const Frac& s) {
+        auto H = [&](const QFrac& s) {
             const auto [cx, cy] = at_s(s);
-            return sub(cy, y_at(Ela, Elb, cx));
+            return qsub(cy, qy_at(Ela, Elb, cx));
         };
-        const Frac zero = lin({}), one = lin({Rational(1)});
-        Frac s;
+        const QFrac zero = qconst(0), one = qconst(1);
+        QFrac qs;
         if (!Z.f2()) {
-            if (Z.shape == FDS::EndA) s = zero;
-            else if (Z.shape == FDS::EndB) s = one;
+            if (Z.shape == FDS::EndA) qs = zero;
+            else if (Z.shape == FDS::EndB) qs = one;
             else {
                 // s_t: W = 0; s_w: H = 0; the midpoint of wt is at their mean.
-                const Frac W0 = W(zero), W1 = sub(W(one), W0), H0 = H(zero), H1 = sub(H(one), H0);
-                const Frac st = div(sub(zero, W0), W1), sw = div(sub(zero, H0), H1);
-                s = half(add(st, sw));
+                const QFrac W0 = W(zero), W1 = qsub(W(one), W0), H0 = H(zero), H1 = qsub(H(one), H0);
+                const QFrac st = qdiv(qsub(zero, W0), W1), sw = qdiv(qsub(zero, H0), H1);
+                qs = qreduce(qhalf(qadd(st, sw)));
             }
         } else {
             // The bottom-right corner (x_e2(c_y), y_el(c_x)) on the line of er: linear in s.
-            const LocalLin Ea = V(Z.er, q), Eb = V(P_.next(Z.er), q);
-            auto G = [&](const Frac& s0) {
+            const QLocalLin Ea = Vq(Z.er, q), Eb = Vq(P_.next(Z.er), q);
+            auto G = [&](const QFrac& s0) {
                 const auto [cx, cy] = at_s(s0);
-                return corner_gap(x_at(E2a, E2b, cy), y_at(Ela, Elb, cx), Ea, Eb);
+                return qcorner_gap(qx_at(E2a, E2b, cy), qy_at(Ela, Elb, cx), Ea, Eb);
             };
-            const Frac G0 = G(zero), G1 = sub(G(one), G0);
-            s = div(sub(zero, G0), G1);
+            const QFrac G0 = G(zero), G1 = qsub(G(one), G0);
+            qs = qreduce(qdiv(qsub(zero, G0), G1));
         }
-        s = reduce(s);
-        const auto [cx, cy] = at_s(s);
-        return {reduce(cx), reduce(y_at(Ela, Elb, cx)), reduce(x_at(E2a, E2b, cy)), reduce(cy), s};
+        QFrac qL, qT;
+        if (!Z.f2() && Z.shape == FDS::EndA) {
+            qL = aX;
+            qT = aY;
+        } else if (!Z.f2() && Z.shape == FDS::EndB) {
+            qL = qlin(Bv.X);
+            qT = qlin(Bv.Y);
+        } else {
+            auto [cx, cy] = at_s(qs);
+            qL = qreduce(std::move(cx));
+            qT = qreduce(std::move(cy));
+        }
+        QFrac qB = qreduce(qy_at(Ela, Elb, qL));
+        QFrac qR = qreduce(qx_at(E2a, E2b, qT));
+        return {qL.to_frac(), qB.to_frac(), qR.to_frac(), qT.to_frac(), qs.to_frac(),
+                std::move(qL), std::move(qB), std::move(qR), std::move(qT), std::move(qs)};
     }
     // (X - E1x) dY - (Y - E1y) dX: zero when (X, Y) is on the line E1 E2.
     static Frac corner_gap(const Frac& X, const Frac& Y, const LocalLin& E1, const LocalLin& E2) {
         using namespace fdetail;
         return sub(mul(sub(X, lin(E1.X)), lin(E2.Y - E1.Y)), mul(sub(Y, lin(E1.Y)), lin(E2.X - E1.X)));
     }
-    Frac area(const FDS& Z, int q) const {
+    fdetail::QFrac area_q(const FDS& Z, int q) const {
         using namespace fdetail;
-        const Rect r = rect(Z, q);
-        const Frac a = reduce(mul(reduce(sub(r.R, r.L)), reduce(sub(r.T, r.B))));
-        return {a.N, a.D * Poly{Rational(1), Rational(0), Rational(1)}};  // true area: / (1 + t^2)
+        const Rect& r = rect(Z, q);
+        QFrac a = qreduce(qmul(qreduce(qsub(r.qR, r.qL)), qreduce(qsub(r.qT, r.qB))));
+        QPoly one_plus_t2;
+        fmpq_poly_set_coeff_si(one_plus_t2.p, 0, 1);
+        fmpq_poly_set_coeff_si(one_plus_t2.p, 2, 1);
+        a.D = a.D * one_plus_t2;
+        return a;
     }
+    Frac area(const FDS& Z, int q) const { return area_q(Z, q).to_frac(); }
     // F1: the shape is Gamma's (the midpoint on e1, else the closer endpoint) at (q, t).
     bool active(const FDS& Z, int q, const RealRoot& t) const {
         if (Z.f2()) return true;
         FDS M = Z;
         M.shape = FDS::Mid;
-        const Frac sf = rect(M, q).s;
+        const Frac& sf = rect(M, q).s;
         if (sign_at(sf.D, t) == 0) return false;
         const FieldValue s = value_at(sf, t);
         if (Z.shape == FDS::Mid) return sgn(s) >= 0 && sgn(s - FieldValue(1)) <= 0;
@@ -275,7 +414,7 @@ class TypeF {
     // from the bottom-left (on el) rightward. Each must reach the next corner.
     bool feasible_by_rays(const FDS& Z, int q, const RealRoot& t) const {
         ++st().feasibility_checks;
-        const Rect r = rect(Z, q);
+        const Rect& r = rect(Z, q);
         for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
             if (sign_at(f->D, t) == 0) return false;
         const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
@@ -315,7 +454,7 @@ class TypeF {
     // The earlier test: O(n) exact scan in Q(t*). No edge meets the open box, and its
     // centre is inside.
     bool feasible_by_scan(const FDS& Z, int q, const RealRoot& t) const {
-        const Rect r = rect(Z, q);
+        const Rect& r = rect(Z, q);
         for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
             if (sign_at(f->D, t) == 0) return false;
         const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
@@ -376,24 +515,25 @@ class TypeF {
     // end vertex of an edge in Z.
     std::vector<Poly> bc_polys(const FDS& Z, int q) const {
         using namespace fdetail;
-        const Rect r = rect(Z, q);
+        const Rect& r = rect(Z, q);
         std::vector<Poly> out;
+        out.reserve(10);
         // The corner (X, Y), on the line of edge e, is at its end w exactly when
-        // (corner - w) . (direction of e) = 0. (One coordinate alone is not enough: it
-        // vanishes all along e when e is horizontal or vertical.)
-        auto at_end = [&](const Frac& X, const Frac& Y, int e, int w) {
-            const LocalLin l = V(w, q), a = V(e, q), b = V(P_.next(e), q);
-            const Frac d = add(mul(sub(X, lin(l.X)), lin(b.X - a.X)), mul(sub(Y, lin(l.Y)), lin(b.Y - a.Y)));
-            out.push_back(reduce(d).N);
+        // (corner - w) . (direction of e) = 0. Computed natively in fmpq_poly_t.
+        auto at_end = [&](const QFrac& X, const QFrac& Y, int e, int w) {
+            const QLocalLin l = Vq(w, q), a = Vq(e, q), b = Vq(P_.next(e), q);
+            const QFrac d = qadd(qmul(qsub(X, qlin(l.X)), qlin(b.X - a.X)),
+                                 qmul(qsub(Y, qlin(l.Y)), qlin(b.Y - a.Y)));
+            out.push_back(qreduce(d).N.to_poly());
         };
         if (Z.shape == FDS::Mid || Z.f2()) {  // c at an end of e1
             out.push_back(r.s.N);
-            out.push_back(sub(r.s, lin({Rational(1)})).N);
+            out.push_back((r.qs.N - r.qs.D).to_poly());
         }
-        for (int w : {Z.e2, P_.next(Z.e2)}) at_end(r.R, r.T, Z.e2, w);  // top-right at an end of e2
-        for (int w : {Z.el, P_.next(Z.el)}) at_end(r.L, r.B, Z.el, w);  // bottom-left at an end of el
+        for (int w : {Z.e2, P_.next(Z.e2)}) at_end(r.qR, r.qT, Z.e2, w);  // top-right at an end of e2
+        for (int w : {Z.el, P_.next(Z.el)}) at_end(r.qL, r.qB, Z.el, w);  // bottom-left at an end of el
         if (Z.f2())
-            for (int w : {Z.er, P_.next(Z.er)}) at_end(r.R, r.B, Z.er, w);  // bottom-right at an end of er
+            for (int w : {Z.er, P_.next(Z.er)}) at_end(r.qR, r.qB, Z.er, w);  // bottom-right at an end of er
         if (!Z.f2()) {
             // F1 with the free bottom-right corner on an edge of Z itself (reading F11): the
             // bottom side flush with el (el horizontal) or the right side flush with e2 (e2
@@ -426,12 +566,36 @@ class TypeF {
             return active(Z, q, t) && feasible(Z, q, t);
         };
         std::optional<FieldValue> above_sq;
-        if (above) above_sq = FieldValue::generator(*above) * FieldValue::generator(*above);
+        double fl = 0.0;
+        if (above) {
+            above_sq = FieldValue::generator(*above) * FieldValue::generator(*above);
+            fl = lower_double(*above);
+        }
         for (int q = 0; q < 4; ++q) {
             // Pruned mode: skip the chart if no rectangle of Z oriented in it can beat *above.
             if (above_sq && sgn(FieldValue(charts ? (*charts)[static_cast<size_t>(q)] : chart_bound_sq(Z, q)) - *above_sq) < 0)
                 continue;
-            const Frac A = area(Z, q);
+            const fdetail::QFrac Aq = area_q(Z, q);
+            const Frac A = Aq.to_frac();
+            // Pruned mode: rigorous Arb upper bound on |A(t)| over t in [0, +infinity) before
+            // computing derivatives, BC polynomials, or isolating any roots. Only run when A.D
+            // has all same-sign coefficients (Descartes guarantees no pole on [0, +infinity),
+            // avoiding deep bisection that would fail open at a pole).
+            if (above && !A.D.empty() && A.D[0] != 0) {
+                const int s0 = sgn(A.D[0]);
+                bool no_pos_pole = true;
+                for (size_t i = 1; i < A.D.size(); ++i) {
+                    const int si = sgn(A.D[i]);
+                    if (si != 0 && si != s0) {
+                        no_pos_pole = false;
+                        break;
+                    }
+                }
+                if (no_pos_pole) {
+                    const auto ub = area_upper_bound(A.N, A.D, Rational(0), std::nullopt);
+                    if (ub && *ub < fl) continue;
+                }
+            }
             // One evaluation per angle (issue #51): a stationary root can also be a breaking
             // one, and several breaking polynomials can share a root. Each angle's area, its
             // pruning test and its validity are computed once; both classifications are kept.
@@ -458,21 +622,29 @@ class TypeF {
                 if (!a.area) a.area = value_at(A, x.t).to_root();
                 out.push_back({Z, x, *a.area, bc});
             };
-            const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
-            std::vector<RealRoot> g_roots;  // isolated once, for sign_before
-            if (!g.empty()) g_roots = RealRoot::real_roots(g);
-            // The chart's stationary roots: the stored roots at t >= 0, which is what
-            // roots_in_quadrant would isolate again (issue #51); the negative ones stay for
-            // sign_before at t = 0.
-            const RealRoot t0(Rational(0));
-            for (const RealRoot& r : g_roots) {
-                if (r < t0) continue;
-                // A root at a chart boundary (t = 0) is a candidate too: sign_before samples
-                // t < 0, where the chart's parametrisation is that of the same family on the
-                // previous chart (review 4: a stationary F2 maximum at t = 0 was skipped as
-                // "measure zero").
-                if (!(sign_before(g, r, g_roots) > 0 && sign_after(g, r) < 0)) continue;
-                take(Angle(q, r), false);
+            const fdetail::QPoly gq = fdetail::qderiv(Aq.N) * Aq.D - Aq.N * fdetail::qderiv(Aq.D);
+            const Poly g = gq.to_poly();
+            if (g.size() >= 2) {
+                // Exact local-maximum sign test via Taylor's theorem at a root r >= 0 of g:
+                // g turns from > 0 to < 0 at r iff the first nonzero derivative g^(k)(r) has
+                // odd order k and negative sign. Avoids negative-root isolation and rational_between.
+                const Poly gp = derivative(g);
+                auto is_local_max = [&](const RealRoot& r) {
+                    int s = sign_at(gp, r);
+                    if (s != 0) return s < 0;
+                    Poly dk = gp;
+                    bool odd = true;
+                    while (dk.size() >= 2) {
+                        dk = derivative(dk);
+                        odd = !odd;
+                        s = sign_at(dk, r);
+                        if (s != 0) return odd && s < 0;
+                    }
+                    return false;
+                };
+                for (const Angle& x : roots_in_quadrant(g, q)) {
+                    if (is_local_max(x.t)) take(x, false);
+                }
             }
             for (const Poly& p : bc_polys(Z, q))
                 for (const auto& x : isolate_condition_angles(p, q, stats)) take(x, true);
