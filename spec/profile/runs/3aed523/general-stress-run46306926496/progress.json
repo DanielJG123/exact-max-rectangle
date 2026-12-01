@@ -1,0 +1,17 @@
+{
+  "completed": 123,
+  "total": 534,
+  "percent": 23.03,
+  "elapsed_s": 7188.161,
+  "eta_s": 24018.978,
+  "counts": {
+    "solved": 116,
+    "scope_rejection": 0,
+    "timeout": 7,
+    "error": 0
+  },
+  "last_case": "g2-star-n64-s2",
+  "last_mode": "4",
+  "last_status": "solved",
+  "running": true
+}
