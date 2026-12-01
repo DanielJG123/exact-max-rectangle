@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Unit tests for tools/release_helper.py fetch-prs and the upstream pin (#117, #119)."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import pathlib
+import sys
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import release_helper as rh  # noqa: E402
+
+VERSION = "0.2.0"
+ASSET = f"pedestrian-ray-shooting-{VERSION}.tar.gz"
+CMAKE = (
+    "project(choi_exact VERSION 0.1.0 LANGUAGES CXX)\n"
+    "find_package(pedestrian_ray_shooting 0.2 CONFIG QUIET)\n"
+    "FetchContent_Declare(prs GIT_REPOSITORY https://example.invalid/prs.git\n"
+    f"    GIT_TAG {'a' * 40})  # v{VERSION}\n"
+)
+
+
+def make_archive(path: pathlib.Path, version: str = VERSION, extra: str | None = None) -> str:
+    top = f"pedestrian-ray-shooting-{VERSION}"
+    files = {
+        f"{top}/include/prs/geometry.hpp": b"// header\n",
+        f"{top}/lib/cmake/pedestrian_ray_shooting/pedestrian_ray_shootingConfigVersion.cmake":
+            f'set(PACKAGE_VERSION "{version}")\n'.encode(),
+    }
+    if extra:
+        files[extra] = b"x"
+    with tarfile.open(path, "w:gz") as tf:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class FetchPrsTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = pathlib.Path(self._tmp.name)
+        self.root = self.tmp / "repo"
+        (self.root / "tools").mkdir(parents=True)
+        (self.root / "CMakeLists.txt").write_text(CMAKE, encoding="utf-8")
+        self.mirror = self.tmp / "mirror"
+        (self.mirror / f"v{VERSION}").mkdir(parents=True)
+        self.archive = self.mirror / f"v{VERSION}" / ASSET
+        self.digest = make_archive(self.archive)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def pin(self, digest: str):
+        (self.root / rh.PRS_PIN_FILE).write_text(f"# comment\n{digest}  {ASSET}\n", encoding="utf-8")
+
+    def upstream(self, name: str, digest: str):
+        (self.mirror / f"v{VERSION}" / name).write_text(f"{digest}  {ASSET}\n", encoding="utf-8")
+
+    def fetch(self, expect: str = "") -> pathlib.Path:
+        args = argparse.Namespace(root=str(self.root), dest=str(self.tmp / "out"), base_url=self.mirror.as_uri(),
+                                  expect_sha256=expect, github_output="")
+        with redirect_stdout(io.StringIO()):
+            rh.cmd_fetch_prs(args)
+        return self.tmp / "out" / f"pedestrian-ray-shooting-{VERSION}"
+
+    def test_metadata_resolves_pin_once(self):
+        self.pin(self.digest)
+        self.assertEqual(rh.parse_cmake(self.root)[3], VERSION)
+        self.assertEqual(rh.pinned_prs_sha256(self.root, VERSION), self.digest)
+        self.assertEqual(rh.pinned_prs_sha256(self.root, "9.9.9"), "")
+
+    def test_pinned_digest_verifies_and_extracts(self):
+        self.pin(self.digest)
+        prefix = self.fetch()
+        self.assertTrue((prefix / "include/prs/geometry.hpp").is_file())
+
+    def test_upstream_checksum_alone_is_enough(self):
+        self.upstream("SHA256SUMS.txt", self.digest)
+        self.fetch()
+
+    def test_wrong_pinned_digest_fails(self):
+        self.pin("0" * 64)
+        with self.assertRaises(SystemExit) as cm:
+            self.fetch()
+        self.assertIn("checksum mismatch", str(cm.exception))
+
+    def test_upstream_disagreeing_with_pin_fails(self):
+        self.pin(self.digest)
+        self.upstream(f"{ASSET}.sha256", "f" * 64)
+        with self.assertRaises(SystemExit):
+            self.fetch()
+
+    def test_wrong_expect_override_fails(self):
+        self.pin(self.digest)
+        with self.assertRaises(SystemExit):
+            self.fetch(expect="0" * 64)
+
+    def test_no_checksum_anywhere_is_refused(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.fetch()
+        self.assertIn("no checksum", str(cm.exception))
+
+    def test_missing_asset_is_reported(self):
+        self.pin(self.digest)
+        self.archive.unlink()
+        with self.assertRaises(SystemExit) as cm:
+            self.fetch()
+        self.assertIn("not found", str(cm.exception))
+
+    def test_unexpected_member_and_version_mismatch_refused(self):
+        digest = make_archive(self.archive, extra="../escape")
+        self.pin(digest)
+        with self.assertRaises(SystemExit):
+            self.fetch()
+        digest = make_archive(self.archive, version="0.3.0")
+        self.pin(digest)
+        with self.assertRaises(SystemExit) as cm:
+            self.fetch()
+        self.assertIn("does not declare version", str(cm.exception))
+
+    def test_repository_pin_matches_cmakelists(self):
+        # The committed pin file must cover the version CMakeLists.txt pins (or upstream must
+        # publish checksums; fetch-prs reports which). Guard the common mistake early.
+        version = rh.parse_cmake(ROOT)[3]
+        self.assertTrue(rh.pinned_prs_sha256(ROOT, version) or version != VERSION,
+                        f"{rh.PRS_PIN_FILE} has no digest for v{version}")
+
+
+if __name__ == "__main__":
+    unittest.main()

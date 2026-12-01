@@ -142,8 +142,21 @@ Requires **GMP** (with C++ bindings `gmpxx`), **MPFR**, and **FLINT ≥ 3.0**:
 You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, matching the
 pinned `v0.2.0` release of
 [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)).
-Extract a release archive or install it to a prefix from the `v0.2.0` tag (on macOS with
-Homebrew, pass `-DCMAKE_PREFIX_PATH="$(brew --prefix)"` so CMake finds Homebrew GMP):
+Download its release archive, check it against the digest this repository pins in
+[`tools/prs-release.sha256`](tools/prs-release.sha256) (v0.2.0 publishes no checksum file of
+its own), and extract it. The extracted directory is a CMake prefix:
+
+```sh
+curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.0/pedestrian-ray-shooting-0.2.0.tar.gz
+echo "fe2a29579e19fdcf082c93439680de45ccac77182495f975e9b5204c98b57060  pedestrian-ray-shooting-0.2.0.tar.gz" | sha256sum -c
+tar -xzf pedestrian-ray-shooting-0.2.0.tar.gz    # prefix: ./pedestrian-ray-shooting-0.2.0
+```
+
+(On macOS use `shasum -a 256 -c` for `sha256sum -c`.) This is the archive the release
+workflow installs in every job (`python3 tools/release_helper.py fetch-prs --dest DIR` does
+the same download, check and extraction), and one job checks that it matches the pinned
+source. To build from source instead, install the pinned tag; on macOS with Homebrew, pass
+`-DCMAKE_PREFIX_PATH="$(brew --prefix)"` so CMake finds Homebrew GMP:
 
 ```sh
 git clone --branch v0.2.0 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src

@@ -1,0 +1,42 @@
+name: Fetch pinned pedestrian-ray-shooting release
+description: >-
+  Download the pedestrian-ray-shooting release archive pinned in CMakeLists.txt (the
+  version in the GIT_TAG comment), verify its SHA-256 against tools/prs-release.sha256
+  and the upstream checksum files when published, and extract it to a CMake prefix
+  (issues #117 and #119). Works on Linux, macOS and Windows runners.
+inputs:
+  dest:
+    description: Directory to extract into; the prefix is <dest>/pedestrian-ray-shooting-<version>
+    required: false
+    default: ${{ runner.temp }}/prs-release
+  expect-sha256:
+    description: Require exactly this digest instead of the pinned/upstream ones (negative tests)
+    required: false
+    default: ''
+outputs:
+  prefix:
+    description: Extracted CMake prefix (forward slashes, usable in CMAKE_PREFIX_PATH)
+    value: ${{ steps.fetch.outputs.prefix }}
+  sha256:
+    description: SHA-256 of the verified archive
+    value: ${{ steps.fetch.outputs.sha256 }}
+  asset:
+    description: Archive file name
+    value: ${{ steps.fetch.outputs.asset }}
+  version:
+    description: pedestrian-ray-shooting version
+    value: ${{ steps.fetch.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - id: fetch
+      shell: bash
+      env:
+        DEST: ${{ inputs.dest }}
+        EXPECT: ${{ inputs.expect-sha256 }}
+      run: |
+        # Needs this repository checked out at $GITHUB_WORKSPACE (for the pin and the helper).
+        if [ "$RUNNER_OS" = "Windows" ]; then PY=python; else PY=python3; fi
+        args=(fetch-prs --root "$GITHUB_WORKSPACE" --dest "$DEST" --github-output "$GITHUB_OUTPUT")
+        if [ -n "$EXPECT" ]; then args+=(--expect-sha256 "$EXPECT"); fi
+        "$PY" "$GITHUB_WORKSPACE/tools/release_helper.py" "${args[@]}"

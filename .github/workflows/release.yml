@@ -13,6 +13,8 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'tools/release_helper.py'
+      - 'tools/prs-release.sha256'
+      - '.github/actions/fetch-prs/**'
       - 'CMakeLists.txt'
       - 'CITATION.cff'
       - 'tests/package_consumer/**'
@@ -44,6 +46,12 @@ jobs:
       prs_minor: ${{ steps.meta.outputs.prs_minor }}
       prs_version: ${{ steps.meta.outputs.prs_version }}
       prs_git_tag: ${{ steps.meta.outputs.prs_git_tag }}
+      # The one place the upstream pin is resolved (from CMakeLists.txt's GIT_TAG and its
+      # "# vX.Y.Z" comment); every job installs that release's archive via
+      # .github/actions/fetch-prs, and prs-source-build checks it against the pinned SHA.
+      prs_tag: ${{ steps.meta.outputs.prs_tag }}
+      prs_asset: ${{ steps.meta.outputs.prs_asset }}
+      prs_asset_url: ${{ steps.meta.outputs.prs_asset_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +61,8 @@ jobs:
         env:
           INPUT_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: python3 tools/release_helper.py check-metadata --tag "$INPUT_TAG" --github-output "$GITHUB_OUTPUT"
+      - name: Unit-test the release helper (fetch-prs, upstream pin)
+        run: python3 tests/test_release_helper.py
 
   verify-suite:
     name: Release CTest suite
@@ -72,18 +82,22 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error -j 2
 
-  package-cpp:
-    name: Build C++ CMake package (#46)
+  prs-source-build:
+    # The one job that still builds pedestrian-ray-shooting from source at the pinned SHA
+    # (#117). It checks that the release archive every other job installs is that source's
+    # install tree, so a missing or broken upstream asset is reported here, by name, and it
+    # proves that a wrong checksum stops the download.
+    name: Pinned pedestrian-ray-shooting source matches its release archive
     needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
-      - name: Install pinned pedestrian-ray-shooting to temporary prefix
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev ninja-build
+      - name: Build and install the pinned source
         env:
           PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
         run: |
@@ -92,14 +106,66 @@ jobs:
           cmake -S "$RUNNER_TEMP/prs-src" -B "$RUNNER_TEMP/prs-build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
             -DCMAKE_INSTALL_LIBDIR=lib
-          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"
+          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-source-install"
+      - name: Fetch and verify the release archive
+        id: prs
+        uses: ./.github/actions/fetch-prs
+      - name: Compare the archive with the source install
+        env:
+          ARCHIVE_PREFIX: ${{ steps.prs.outputs.prefix }}
+          PRS_TAG: ${{ needs.prepare.outputs.prs_tag }}
+          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
+        run: |
+          # Headers and CMake package files must be identical; the archive may add docs.
+          for d in include lib/cmake/pedestrian_ray_shooting; do
+            if ! diff -r "$RUNNER_TEMP/prs-source-install/$d" "$ARCHIVE_PREFIX/$d"; then
+              echo "::error::The ${PRS_TAG} release archive's $d differs from the pinned source ${PRS_GIT_TAG}."
+              exit 1
+            fi
+          done
+          echo "The ${PRS_TAG} archive matches the pinned source ${PRS_GIT_TAG}."
+      - name: A wrong checksum fails the download
+        id: wrong
+        continue-on-error: true
+        uses: ./.github/actions/fetch-prs
+        with:
+          dest: ${{ runner.temp }}/prs-wrong
+          expect-sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+      - name: Require that failure
+        env:
+          OUTCOME: ${{ steps.wrong.outcome }}
+        run: |
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "::error::fetch-prs accepted a wrong checksum (outcome: $OUTCOME)."
+            exit 1
+          fi
+          echo "A wrong checksum was rejected, as required."
+
+  package-cpp:
+    name: Build C++ CMake package (#46)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      prs_sha256: ${{ steps.prs.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
+      - name: Install the pinned pedestrian-ray-shooting release archive
+        id: prs
+        uses: ./.github/actions/fetch-prs
       - name: Configure and create CPack TGZ archive
+        env:
+          PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCHOI_BUILD_TESTS=OFF \
             -DPRS_SOURCE_DIR=/nonexistent \
             -DCMAKE_INSTALL_LIBDIR=lib \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-install"
+            -DCMAKE_PREFIX_PATH="$PRS_PREFIX"
           cpack --config build/CPackConfig.cmake -B dist
       - name: Verify C++ archive layout and relocatability
         env:
@@ -134,28 +200,20 @@ jobs:
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: brew install gmp mpfr flint ninja
-      - name: Install pinned pedestrian-ray-shooting to clean prefix
-        shell: bash
-        env:
-          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
-        run: |
-          SYS_PREFIX="$(brew --prefix 2>/dev/null || echo /usr)"
-          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$RUNNER_TEMP/prs-src"
-          git -C "$RUNNER_TEMP/prs-src" checkout "$PRS_GIT_TAG"
-          cmake -S "$RUNNER_TEMP/prs-src" -B "$RUNNER_TEMP/prs-build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
-            -DCMAKE_PREFIX_PATH="$SYS_PREFIX"
-          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"
+      - name: Install the pinned pedestrian-ray-shooting release archive
+        id: prs
+        uses: ./.github/actions/fetch-prs
       - name: Extract tarball and test standalone consumers
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
         run: |
           SYS_PREFIX="$(brew --prefix 2>/dev/null || echo /usr)"
           mkdir -p "$RUNNER_TEMP/extracted"
           tar -xzf "dist/exact-max-rectangle-${VERSION}.tar.gz" -C "$RUNNER_TEMP/extracted"
           CHOI_PREFIX="$RUNNER_TEMP/extracted/exact-max-rectangle-${VERSION}"
-          PREFIXES="$CHOI_PREFIX;$RUNNER_TEMP/prs-install;$SYS_PREFIX"
+          PREFIXES="$CHOI_PREFIX;$PRS_PREFIX;$SYS_PREFIX"
 
           cmake -S tests/package_consumer -B "$RUNNER_TEMP/consumer-build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PREFIXES"
@@ -197,21 +255,15 @@ jobs:
             mingw-w64-ucrt-x86_64-gmp
             mingw-w64-ucrt-x86_64-mpfr
             mingw-w64-ucrt-x86_64-flint
-      - name: Install pinned pedestrian-ray-shooting to clean prefix
-        env:
-          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
-        run: |
-          SYS_PREFIX="$(cygpath -m "$MINGW_PREFIX")"
-          TMP_WIN="$(cygpath -m "$RUNNER_TEMP")"
-          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$TMP_WIN/prs-src"
-          git -C "$TMP_WIN/prs-src" checkout "$PRS_GIT_TAG"
-          cmake -S "$TMP_WIN/prs-src" -B "$TMP_WIN/prs-build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
-            -DCMAKE_PREFIX_PATH="$SYS_PREFIX"
-          cmake --install "$TMP_WIN/prs-build" --prefix "$TMP_WIN/prs-install"
+      - name: Install the pinned pedestrian-ray-shooting release archive
+        id: prs
+        # The action runs in the runner's own bash with the hosted Python; its prefix output
+        # is a C:/... path that the MSYS2 CMake below accepts.
+        uses: ./.github/actions/fetch-prs
       - name: Extract tarball and test standalone consumers
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
         run: |
           SYS_PREFIX="$(cygpath -m "$MINGW_PREFIX")"
           TMP_WIN="$(cygpath -m "$RUNNER_TEMP")"
@@ -219,7 +271,7 @@ jobs:
           mkdir -p "$TMP_UNIX/extracted"
           tar -xzf "dist/exact-max-rectangle-${VERSION}.tar.gz" -C "$TMP_UNIX/extracted"
           CHOI_PREFIX="$TMP_WIN/extracted/exact-max-rectangle-${VERSION}"
-          PREFIXES="${CHOI_PREFIX};${TMP_WIN}/prs-install;${SYS_PREFIX}"
+          PREFIXES="${CHOI_PREFIX};$(cygpath -m "$PRS_PREFIX");${SYS_PREFIX}"
 
           cmake -S tests/package_consumer -B "$TMP_WIN/consumer-build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PREFIXES"
@@ -251,19 +303,17 @@ jobs:
           python -m pip install --upgrade pip build twine
           python -m build --sdist --outdir dist
           twine check dist/*.tar.gz
+      - name: Install the pinned pedestrian-ray-shooting release archive
+        id: prs
+        uses: ./.github/actions/fetch-prs
       - name: Smoke-test installing sdist against system FLINT/GMP
         env:
-          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
+          PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
         run: |
           sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build cmake
-          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$RUNNER_TEMP/prs-src"
-          git -C "$RUNNER_TEMP/prs-src" checkout "$PRS_GIT_TAG"
-          cmake -S "$RUNNER_TEMP/prs-src" -B "$RUNNER_TEMP/prs-build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
-          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"
           python -m venv "$RUNNER_TEMP/sdist-venv"
           "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install --upgrade pip pytest
-          CMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-install" \
+          CMAKE_PREFIX_PATH="$PRS_PREFIX" \
             "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install dist/*.tar.gz
           "$RUNNER_TEMP/sdist-venv/bin/python" -c "import exact_max_rectangle"
           if [ -d tests/python ]; then
@@ -309,12 +359,14 @@ jobs:
       - package-cpp
       - verify-cpp-package
       - verify-cpp-package-windows
+      - prs-source-build
       - build-python-sdist
       - build-python-wheels
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
       needs.verify-suite.result == 'success' &&
+      needs.prs-source-build.result == 'success' &&
       needs.package-cpp.result == 'success' &&
       needs.verify-cpp-package.result == 'success' &&
       needs.verify-cpp-package-windows.result == 'success' &&
@@ -360,6 +412,7 @@ jobs:
           PRS_MINOR: ${{ needs.prepare.outputs.prs_minor }}
           HAS_PYTHON: ${{ needs.prepare.outputs.has_python }}
           PY_VERSION: ${{ needs.prepare.outputs.py_version }}
+          PRS_SHA256: ${{ needs.package-cpp.outputs.prs_sha256 }}
         run: |
           python3 tools/release_helper.py render-notes \
             --tag "$TAG" \
@@ -370,6 +423,7 @@ jobs:
             --py-version "$PY_VERSION" \
             --assets-dir release-assets \
             --changelog changelog.md \
+            --prs-sha256 "$PRS_SHA256" \
             --output release-notes.md
           cat release-notes.md
       - uses: actions/upload-artifact@v4

@@ -8,14 +8,30 @@ Subcommands:
                       clean layout, and absence of leaked build paths or dependency headers.
   render-notes        Build Markdown release notes with C++ (and optional Python)
                       installation and checksum verification instructions.
+  fetch-prs           Download the pinned pedestrian-ray-shooting release archive (the
+                      version in CMakeLists.txt's GIT_TAG comment), verify its SHA-256
+                      against tools/prs-release.sha256 and the upstream checksum files when
+                      published, and extract it to a prefix (#117, #119).
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import pathlib
 import re
 import sys
 import tarfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PRS_REPO = "DanielJG123/pedestrian-ray-shooting"
+PRS_BASE_URL = f"https://github.com/{PRS_REPO}/releases/download"
+# Pinned digests of upstream release archives, one "<sha256>  <asset>" line per version. A
+# pin moved in CMakeLists.txt to a release with no line here is verified against the
+# upstream SHA256SUMS.txt / <asset>.sha256 alone; a release with neither is refused.
+PRS_PIN_FILE = pathlib.Path("tools/prs-release.sha256")
 
 SEMVER_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$")
 CMAKE_VERSION_RE = re.compile(r"project\s*\(\s*choi_exact\s+VERSION\s+(\d+\.\d+\.\d+)\b")
@@ -61,6 +77,134 @@ def parse_cmake(root: pathlib.Path) -> tuple[str, str, str, str]:
     if not m_prs_tag:
         raise SystemExit("error: could not parse pinned pedestrian-ray-shooting GIT_TAG from CMakeLists.txt")
     return m_ver.group(1), m_prs_minor.group(1), m_prs_tag.group(1), m_prs_tag.group(2)
+
+
+def prs_asset_name(version: str) -> str:
+    return f"pedestrian-ray-shooting-{version}.tar.gz"
+
+
+def pinned_prs_sha256(root: pathlib.Path, version: str) -> str:
+    """The digest pinned in tools/prs-release.sha256 for this version's archive, or ''."""
+    path = root / PRS_PIN_FILE
+    if not path.is_file():
+        return ""
+    asset = prs_asset_name(version)
+    for line in path.read_text(encoding="utf-8").splitlines():
+        fields = line.split("#", 1)[0].split()
+        if len(fields) == 2 and fields[1].lstrip("*") == asset:
+            if not re.fullmatch(r"[0-9a-f]{64}", fields[0]):
+                raise SystemExit(f"error: {PRS_PIN_FILE} has a malformed digest for {asset}")
+            return fields[0]
+    return ""
+
+
+def sha256_of(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download(url: str, dest: pathlib.Path, optional: bool = False) -> bool:
+    """Fetch url to dest (3 tries). A 404 returns False when optional; anything else raises."""
+    if url.startswith("file:") and not pathlib.Path(urllib.request.url2pathname(urllib.parse.urlparse(url).path)).is_file():
+        if optional:
+            return False  # local mirrors (tests): a missing file is a 404
+        raise SystemExit(f"error: {url} not found")
+    err: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as resp, dest.open("wb") as out:
+                while chunk := resp.read(1 << 16):
+                    out.write(chunk)
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                if optional:
+                    return False
+                raise SystemExit(f"error: {url} not found (404): is the release asset published?")
+            err = e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            err = e
+        time.sleep(2 * (attempt + 1))
+    raise SystemExit(f"error: could not download {url}: {err}")
+
+
+def upstream_digests(text: str, asset: str) -> list[str]:
+    """Digests for asset in a sha256sum-format file ("<hex>  <name>" or "<hex> *<name>")."""
+    out = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[-1].lstrip("*") == asset and re.fullmatch(r"[0-9a-f]{64}", fields[0]):
+            out.append(fields[0])
+        elif len(fields) == 1 and re.fullmatch(r"[0-9a-f]{64}", fields[0]):
+            out.append(fields[0])  # a bare <asset>.sha256 holding only the digest
+    return out
+
+
+def cmd_fetch_prs(args: argparse.Namespace) -> int:
+    root = pathlib.Path(args.root).resolve()
+    _, _, _, version = parse_cmake(root)
+    asset = prs_asset_name(version)
+    base = f"{args.base_url.rstrip('/')}/v{version}"
+    dest = pathlib.Path(args.dest).resolve()
+    dl = dest / "download"
+    dl.mkdir(parents=True, exist_ok=True)
+    tarball = dl / asset
+    download(f"{base}/{asset}", tarball)
+    actual = sha256_of(tarball)
+
+    expected: dict[str, str] = {}
+    if args.expect_sha256:
+        expected["--expect-sha256"] = args.expect_sha256.lower()
+    else:
+        pinned = pinned_prs_sha256(root, version)
+        if pinned:
+            expected[PRS_PIN_FILE.as_posix()] = pinned
+        for name in ("SHA256SUMS.txt", f"{asset}.sha256"):
+            if download(f"{base}/{name}", dl / name, optional=True):
+                digests = upstream_digests((dl / name).read_text(encoding="utf-8", errors="replace"), asset)
+                if not digests:
+                    raise SystemExit(f"error: upstream {name} has no digest for {asset}")
+                for d in digests:
+                    expected[f"upstream {name}"] = d
+    if not expected:
+        raise SystemExit(
+            f"error: no checksum to verify {asset} against: v{version} publishes no SHA256SUMS.txt "
+            f"or {asset}.sha256, and {PRS_PIN_FILE} has no line for it. Add "
+            f"'<sha256>  {asset}' to {PRS_PIN_FILE} after checking the archive."
+        )
+    for source, digest in expected.items():
+        if digest != actual:
+            raise SystemExit(f"error: checksum mismatch for {asset}: {source} says {digest}, downloaded {actual}")
+    print(f"verified {asset} sha256 {actual} against {', '.join(expected)}")
+
+    top = f"pedestrian-ray-shooting-{version}"
+    with tarfile.open(tarball, "r:gz") as tf:
+        for m in tf.getmembers():
+            p = pathlib.PurePosixPath(m.name)
+            if p.is_absolute() or ".." in p.parts or p.parts[0] != top or not (m.isfile() or m.isdir()):
+                raise SystemExit(f"error: unexpected member {m.name!r} in {asset}")
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(dest, filter="data")
+        else:
+            tf.extractall(dest)
+    prefix = dest / top
+    cfg_version = prefix / "lib/cmake/pedestrian_ray_shooting/pedestrian_ray_shootingConfigVersion.cmake"
+    if not cfg_version.is_file():
+        raise SystemExit(f"error: {asset} has no CMake package ({cfg_version.relative_to(dest)})")
+    if f'set(PACKAGE_VERSION "{version}")' not in cfg_version.read_text(encoding="utf-8"):
+        raise SystemExit(f"error: {asset}'s CMake package does not declare version {version}")
+
+    outputs = {"prefix": prefix.as_posix(), "sha256": actual, "asset": asset, "version": version}
+    for k, v in outputs.items():
+        print(f"{k}={v}")
+    if args.github_output:
+        with open(args.github_output, "a", encoding="utf-8") as fh:
+            for k, v in outputs.items():
+                fh.write(f"{k}={v}\n")
+    return 0
 
 
 def parse_citation(root: pathlib.Path) -> str:
@@ -125,6 +269,10 @@ def cmd_check_metadata(args: argparse.Namespace) -> int:
         "prs_minor": prs_minor,
         "prs_version": prs_version,
         "prs_git_tag": prs_git_tag,
+        "prs_tag": f"v{prs_version}",
+        "prs_asset": prs_asset_name(prs_version),
+        "prs_asset_url": f"{PRS_BASE_URL}/v{prs_version}/{prs_asset_name(prs_version)}",
+        "prs_pinned_sha256": pinned_prs_sha256(root, prs_version),
     }
     for k, v in outputs.items():
         print(f"{k}={v}")
@@ -216,6 +364,20 @@ target_link_libraries(rectangle_example PRIVATE choi::choi)
 Supported platforms: Linux, macOS, and Windows (MSYS2 MinGW-w64)."""
     )
 
+    if args.prs_sha256:
+        prs_asset = prs_asset_name(args.prs_version)
+        sections.append(
+            f"""## Verified dependency
+
+This release was built and its package consumers tested against the
+[pedestrian-ray-shooting `v{args.prs_version}`](https://github.com/{PRS_REPO}/releases/tag/v{args.prs_version})
+release archive, exactly as users install it:
+
+```text
+{args.prs_sha256}  {prs_asset}
+```"""
+        )
+
     if has_python and (wheels or sdists):
         sections.append(
             f"""## Python package (#48)
@@ -272,6 +434,15 @@ def main() -> int:
     p_notes.add_argument("--has-python", default="false")
     p_notes.add_argument("--py-version", default="")
     p_notes.add_argument("--changelog", default="")
+    p_notes.add_argument("--prs-sha256", default="", help="SHA-256 of the verified upstream archive (#117)")
+
+    p_fetch = sub.add_parser("fetch-prs", help="download, verify and extract the pinned pedestrian-ray-shooting archive")
+    p_fetch.add_argument("--root", default=".")
+    p_fetch.add_argument("--dest", required=True, help="directory to extract into (prefix = DEST/pedestrian-ray-shooting-X.Y.Z)")
+    p_fetch.add_argument("--base-url", default=PRS_BASE_URL, help="release download base URL (tests)")
+    p_fetch.add_argument("--expect-sha256", default="", help="override: require exactly this digest")
+    p_fetch.add_argument("--github-output", default="")
+    p_fetch.set_defaults(func=cmd_fetch_prs)
     p_notes.set_defaults(func=cmd_render_notes)
 
     args = parser.parse_args()
