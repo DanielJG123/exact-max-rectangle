@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from decimal import Decimal
 from fractions import Fraction
+from importlib import metadata
 import math
+import numbers
 import pytest
 
 import exact_max_rectangle as emr
@@ -77,12 +79,13 @@ def test_exact_ties_canonical_order():
 
 
 def test_irrational_algebraic_number_exactness():
-    # Skewed pentagon whose optimal rectangle is tilted with an irrational algebraic area.
-    poly = [(0, 0), (5, 1), (4, 5), (1, 4), (-1, 2)]
+    # Skewed hexagon whose optimal rectangle is tilted with a genuine irrational (degree >= 2) area.
+    poly = [(0, 0), (4, 1), (6, 4), (3, 7), (-1, 5), (-2, 2)]
     r = emr.largest_rectangle(poly)
     assert r is not None
 
     area = r.exact.area
+    assert not area.is_rational and area.degree >= 2
     poly_coeffs = area.minimal_polynomial
     assert len(poly_coeffs) == area.degree + 1
     assert poly_coeffs[-1] > 0
@@ -181,3 +184,231 @@ def test_error_handling():
     # Boolean coordinate rejected
     with pytest.raises(TypeError):
         emr.largest_rectangle([(True, 0), (4, 0), (4, 3), (0, 3)])
+
+
+def test_version_matches_metadata():
+    assert emr.__version__ == metadata.version("exact-max-rectangle")
+
+
+def test_exact_number_hash_and_equality_across_solves():
+    # Rational case: two separate solves must hash identically to each other and to int/Fraction/float.
+    rect = [(0, 0), (4, 0), (4, 3), (0, 3)]
+    r1 = emr.largest_rectangle(rect)
+    r2 = emr.largest_rectangle(rect)
+    assert r1 is not None and r2 is not None
+    a1, a2 = r1.exact.area, r2.exact.area
+    assert a1 == a2 == 12 == Fraction(12, 1) == 12.0
+    assert hash(a1) == hash(a2) == hash(12) == hash(Fraction(12, 1)) == hash(12.0)
+    assert len({a1, a2, 12, Fraction(12, 1), 12.0}) == 1
+    assert {a1: "twelve"}[12] == "twelve"
+    assert {12: "twelve"}[a2] == "twelve"
+
+    # Tied optima deduplicate properly in sets/dicts.
+    sym_l = [(0, 0), (5, 0), (5, 2), (2, 2), (2, 5), (0, 5)]
+    tied_areas = {r.exact.area for r in emr.largest_rectangles(sym_l)}
+    assert tied_areas == {10}
+
+    # Irrational case: two separate solves produce distinct C++ objects that are equal and hash identically.
+    irr_hex = [(0, 0), (4, 1), (6, 4), (3, 7), (-1, 5), (-2, 2)]
+    p1 = emr.largest_rectangle(irr_hex)
+    p2 = emr.largest_rectangle(irr_hex)
+    assert p1 is not None and p2 is not None
+    pa1, pa2 = p1.exact.area, p2.exact.area
+    assert not pa1.is_rational and pa1.degree >= 2
+    assert pa1 == pa2
+    assert hash(pa1) == hash(pa2)
+    assert len({pa1, pa2}) == 1
+    assert {pa1: "ok"}[pa2] == "ok"
+
+
+def test_float_comparisons_exact():
+    r = emr.largest_rectangle([(0, 0), (4, 0), (4, 3), (0, 3)])
+    assert r is not None
+    a = r.exact.area
+    assert a == 12.0
+    assert a < 12.5
+    assert a <= 12.0
+    assert a > 11.5
+    assert a >= 12.0
+    assert a < float("inf")
+    assert a > float("-inf")
+    assert not (a == float("inf"))
+    assert not (a == float("nan"))
+    assert not (a < float("nan"))
+    assert not (a <= float("nan"))
+    assert not (a > float("nan"))
+    assert not (a >= float("nan"))
+
+    # Irrational area vs float bounds.
+    p = emr.largest_rectangle([(0, 0), (4, 1), (6, 4), (3, 7), (-1, 5), (-2, 2)])
+    assert p is not None
+    assert not p.exact.area.is_rational
+    lo, hi = p.exact.area.isolating_interval(bits=80)
+    assert float(lo) - 1e-12 < p.exact.area < float(hi) + 1e-12
+
+
+def test_numbers_abc_integral_and_rational():
+    class CustomInt(numbers.Integral):
+        def __init__(self, v: int) -> None:
+            self._v = int(v)
+
+        def __int__(self) -> int:
+            return self._v
+
+        __index__ = __int__
+
+        def __trunc__(self) -> int:
+            return self._v
+
+        def __floor__(self) -> int:
+            return self._v
+
+        def __ceil__(self) -> int:
+            return self._v
+
+        def __round__(self, ndigits=None):
+            return self._v
+
+        def __add__(self, other):
+            return self._v + other
+
+        def __radd__(self, other):
+            return other + self._v
+
+        def __neg__(self):
+            return -self._v
+
+        def __pos__(self):
+            return +self._v
+
+        def __mul__(self, other):
+            return self._v * other
+
+        def __rmul__(self, other):
+            return other * self._v
+
+        def __truediv__(self, other):
+            return self._v / other
+
+        def __rtruediv__(self, other):
+            return other / self._v
+
+        def __pow__(self, exponent, modulus=None):
+            return pow(self._v, exponent, modulus)
+
+        def __rpow__(self, base):
+            return base ** self._v
+
+        def __floordiv__(self, other):
+            return self._v // other
+
+        def __rfloordiv__(self, other):
+            return other // self._v
+
+        def __mod__(self, other):
+            return self._v % other
+
+        def __rmod__(self, other):
+            return other % self._v
+
+        def __lt__(self, other):
+            return self._v < other
+
+        def __le__(self, other):
+            return self._v <= other
+
+        def __eq__(self, other):
+            return self._v == other
+
+        def __abs__(self):
+            return abs(self._v)
+
+        def __lshift__(self, other):
+            return self._v << other
+
+        def __rlshift__(self, other):
+            return other << self._v
+
+        def __rshift__(self, other):
+            return self._v >> other
+
+        def __rrshift__(self, other):
+            return other >> self._v
+
+        def __and__(self, other):
+            return self._v & other
+
+        def __rand__(self, other):
+            return other & self._v
+
+        def __xor__(self, other):
+            return self._v ^ other
+
+        def __rxor__(self, other):
+            return other ^ self._v
+
+        def __or__(self, other):
+            return self._v | other
+
+        def __ror__(self, other):
+            return other | self._v
+
+        def __invert__(self):
+            return ~self._v
+
+    poly = [(CustomInt(0), CustomInt(0)), (CustomInt(4), CustomInt(0)), (CustomInt(4), CustomInt(3)), (CustomInt(0), CustomInt(3))]
+    r = emr.largest_rectangle(poly)
+    assert r is not None
+    assert r.exact.area == CustomInt(12)
+
+
+def test_numpy_array_inputs():
+    np = pytest.importorskip("numpy")
+    for dtype in (np.int64, np.int32, np.float64, np.float32):
+        arr = np.array([[0, 0], [4, 0], [4, 3], [0, 3]], dtype=dtype)
+        r = emr.largest_rectangle(arr)
+        assert r is not None
+        assert r.exact.area == 12
+        assert r.exact.area == np.int64(12)
+
+
+def test_general_corpus_smoke_matches_cpp():
+    # Smoke cases from tools/general_corpus.py --tier smoke paired with C++ choi_benchmark
+    # reference outputs (type, exact rational area when rational, and double-precision area).
+    cases = [
+        ("g1-axis-rect", [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], "F", Fraction(12), 12.0),
+        ("g1-axis-L", [(0.0, 0.0), (5.0, 0.0), (5.0, 2.0), (2.0, 2.0), (2.0, 5.0), (0.0, 5.0)], "D", Fraction(10), 10.0),
+        ("g1-square-notch", [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (3.0, 3.0), (3.0, 4.0), (0.0, 4.0)], "D", Fraction(12), 12.0),
+        ("g1-oblique-L", [(0.0, 0.0), (15.0, 20.0), (7.0, 26.0), (-2.0, 14.0), (-14.0, 23.0), (-20.0, 15.0)], "D", Fraction(250), 250.0),
+        (
+            "g1-corridor",
+            [
+                (-0.01020667243640807, -0.012570145950004143),
+                (2.029847245728335, -0.01512223605620451),
+                (1.983453461319064, 0.7784594403421335),
+                (4.010416134701565, 0.8649227823430145),
+                (3.952168677748917, 0.03150660000932337),
+                (5.953319128533546, -0.036843649343859954),
+                (5.996056361104677, 2.0132419075933066),
+                (4.012978438445159, 2.0126863519930627),
+                (3.9828457529177497, 1.272233445000982),
+                (1.9548673686983615, 1.1964455507638607),
+                (1.9664272394343905, 1.9845295924644994),
+                (0.010555151348364898, 2.041801370661122),
+            ],
+            "D",
+            None,
+            3.9050235698879483,
+        ),
+        ("g1-scale-tiny", [(0.0, 0.0), (4e-9, 0.0), (4e-9, 3e-9), (0.0, 3e-9)], "F", Fraction(4e-9) * Fraction(3e-9), 1.2e-17),
+        ("g1-scale-huge", [(0.0, 0.0), (4e9, 0.0), (4e9, 3e9), (0.0, 3e9)], "F", Fraction(12 * 10**18), 1.2e19),
+        ("g1-near-collinear", [(0.0, 0.0), (2.0, 1e-9), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], "D", Fraction(4) * (Fraction(3) - Fraction(1e-9)), 11.999999996),
+    ]
+    for name, ring, expected_type, expected_exact, expected_approx in cases:
+        r = emr.largest_rectangle(ring, threads=2)
+        assert r is not None, name
+        assert r.type == expected_type, f"{name}: got type {r.type}, expected {expected_type}"
+        assert r.area == pytest.approx(expected_approx, rel=1e-12), name
+        if expected_exact is not None:
+            assert r.exact.area == expected_exact, name
+            assert r.exact.area.as_fraction() == expected_exact, name
