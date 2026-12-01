@@ -28,9 +28,7 @@ Root cause of lattice 26 (D's rectangle outside P) and of lattice 38 (the missed
 - **The check.** `experiment_collinear` compares every maintained staircase with the one built exactly in every gap between its events, for every reflex u.
 - **Effect.** All 42 polygons of the collinear corpus agree with the perturbation limit (before: 40). That includes lattice 38, which no longer needs a separate fixed-orientation pass.
 
-**Consequence for the plan.** The isolated degenerate states that the fixed-orientation pass was meant to catch were, in the cases seen, wrong staircases after coincident events. With the staircases exact in every gap, the families see the right state on each side of every event, as in general position. What remains unproved:
-- **Families valid only at an event angle.** No case is known since the fix. Singletons in general position need their own families (3.32).
-- **The types' persistent degenerate forms** (below).
+**Consequence for the plan.** The isolated degenerate states that the fixed-orientation pass was meant to catch were, in the cases seen, wrong staircases after coincident events. With the staircases exact in every gap, the families see the right state on each side of every event, as in general position. As proved in `spec/03_assumptions_and_gaps.md` (3.39, local continuity and adjacent-window recovery), every isolated globally optimal rectangle `R*` at orientation `theta*`—even one whose `theta*`-determining set is absent from both adjacent windows—is the exact limit of fixed-angle local maxima `R_+(theta)` and `R_-(theta)` on the non-event open gaps `(theta*, theta* + eps)` and `(theta* - eps, theta*)`. Closing the `TypeB3` (`end_of_I` and horizontal/vertical edge pole) and `TypeF` (collinear Case 1/2 visibility and coincident Case 2 alignment) gaps makes every adjacent-gap family recover `R*` at `theta*`.
 
 ## E (`type_cd.hpp`, TypeE)
 
@@ -96,7 +94,7 @@ Three kinds (`kind` 0, 1, 2): two side contacts and one corner contact on an obl
 
 | Condition | Degenerate form | Kind | Decision | Status |
 |---|---|---|---|---|
-| `midpoint(e, v, c)` and parameter `s` | `e` horizontal (`dY_e = 0`) or vertical (`dX_e = 0`) | Isolated | `dX^2 + dY^2 = |E2 - E1|^2 (1 + t^2) > 0` never vanishes; poles of `s` are isolated edge-axis orientations only. | reasoned; tested |
+| `midpoint(e, v, c)` and parameter `s` | `e` horizontal (`dY_e = 0`) or vertical (`dX_e = 0`), or double flush-edge `end_of_I` | Isolated | `dX^2 + dY^2 = |E2 - E1|^2 (1 + t^2) > 0` never vanishes; poles of `s` are isolated edge-axis orientations only. `contact_end`, `end_of_I`, and `corners` pass the active one-sided shape (`EndA`/`EndB`) to `check` so endpoint shapes survive poles of `s`, and `end_of_I` checks `th` directly when `corner_contained(v, th)` holds (closing double flush-edge B3 optima). | reasoned; tested |
 | `alignments(x, horizontal)` | `W.Y - X.Y = 0` or `W.X - X.X = 0` | Isolated | Linear in `t`, vanishes only at the unique alignment orientation of `x` and `w`. | reasoned; tested |
 | Step 3 containment (6 exact ray shots) | Side collinear with an edge or passing through a collinear vertex | Isolated or persistent | Exact closed-containment ray shooting (`FieldRayShooter`); never reports an invalid rectangle. | reasoned; tested |
 
@@ -108,6 +106,7 @@ Three-corner (`F1`) and four-corner (`F2`) edge-contact determining sets, evalua
 |---|---|---|---|---|
 | `rect(Z, q)` with parallel/collinear edges in `Z` | Denominator identically zero (parallel/collinear edge pair makes intersection undefined) or removable `0/0` | Persistent or isolated | `fdetail::reduce` cancels removable `0/0` factors; identically zero denominators are rejected by `sign_at(f->D, t) == 0` in `feasible_by_rays`; collinear-edge pairs yield zero width/height and are rejected (`R - L <= 0` or `T - B <= 0`). | reasoned; tested |
 | `feasible_by_rays` (4 side shots + `on_edge`) | Side collinear with an edge or corner at a vertex | Isolated or persistent | Closed segment check (`on_edge`) and exact `FieldRayShooter::shoot_from_edge` (`reaches(1)`). Cross-checked against `set_reference_generation(true)` on all adversarial collinear fixtures with exact area agreement. | reasoned; tested |
+| `TypeF::generate` Case (1) & Case (2) events | Intermediate collinear vertex on horizontal segment `uv` or downward ray `delta-bar(eta-bar(u)) -> p`, or Case (2) coinciding with horizontal alignment `a`/`b` | Isolated | When `has_collinear` is true, Case (1) and Case (2) fall back to exact ray containment (`shoot_from_vertex` / `FieldRayShooter::shoot_from_edge`) if perturbed rays are intercepted by an intermediate collinear vertex, and `down_from` retains boundary Case (2) candidates on `[a, b]` (deduplicated). | reasoned; tested |
 
 ## EventMap (`event_map.hpp`) and staircase invariants
 
