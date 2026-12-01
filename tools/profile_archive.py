@@ -206,6 +206,9 @@ def archive_raw_dirs(raw: list[pathlib.Path], root: pathlib.Path, run_id: str, r
 def archive_dir(src: pathlib.Path, root: pathlib.Path, name: str, bundle: tuple[str, str] | None,
                 redact: bool, force: bool) -> pathlib.Path:
     """Copy src to spec/profile/runs/<solver7>/<name>; bundle is (sha256, original tarball name)."""
+    # bundle_dest() returns a resolved path; resolve root too, so relative_to() works where the
+    # temp or checkout path runs through a symlink (macOS: /var -> /private/var).
+    root = root.resolve()
     meta = load_run_json(src)
     solver = str(meta.get("solver_rev") or "")
     if not re.fullmatch(r"[0-9a-f]{7,40}", solver):
