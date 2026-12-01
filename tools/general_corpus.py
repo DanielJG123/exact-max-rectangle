@@ -26,9 +26,11 @@ rejection diagnostics. Results are flushed to `results-<tier>.csv` after every c
 malformed rows or late failures never discard earlier outcomes.
 """
 import argparse
+import concurrent.futures
 import csv
 import json
 import math
+import os
 import random
 import subprocess
 import sys
@@ -97,9 +99,8 @@ def properties(vertices):
     if not area2:
         raise ValueError("zero signed area")
     triples = sum(orient(a, b, c) == 0 for a, b, c in combinations(points, 3))
-    straight = turns.count(0)
     return {"n": n, "reflex": sum(t * area2 < 0 for t in turns), "collinear_triples": triples,
-            "straight_vertices": straight, "in_scope": straight == 0}
+            "straight_vertices": turns.count(0), "in_scope": triples == 0}
 
 
 # ---------------------------------------------------------------------------
@@ -201,15 +202,15 @@ def fixtures():
         [(0, 0), (2, 1e-9), (4, 0), (4, 3), (0, 3)],
         {"area": None, "limit": "no analytic oracle; checked by exact full/pruned agreement and exact containment"},
         "a nearly flat bottom edge: (0,0), (2,1e-9), (4,0) are nearly but not exactly collinear")
-    add("g1-collinear", "collinear", "smoke",
-        [(0, 0), (6, 0), (6, 4), (4, 4), (4, 2), (2, 2), (2, 6), (0, 6)],
-        {"area": None, "limit": "no analytic oracle; non-consecutive collinear vertices (0,0), (2,2), (4,4) checked by exact full/pruned agreement and exact containment"},
-        "explicit fixture; non-consecutive collinear vertices (0,0), (2,2), (4,4) accepted by the public solver")
-    # Rejection cases: outside prs::SimplePolygon's input scope, labelled and kept apart.
+    # Rejection cases: outside the solver's input scope, labelled and kept apart.
     out.append({"id": "reject-g1-bowtie", "family": "reject", "tier": "smoke", "scope": "rejected",
                 "vertices": [[0.0, 0.0], [4.0, 0.0], [0.0, 3.0], [4.0, 3.0]], "oracle": None,
                 "expected_error": "zero area",
                 "provenance": "explicit fixture; a degenerate self-intersecting ring", "seed": None})
+    out.append({"id": "reject-g1-collinear", "family": "reject", "tier": "smoke", "scope": "rejected",
+                "vertices": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [4.0, 4.0], [4.0, 2.0], [2.0, 2.0], [2.0, 6.0], [0.0, 6.0]],
+                "oracle": None, "expected_error": "general position",
+                "provenance": "explicit fixture; (0,0), (2,2), (4,4) are collinear", "seed": None})
     out.append({"id": "reject-g1-straight", "family": "reject", "tier": "smoke", "scope": "rejected",
                 "vertices": [[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]], "oracle": None,
                 "expected_error": "collinear with its neighbours",
@@ -233,14 +234,13 @@ def generated_cases(tier):
 
     def make(cid, family, note, label, build):
         """Build a ring and retry (deterministically, with a reseeded generator) until the
-        exact validation finds no collinear triples, keeping generated stress baselines stable."""
+        exact validation finds no collinear triples, so every accepted case is in scope."""
         for attempt in range(200):
             use_label = label if attempt == 0 else f"{label}-r{attempt}"
             rng = random.Random(use_label)
             vertices = [(float(round(x, 12)), float(round(y, 12))) for x, y in build(rng)]
             try:
-                prop = properties(vertices)
-                if prop["in_scope"] and prop["collinear_triples"] == 0:
+                if properties(vertices)["in_scope"]:
                     add(cid, family, vertices, note + f", seed {use_label!r}", use_label)
                     return
             except ValueError:
@@ -343,7 +343,7 @@ def assemble_cases(cases, tier):
             if prop is None:
                 raise ValueError(f"{case['id']}: accepted case failed validation: {record['validation_error']}")
             if not prop["in_scope"]:
-                raise ValueError(f"{case['id']}: an accepted case has straight-angle vertices")
+                raise ValueError(f"{case['id']}: an accepted case has collinear triples")
             accepted.append(case)
         elif case["scope"] == "rejected":
             if prop is not None and prop["in_scope"]:
@@ -884,10 +884,20 @@ def cmd_check(args):
     if not cases:
         print(f"error: no cases matching tier {args.tier!r} in {manifest_path}", file=sys.stderr)
         return 1
+    jobs = args.jobs
+    if jobs == 0:
+        jobs = os.cpu_count() or 1
+    if jobs < 1:
+        print(f"error: --jobs must be >= 0 (got {jobs})", file=sys.stderr)
+        return 1
     case_dir = Path(args.output) / "cases"
     case_dir.mkdir(exist_ok=True)
     results_path = Path(args.results) if args.results else Path(args.output) / f"results-{args.tier}.csv"
     results_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def run_one(case):
+        out, run_err = run_check_case(args.binary, case_dir, case, args.timeout)
+        return case, evaluate_case_output(case, out, run_err)
 
     total = 0
     unexpected = 0
@@ -895,9 +905,9 @@ def cmd_check(args):
         writer = csv.DictWriter(f, fieldnames=RESULT_FIELDS)
         writer.writeheader()
         f.flush()
-        for case in cases:
-            out, run_err = run_check_case(args.binary, case_dir, case, args.timeout)
-            rec = evaluate_case_output(case, out, run_err)
+
+        def record(case, rec):
+            nonlocal total, unexpected
             writer.writerow(rec)
             f.flush()
             total += 1
@@ -909,6 +919,23 @@ def cmd_check(args):
                 print(f"{rec['id']}: {rec['outcome']} (optima {rec['opt_count']}, area {rec['full_area']}, "
                       f"type {rec['note']}, exact_agree {rec['exact_agree']}, exact_valid {rec['exact_valid']}, "
                       f"area_ok {rec['area_ok']}, oracle {rec['oracle_ok']}, containment {rec['containment_status']})")
+
+        if jobs == 1 or len(cases) <= 1:
+            for case in cases:
+                record(*run_one(case))
+        else:
+            # Run cases concurrently while flushing rows in deterministic manifest order
+            # as soon as each contiguous prefix completes.
+            ready = {}
+            next_idx = 0
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(cases))) as pool:
+                futures = {pool.submit(run_one, case): idx for idx, case in enumerate(cases)}
+                for fut in concurrent.futures.as_completed(futures):
+                    idx = futures[fut]
+                    ready[idx] = fut.result()
+                    while next_idx in ready:
+                        record(*ready.pop(next_idx))
+                        next_idx += 1
     print(f"{total} cases, {unexpected} unexpected -> {results_path}")
     return 1 if unexpected else 0
 
@@ -924,6 +951,15 @@ def main(argv=None):
     check.add_argument("output", help="directory written by the rings command")
     check.add_argument("--tier", choices=["smoke", "stress", "all"], default="smoke")
     check.add_argument("--timeout", type=float, default=120.0)
+    check.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        help=(
+            "concurrent check worker processes (default: 1; 0: CPU count); "
+            "concurrent workers share CPUs, so allow extra --timeout headroom on the stress tier"
+        ),
+    )
     check.add_argument("--results", help="override output CSV path (default: <output>/results-<tier>.csv)")
     args = p.parse_args(argv)
     if args.cmd == "rings":
