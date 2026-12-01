@@ -116,13 +116,21 @@ jobs:
           PRS_TAG: ${{ needs.prepare.outputs.prs_tag }}
           PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
         run: |
-          # Headers and CMake package files must be identical; the archive may add docs.
-          for d in include lib/cmake/pedestrian_ray_shooting; do
-            if ! diff -r "$RUNNER_TEMP/prs-source-install/$d" "$ARCHIVE_PREFIX/$d"; then
-              echo "::error::The ${PRS_TAG} release archive's $d differs from the pinned source ${PRS_GIT_TAG}."
-              exit 1
-            fi
+          SRC="$RUNNER_TEMP/prs-source-install"
+          fail() { echo "::error::The ${PRS_TAG} release archive differs from the pinned source ${PRS_GIT_TAG}: $1"; exit 1; }
+          # Headers and the hand-written package files must be byte-identical.
+          diff -r "$SRC/include" "$ARCHIVE_PREFIX/include" || fail "include/"
+          PKG=lib/cmake/pedestrian_ray_shooting
+          for f in pedestrian_ray_shootingConfig.cmake PRSFindGMP.cmake; do
+            diff "$SRC/$PKG/$f" "$ARCHIVE_PREFIX/$PKG/$f" || fail "$PKG/$f"
           done
+          # Files CMake generates (PRSTargets*.cmake, ConfigVersion) vary with the CMake version
+          # that installed them: require the same file set and the same declared version; the
+          # consumer jobs check that the archive's generated files work.
+          diff <(cd "$SRC/$PKG" && ls -1 | sort) <(cd "$ARCHIVE_PREFIX/$PKG" && ls -1 | sort) || fail "$PKG file list"
+          V='set(PACKAGE_VERSION "'
+          [ "$(grep -F "$V" "$SRC/$PKG/pedestrian_ray_shootingConfigVersion.cmake")" = \
+            "$(grep -F "$V" "$ARCHIVE_PREFIX/$PKG/pedestrian_ray_shootingConfigVersion.cmake")" ] || fail "package version"
           echo "The ${PRS_TAG} archive matches the pinned source ${PRS_GIT_TAG}."
       - name: A wrong checksum fails the download
         id: wrong
