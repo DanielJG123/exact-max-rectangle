@@ -132,9 +132,9 @@ jobs:
           # that installed them: require the same file set and the same declared version; the
           # consumer jobs check that the archive's generated files work.
           diff <(cd "$SRC/$PKG" && ls -1 | sort) <(cd "$ARCHIVE_PREFIX/$PKG" && ls -1 | sort) || fail "$PKG file list"
-          V='set(PACKAGE_VERSION "'
-          [ "$(grep -F "$V" "$SRC/$PKG/pedestrian_ray_shootingConfigVersion.cmake")" = \
-            "$(grep -F "$V" "$ARCHIVE_PREFIX/$PKG/pedestrian_ray_shootingConfigVersion.cmake")" ] || fail "package version"
+          ver() { grep -oE 'set\(PACKAGE_VERSION "[0-9]+\.[0-9]+\.[0-9]+"\)' "$1/$PKG/pedestrian_ray_shootingConfigVersion.cmake" | head -n 1; }
+          echo "source: $(ver "$SRC"); archive: $(ver "$ARCHIVE_PREFIX")"
+          [ -n "$(ver "$SRC")" ] && [ "$(ver "$SRC")" = "$(ver "$ARCHIVE_PREFIX")" ] || fail "package version"
           echo "The ${PRS_TAG} archive matches the pinned source ${PRS_GIT_TAG}."
       - name: A wrong checksum fails the download
         id: wrong
