@@ -70,6 +70,19 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
             pa.archive_dir(src, self.repo, "general-smoke-run46304636234", (digest, tarball.name), True, False)
 
+    def test_root_reached_through_a_symlink(self):
+        # macOS temp and checkout paths often run through /var -> /private/var.
+        link = self.tmp / "repo-link"
+        try:
+            link.symlink_to(self.repo, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        src = make_run_dir(self.tmp / "local")
+        with redirect_stdout(io.StringIO()):
+            dest = pa.archive_dir(src, link, "general-smoke-run46304636234", None, True, False)
+        self.assertTrue((self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234/run.json").is_file())
+        self.assertEqual(dest, (self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234").resolve())
+
     def test_bundle_names_must_stay_inside_runs_dir(self):
         src = make_run_dir(self.tmp / "local")
         victim = self.repo / "spec/profile/keep.txt"
