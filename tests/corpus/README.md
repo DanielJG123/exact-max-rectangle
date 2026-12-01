@@ -8,15 +8,16 @@ separately). Everything here is assembled and verified from this repository alon
 
 ## Coverage
 
-The manifest has 100 cases: 8 explicit fixtures (6 with an analytic oracle), 3 labelled
-rejection cases, and 89 seeded generated cases. `tools/general_corpus.py rings --tier all`
+The manifest has 100 cases: 9 explicit fixtures (6 with an analytic oracle, including a
+non-consecutive collinear polygon), 2 labelled rejection cases (`reject-g1-bowtie` and
+`reject-g1-straight`), and 89 seeded generated cases. `tools/general_corpus.py rings --tier all`
 regenerates them deterministically and validates every accepted case exactly (simplicity and
-the no-three-collinear-vertices general-position check, on the exact dyadic values of the
+no consecutive 180-degree straight-angle vertices, on the exact dyadic values of the
 binary64 inputs).
 
 | Profile | Cases | Families |
 | --- | ---: | --- |
-| `smoke` | 11 | axis-aligned fixtures, oblique, narrow passage, coordinate scale, near-collinearity, tied optima, and the 3 rejection cases |
+| `smoke` | 11 | axis-aligned fixtures, oblique, narrow passage, coordinate scale, near-collinearity, non-consecutive collinearity, tied optima, and the 2 rejection cases |
 | `stress` | 89 | convex, star/spiky/mild (n = 16..128), rectilinear staircases, near-rectilinear jitter, near-collinear parabolas, 3-4-5 similarities, coordinate scales 1e-6/1e6 |
 
 Analytic oracles are recorded where the answer is provable: the 4x3 rectangle (area 12),
