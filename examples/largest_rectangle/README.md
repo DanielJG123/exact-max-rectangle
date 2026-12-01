@@ -4,14 +4,16 @@ A runnable example (issue #79) that solves a polygon with `choi::largest_rectang
 prints the result, built as a standalone CMake consumer of an installed `choi_exact`
 package - the same shape as `tests/package_consumer`.
 
-It runs two fixtures:
+It runs three supported fixtures:
 
 1. a known case, the 4x3 rectangle, whose largest rectangle is the polygon itself (area
-exactly 12), and
-2. an L-shaped concave floor plan with no three collinear vertices.
+   exactly 12),
+2. an L-shaped concave floor plan with no three collinear vertices, and
+3. a concave polygon with three non-consecutive collinear vertices (supported directly).
 
-It also demonstrates how rejected input and a missing result are handled, and writes the
-last solved polygon and rectangle to `largest_rectangle_plot.txt` for the optional plot.
+It also demonstrates how rejected input (a self-intersecting bowtie and a 180-degree
+straight angle) and a missing result are handled, and writes the L-shaped floor plan and
+its rectangle to `largest_rectangle_plot.txt` for the optional plot.
 
 ## Build and run against a local install
 
@@ -48,7 +50,7 @@ ctest --test-dir build --output-on-failure
 
 ## Expected output
 
-The program exits 0 only when both supported examples succeed (the exact-area check
+The program exits 0 only when all three supported examples succeed (the exact-area check
 included, and the plot file written cleanly) and both rejection demos are rejected as
 expected. A working setup prints:
 
@@ -64,20 +66,27 @@ corner 3  (0, 3)
 exact check: the area equals 12
 2) a small concave floor plan, no three collinear vertices
 == L-shaped floor plan ==
-type  E
+type  D
 area  10
 corner 0  (0, 0)
 corner 1  (2, 0)
 corner 2  (2, 5)
 corner 3  (0, 5)
 wrote largest_rectangle_plot.txt for plot.py
-3) rejected input: a degenerate self-intersecting ring (zero area)
+3) a concave polygon with three non-consecutive collinear vertices (supported directly)
+== collinear triple (accepted) ==
+type  D
+area  12  (exactly 12)
+corner 0  (0, 0)
+corner 1  (2, 0)
+corner 2  (2, 6)
+corner 3  (0, 6)
+4) rejected input: a degenerate self-intersecting ring (zero area)
 == bowtie (rejected) ==
 rejected as expected: prs: polygon has zero area
-4) rejected input: three non-consecutive collinear vertices
-== collinear triple (rejected) ==
-rejected as expected: choi: vertices 0, 3 and 5 are collinear; the solver requires
-general position (no three collinear vertices)
+5) rejected input: three consecutive collinear vertices (180-degree straight angle)
+== straight angle (rejected) ==
+rejected as expected: prs: degenerate input: vertex 1 is collinear with its neighbours
 ```
 
 A failure prints `unexpected ...` and exits nonzero: for example a solver exception on a
@@ -95,11 +104,11 @@ used for display only - they are not how the library represents or compares valu
 ## Rejected input and missing results
 
 - Rejected input is reported by exceptions: `prs::InputError` (an invalid ring, for
-example degenerate or self-intersecting) from the polygon constructor, and
-`choi::GeneralPositionError` from the solvers when three vertices are collinear. The
-  example catches both and keeps running. For experiments on collinear input an
-  `choi::AllowCollinearScope` on the calling thread disables the check; results are then
-  not validated.
+  example zero-area or self-intersecting) and `prs::DegenerateInput` (three consecutive
+  collinear vertices / 180-degree straight angle) from the polygon constructor. Strip
+  180-degree vertices with `choi::without_straight_angles(ring)`. Non-consecutive collinear
+  vertices are accepted directly by the public solvers (`choi::require_general_position`
+  remains available for callers who want an explicit `choi::GeneralPositionError` check).
 - `choi::largest_rectangle` returns `std::optional<choi::Rectangle>`: `nullopt` means the
   polygon contains none of the solver's rectangle types. On the supported examples the
   example reports that as an unexpected failure and exits nonzero.
