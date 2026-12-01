@@ -123,16 +123,48 @@ and an L-shaped floor plan against an installed package.
 
 ## Installing the C++ package
 
-The versioned `exact-max-rectangle-<version>.tar.gz` archive is a relocatable CMake
-package for a C++17 compiler on Linux, macOS, or Windows (MSYS2 MinGW-w64). Install
-FLINT 3, MPFR, and GMP with GMPXX for your compiler, and extract the
-[ray-shooting CMake package](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)
-at version 0.2.0 or a compatible 0.2.x version (its package accepts the same minor version only). CMake resolves these dependencies
-and thread support on the consumer's machine.
+Versioned `exact-max-rectangle-<version>.tar.gz` archives are published on
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) as
+architecture-independent, relocatable CMake packages for C++17 consumers.
 
-Add both extracted prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard
-dependency prefix such as `C:/msys64/mingw64`. The two archives may also be installed
-into a single prefix. A minimal consumer `CMakeLists.txt` is:
+### Supported platforms & system dependencies
+
+Requires **GMP** (with C++ bindings `gmpxx`), **MPFR**, and **FLINT ≥ 3.0**:
+
+| Platform | Toolchain | System dependencies |
+| --- | --- | --- |
+| **Linux** (Ubuntu 24.04+ / Debian 13+)* | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` |
+| **macOS** (Apple Silicon; Intel untested in CI) | Apple Clang (C++17), CMake ≥ 3.18 | `brew install cmake ninja gmp mpfr flint` |
+| **Windows** (MSYS2 UCRT64 / MinGW64) | MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-mpfr mingw-w64-ucrt-x86_64-flint` |
+
+\* Ubuntu 22.04 ships FLINT 2.8 and Debian 12 ships FLINT 2.9, which fail `ChoiDependencies.cmake` (FLINT ≥ 3.0 is required). On older Linux releases, build FLINT ≥ 3.0 from source.
+
+You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, matching the
+pinned `v0.2.0` release of
+[pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)).
+Extract a release archive or install it to a prefix from the `v0.2.0` tag (on macOS with
+Homebrew, pass `-DCMAKE_PREFIX_PATH="$(brew --prefix)"` so CMake finds Homebrew GMP):
+
+```sh
+git clone --branch v0.2.0 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
+cmake -S prs-src -B prs-build -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
+cmake --install prs-build --prefix /path/to/prs-install
+```
+
+### Downloading and consuming a release
+
+Download `exact-max-rectangle-<version>.tar.gz` and `SHA256SUMS.txt` from the
+[latest release](https://github.com/DanielJG123/exact-max-rectangle/releases/latest),
+verify the checksum, and extract:
+
+```sh
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf exact-max-rectangle-<version>.tar.gz
+```
+
+Add both prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard dependency prefix
+(such as `$(brew --prefix)` on macOS or `C:/msys64/ucrt64` on Windows MSYS2). Both
+packages may also be installed into a single prefix. A minimal consumer `CMakeLists.txt` is:
 
 ```cmake
 cmake_minimum_required(VERSION 3.18)
@@ -146,7 +178,7 @@ Use [`tests/package_consumer/main.cpp`](tests/package_consumer/main.cpp) as
 `main.cpp`. It calls `choi::largest_rectangle` and checks that the area is exactly 12.
 
 ```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-0.1.0;/path/to/pedestrian-ray-shooting-0.2.0"
+cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-<version>;/path/to/prs-install"
 cmake --build build
 ```
 
@@ -165,8 +197,8 @@ To produce the release archive from that configuration, run
    dry-run via **Actions -> Release -> Run workflow** without creating a release.
 3. The workflow checks version parity, runs the full CTest suite, builds and verifies the
    relocatable `exact-max-rectangle-X.Y.Z.tar.gz` CMake package against standalone
-   consumers on Ubuntu and macOS, generates `SHA256SUMS.txt`, and publishes a GitHub
-   Release with install notes and checksums.
+   consumers on Ubuntu, macOS, and Windows (MSYS2), generates `SHA256SUMS.txt`, and
+   publishes a GitHub Release with install notes and checksums.
 4. Once `pyproject.toml` is present (issue #48), the same workflow automatically builds
    and tests the Python source distribution and multi-platform wheels (`cibuildwheel`),
    attaches them to the GitHub Release, and optionally publishes them to PyPI via OIDC
