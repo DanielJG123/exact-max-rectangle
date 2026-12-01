@@ -251,8 +251,12 @@ following SHA-256 provenance digests:
   - Of the 38 ProjectMIR reference entries, 4 were collinear scope rejections (at `ac5aab2`,
     prior to issue #83). Of the **34 in-scope reference cases**, **33 matched ProjectMIR's
     recorded area to relative error `≤ 1e-12`**, and 1 (`S8-valtr16-000`, type `F`) differed
-    by `8.93e-6` relative (`43.647953` exact vs `43.648343` in ProjectMIR's floating-point
-    solver, which slightly overshot the exact boundary).
+    by `8.93e-6` relative (`43.647953` here vs `43.648343` in ProjectMIR). *Correction (#127):*
+    this was first attributed to ProjectMIR overshooting the boundary. That is wrong. A
+    rectangle of area ≈ `43.648343` is strictly inside the polygon (checked exactly), so this
+    solver's answer is not the maximum on this case, in both search modes. The cause is open in
+    #127. Agreement between the full and pruned modes (`CHECK same`) is not evidence of
+    maximality, since both share the candidate generation.
 - **Observed practical size & scope limits (at `v0.1.0`):**
   - **Input scope:** at `v0.1.0`, any collinear vertex triple raises `GeneralPositionError`
     (6/55 core cases rejected; addressed by issue #83).
@@ -260,6 +264,50 @@ following SHA-256 provenance digests:
     ~3.7 s at `n = 20`) on 4 threads; `n = 28` takes ~28 s on 4 threads; `n = 32–36` reaches
     the 120 s single-invocation ceiling (non-convex `n = 64` takes ~212–236 s on 4 threads in
     hosted `general-stress`, and `n = 48–60` traced outlines time out at 120 s).
+
+The tables above are the `v0.1.0` baseline and are kept as recorded. They reproduce with
+`profile_runner.py --scope-policy general-position` (10/12 smoke and 49/55 core cases in
+scope, the same six out).
+
+### Rerun at `6b288a5` under the current input scope (#128)
+
+Since #98, the public solver accepts non-consecutive collinear vertices. `profile_runner.py`
+now expects the input scope of the revision under test (`--scope-policy current`, the
+default). Only genuine input rejections are out of scope: straight-angle vertices, cases
+marked `rejected`, and cases with an expected diagnostic. A `GeneralPositionError` for a valid
+collinear polygon now counts as an error, not an expected rejection. Under this policy all 55
+core cases are in scope, including the six the baseline excluded: `G3-01-rebate-collinear`,
+`G3-02-setbacks-same-line`, `S7-orth12-000`, `S12-orthL18-000`,
+`R11-office-neck20-as-drawn` and `R11-office-bays28-as-drawn`.
+
+- **Revisions and build:** solver `6b288a5` (main after #98/#99); pedestrian-ray-shooting
+  `6f3314ac` (`v0.2.0`, the pin on main); corpus assembler `corpus-issue-11` `3eacd65`; the
+  same Windows i7-1280P and MSYS2 g++ 16.2.0 `-O3` toolchain as the baseline.
+- **Provenance:** private bundle `exact-max-rectangle-issue-10/run-2026-12-01-issue128/`.
+  - `choi_benchmark.exe`: `3684ead8a7790f95bca5b977b27199e9b02aa96117013f87f46b6e584acb34ba`
+  - `corpus-core/corpus.json` (the same input as the baseline):
+    `b7d5606c9bee20bb31123265993f71e1929f37acfd07f8690b466f236fa9135f`
+  - `core-check/check-native.csv`: `0dc3a16b6956f3dc12ed82073616691009a0aa2ac3c7023e3eb159873cea0cf5`
+
+**Checked answers (`choi_benchmark --check`, one run per case, timeout 300 s):**
+
+| Core cases | Answered | Errors | Timeouts | Full and pruned agree | Exactly valid | ProjectMIR area matches |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 55 | **55** | 0 | 0 | 55/55 | 55/55 | **37/38** (the miss is `S8-valtr16-000`, #127) |
+
+- **The six formerly excluded cases are all answered.** The four with a ProjectMIR area match
+  it exactly:
+  - `G3-01-rebate-collinear`: 218.44 (D)
+  - `G3-02-setbacks-same-line`: 240 (F)
+  - `S7-orth12-000`: 16 (C)
+  - `S12-orthL18-000`: 144 (E)
+
+  The two as-drawn office plans have no reference: `R11-office-neck20-as-drawn` gives 216.32
+  (B3) and `R11-office-bays28-as-drawn` 330.72 (C).
+- **`S8-valtr16-000` still returns 43.647953** in both modes, below the strictly feasible
+  ≈ 43.648343 (#127). The 37/38 count includes this known miss.
+- **Check time:** median 12.4 s per case for full plus pruned; the slowest is
+  `S11-spiky12-000` at 156.8 s.
 
 ## 9.8 Reproducing every table
 
@@ -319,4 +367,18 @@ python3 tools/profile_runner.py build/choi_benchmark build/general-stress/genera
   --workload-name thread-sweep-local-convex64 --solver-rev "$(git rev-parse HEAD)" \
   --ray-rev "$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' CMakeLists.txt | awk '{print $2}')" \
   --build "Release local" --modes 1 2 4 8 12 --repeats 3 --timeout 180 --case g2-convex-n64-s0
+```
+
+The §9.7 rerun (#128) used the private #11 corpus. `--scope-policy current` is the default;
+pass `--scope-policy general-position` to reproduce the baseline's counts.
+
+```sh
+CORPUS=exact-max-rectangle-issue-10/run-2026-11-29/corpus-core/corpus.json
+OUT=exact-max-rectangle-issue-10/run-2026-12-01-issue128
+python3 tools/profile_runner.py build/choi_benchmark "$CORPUS" "$OUT/core-check" --check-only \
+  --check-output "$OUT/core-check/check-native.csv" --solver-rev 6b288a5 --ray-rev 6f3314ac \
+  --build "Release local" --timeout 300 --expect-profile core
+python3 tools/profile_runner.py build/choi_benchmark "$CORPUS" "$OUT/core-run" \
+  --workload-name realistic-core --solver-rev 6b288a5 --ray-rev 6f3314ac --build "Release local" \
+  --modes full 1 4 --repeats 3 --timeout 120 --expect-profile core
 ```
