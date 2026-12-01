@@ -170,6 +170,19 @@ struct ExactNumber {
     }
     nb::tuple isolating_interval(int bits) const { return real_root_isolating_interval(value, bits); }
     std::string decimal(int digits) const { return real_root_decimal(value, digits); }
+    int real_root_index() const {
+        if (value.is_rational()) return 0;
+        const fmpz_poly_struct* poly = QQBAR_POLY(value.raw());
+        const slong d = fmpz_poly_degree(poly);
+        qqbar_ptr roots = _qqbar_vec_init(d);
+        qqbar_roots_fmpz_poly(roots, poly, QQBAR_ROOTS_IRREDUCIBLE | QQBAR_ROOTS_UNSORTED);
+        int idx = 0;
+        for (slong i = 0; i < d; ++i) {
+            if (qqbar_is_real(roots + i) && qqbar_cmp_re(roots + i, value.raw()) < 0) ++idx;
+        }
+        _qqbar_vec_clear(roots, d);
+        return idx;
+    }
 
     static int cmp_roots(const ExactNumber& a, const ExactNumber& b) {
         return qqbar_cmp_re(a.value.raw(), b.value.raw());
@@ -264,7 +277,10 @@ NB_MODULE(_core, m) {
         .def("isolating_interval", &ExactNumber::isolating_interval, nb::arg("bits") = 64,
              "Return (lo, hi) as exact fractions.Fraction bounds isolating this root from all other roots.")
         .def("decimal", &ExactNumber::decimal, nb::arg("digits") = 50,
-             "Return a decimal string rounded to `digits` significant digits.")
+             "Return a decimal string of `digits` significant digits formatted via FLINT Arb midpoint "
+             "(ARB_STR_NO_RADIUS): the last digit is not guaranteed to be correctly rounded and very "
+             "large or small values use scientific 'e' notation. Use isolating_interval() for certified bounds.")
+        .def("_real_root_index", &ExactNumber::real_root_index)
         .def("__float__", &ExactNumber::approx)
         .def("__repr__",
              [](const ExactNumber& x) {

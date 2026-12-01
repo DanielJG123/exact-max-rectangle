@@ -35,7 +35,12 @@ Issues = "https://github.com/DanielJG123/exact-max-rectangle/issues"
 cmake.version = ">=3.18"
 cmake.build-type = "Release"
 wheel.packages = ["python/exact_max_rectangle"]
-wheel.license-files = ["LICENSE", "python/exact_max_rectangle/licenses/THIRD_PARTY_LICENSES.md"]
+wheel.license-files = [
+    "LICENSE",
+    "python/exact_max_rectangle/licenses/THIRD_PARTY_LICENSES.md",
+    "python/exact_max_rectangle/licenses/LGPL-3.0.txt",
+    "python/exact_max_rectangle/licenses/GPL-3.0.txt",
+]
 sdist.include = [
     "CMakeLists.txt",
     "CITATION.cff",
@@ -76,12 +81,12 @@ test-command = "pytest {project}/tests/python"
 [tool.cibuildwheel.linux]
 manylinux-x86_64-image = "manylinux_2_28"
 before-all = "bash {project}/tools/python/build_deps_linux.sh"
-environment = { CMAKE_PREFIX_PATH = "/opt/emr-deps", LD_LIBRARY_PATH = "/opt/emr-deps/lib:/opt/emr-deps/lib64", PRS_SOURCE_DIR = "/nonexistent" }
+environment = { CMAKE_PREFIX_PATH = "/opt/emr-deps", LD_LIBRARY_PATH = "/opt/emr-deps/lib:/opt/emr-deps/lib64", CMAKE_ARGS = "-DPRS_SOURCE_DIR=/nonexistent" }
 
 [tool.cibuildwheel.macos]
 archs = ["arm64"]
 before-all = "bash {project}/tools/python/build_deps_macos.sh"
-environment = { CMAKE_PREFIX_PATH = "/tmp/emr-prs:/opt/homebrew", PRS_SOURCE_DIR = "/nonexistent" }
+environment = { CMAKE_PREFIX_PATH = "/tmp/emr-prs:/opt/homebrew", CMAKE_ARGS = "-DPRS_SOURCE_DIR=/nonexistent" }
 
 [tool.cibuildwheel.windows]
 archs = ["AMD64"]

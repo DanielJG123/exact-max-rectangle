@@ -7,13 +7,20 @@ from __future__ import annotations
 
 from decimal import Decimal
 from fractions import Fraction
+from importlib import metadata as _metadata
 import math
+import numbers
+import operator
 from typing import Iterable, Sequence, Tuple, Union
 
 from . import _core
 from ._core import ExactNumber, ExactRectangle, Rectangle
 
-__version__ = "0.1.0"
+try:
+    __version__ = _metadata.version("exact-max-rectangle")
+except _metadata.PackageNotFoundError:  # pragma: no cover - uninstalled source tree
+    __version__ = "0.0.0+unknown"
+
 __all__ = [
     "__version__",
     "ExactNumber",
@@ -24,85 +31,140 @@ __all__ = [
     "largest_by_type",
 ]
 
-Coord = Union[int, Fraction, float, Decimal]
+Coord = Union[numbers.Integral, numbers.Rational, numbers.Real, Decimal]
 PointLike = Sequence[Coord]
 
 
-def _coerce_exact_number(other: object) -> ExactNumber | None:
+def _coerce_finite_exact(other: object) -> ExactNumber | None:
+    """Coerce an exact or finite real Python number to ExactNumber, or return None."""
     if isinstance(other, ExactNumber):
         return other
     if isinstance(other, bool):
         return None
-    if isinstance(other, int):
-        return ExactNumber._from_rational(str(other), "1")
-    if isinstance(other, Fraction):
-        return ExactNumber._from_rational(str(other.numerator), str(other.denominator))
+    if isinstance(other, numbers.Integral):
+        return ExactNumber._from_rational(str(operator.index(other)), "1")
+    if isinstance(other, numbers.Rational):
+        return ExactNumber._from_rational(str(int(other.numerator)), str(int(other.denominator)))
+    if isinstance(other, Decimal):
+        if not other.is_finite():
+            return None
+        frac = Fraction(other)
+        return ExactNumber._from_rational(str(frac.numerator), str(frac.denominator))
+    if isinstance(other, (float, numbers.Real)):
+        fval = float(other)
+        if not math.isfinite(fval):
+            return None
+        frac = Fraction(fval)
+        return ExactNumber._from_rational(str(frac.numerator), str(frac.denominator))
+    return None
+
+
+def _nonfinite_float(other: object) -> float | None:
+    if isinstance(other, bool):
+        return None
+    if isinstance(other, Decimal):
+        if other.is_nan():
+            return math.nan
+        if other.is_infinite():
+            return math.inf if other > 0 else -math.inf
+        return None
+    if isinstance(other, (float, numbers.Real)) and not isinstance(
+        other, (numbers.Integral, numbers.Rational)
+    ):
+        fval = float(other)
+        if not math.isfinite(fval):
+            return fval
     return None
 
 
 def _exact_eq(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_exact_number(other)
-    if rhs is None:
-        return NotImplemented
-    return ExactNumber._cmp(self, rhs) == 0
+    rhs = _coerce_finite_exact(other)
+    if rhs is not None:
+        return ExactNumber._cmp(self, rhs) == 0
+    if _nonfinite_float(other) is not None:
+        return False
+    return NotImplemented
 
 
 def _exact_lt(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_exact_number(other)
-    if rhs is None:
-        return NotImplemented
-    return ExactNumber._cmp(self, rhs) < 0
+    rhs = _coerce_finite_exact(other)
+    if rhs is not None:
+        return ExactNumber._cmp(self, rhs) < 0
+    nf = _nonfinite_float(other)
+    if nf is not None:
+        return False if math.isnan(nf) else nf > 0
+    return NotImplemented
 
 
 def _exact_le(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_exact_number(other)
-    if rhs is None:
-        return NotImplemented
-    return ExactNumber._cmp(self, rhs) <= 0
+    rhs = _coerce_finite_exact(other)
+    if rhs is not None:
+        return ExactNumber._cmp(self, rhs) <= 0
+    nf = _nonfinite_float(other)
+    if nf is not None:
+        return False if math.isnan(nf) else nf > 0
+    return NotImplemented
 
 
 def _exact_gt(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_exact_number(other)
-    if rhs is None:
-        return NotImplemented
-    return ExactNumber._cmp(self, rhs) > 0
+    rhs = _coerce_finite_exact(other)
+    if rhs is not None:
+        return ExactNumber._cmp(self, rhs) > 0
+    nf = _nonfinite_float(other)
+    if nf is not None:
+        return False if math.isnan(nf) else nf < 0
+    return NotImplemented
 
 
 def _exact_ge(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_exact_number(other)
-    if rhs is None:
-        return NotImplemented
-    return ExactNumber._cmp(self, rhs) >= 0
+    rhs = _coerce_finite_exact(other)
+    if rhs is not None:
+        return ExactNumber._cmp(self, rhs) >= 0
+    nf = _nonfinite_float(other)
+    if nf is not None:
+        return False if math.isnan(nf) else nf < 0
+    return NotImplemented
 
 
-# Attach exact rich comparison operators supporting ExactNumber, int, and Fraction.
+def _exact_hash(self: ExactNumber) -> int:
+    # Rationals share Python's numeric hash contract with int, Fraction, and finite float;
+    # irrationals hash canonically by (minimal_polynomial, real_root_index) across solves.
+    if self.is_rational:
+        return hash(self.as_fraction())
+    return hash((self.minimal_polynomial, self._real_root_index()))
+
+
+# Attach exact rich comparison and consistent hash operators.
 ExactNumber.__eq__ = _exact_eq  # type: ignore[method-assign]
 ExactNumber.__lt__ = _exact_lt  # type: ignore[method-assign]
 ExactNumber.__le__ = _exact_le  # type: ignore[method-assign]
 ExactNumber.__gt__ = _exact_gt  # type: ignore[method-assign]
 ExactNumber.__ge__ = _exact_ge  # type: ignore[method-assign]
+ExactNumber.__hash__ = _exact_hash  # type: ignore[method-assign]
 
 
 def _coord_to_rational_strs(value: object) -> Tuple[str, str]:
     if isinstance(value, bool):
-        raise TypeError("polygon coordinates must be int, Fraction, Decimal, or float (not bool)")
-    if isinstance(value, int):
-        return (str(value), "1")
-    if isinstance(value, Fraction):
-        return (str(value.numerator), str(value.denominator))
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError(f"polygon coordinate must be finite, got {value!r}")
-        # Every finite IEEE-754 float is an exact dyadic rational; convert without rounding.
-        frac = Fraction(value)
-        return (str(frac.numerator), str(frac.denominator))
+        raise TypeError("polygon coordinates must be real numbers (not bool)")
+    if isinstance(value, numbers.Integral):
+        return (str(operator.index(value)), "1")
+    if isinstance(value, numbers.Rational):
+        return (str(int(value.numerator)), str(int(value.denominator)))
     if isinstance(value, Decimal):
         if not value.is_finite():
             raise ValueError(f"polygon coordinate must be finite, got {value!r}")
         frac = Fraction(value)
         return (str(frac.numerator), str(frac.denominator))
+    if isinstance(value, (float, numbers.Real)):
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError(f"polygon coordinate must be finite, got {value!r}")
+        # Every finite IEEE-754 float (including np.float32/np.float64) is an exact dyadic rational.
+        frac = Fraction(fval)
+        return (str(frac.numerator), str(frac.denominator))
     raise TypeError(
-        f"unsupported coordinate type {type(value).__name__!r}; expected int, Fraction, Decimal, or float"
+        f"unsupported coordinate type {type(value).__name__!r}; "
+        "expected Integral, Rational, Decimal, or float"
     )
 
 
@@ -126,8 +188,10 @@ def largest_rectangle(vertices: Iterable[PointLike], threads: int = 1) -> Rectan
     ----------
     vertices : iterable of (x, y) pairs
         Polygon vertices in boundary order (counterclockwise; clockwise rings are
-        accepted and reversed). Coordinates may be ``int``, ``fractions.Fraction``,
-        ``decimal.Decimal``, or ``float`` (converted exactly as dyadic rationals).
+        accepted and reversed). Coordinates may be ``numbers.Integral`` (e.g. ``int``,
+        ``numpy.int64``), ``numbers.Rational`` (e.g. ``fractions.Fraction``),
+        ``decimal.Decimal``, or ``float`` / ``numbers.Real`` (converted exactly as
+        dyadic rationals).
     threads : int, default 1
         Number of solver threads (``0`` uses all hardware threads).
 
