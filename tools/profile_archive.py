@@ -183,6 +183,7 @@ def find_bundle(download_dir: pathlib.Path, run_id: str) -> tuple[pathlib.Path |
 def archive_raw_dirs(raw: list[pathlib.Path], root: pathlib.Path, run_id: str, redact: bool, force: bool) -> list[pathlib.Path]:
     """Archive each raw output directory of a run, after checking all of them first, so a
     problem with one artifact leaves nothing half-archived."""
+    root = root.resolve()  # bundle_dest() paths are resolved (macOS: /var -> /private/var)
     plan = []
     for src in raw:
         meta = load_run_json(src)
