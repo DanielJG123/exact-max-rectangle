@@ -59,9 +59,9 @@ inline std::optional<std::array<int, 3>> collinear_triple(const prs::SimplePolyg
     return std::nullopt;
 }
 
-// Issue #3, stage 0: within an AllowCollinearScope (this thread), require_general_position
-// accepts every polygon, so that the solvers can be run on collinear input for the
-// experiments. Results there are not yet validated; the default is the check.
+// Source-compatibility shims (issues #3, #83): public entry points in largest.hpp no longer
+// call require_general_position(P), so AllowCollinearScope is a no-op for largest*() and only
+// affects callers that invoke require_general_position(P) explicitly.
 inline bool& allow_collinear_flag() {
     thread_local bool on = false;
     return on;
@@ -77,8 +77,8 @@ class AllowCollinearScope {
     bool was_;
 };
 
-// Throws GeneralPositionError if three vertices of P are collinear (unless an
-// AllowCollinearScope is active).
+// Optional explicit check: throws GeneralPositionError if three vertices of P are collinear
+// (unless an AllowCollinearScope is active). Not called by public largest.hpp entry points.
 inline void require_general_position(const prs::SimplePolygon& P) {
     if (allow_collinear_flag()) return;
     if (const auto t = collinear_triple(P))

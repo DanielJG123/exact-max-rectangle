@@ -74,7 +74,8 @@ Status and limits:
   setbacks, and oblique collinear walls). Three consecutive collinear vertices (a 180-degree
   straight angle) are rejected by `prs::SimplePolygon` and can be stripped with
   `choi::without_straight_angles(ring)`, which leaves the polygon and its largest rectangle
-  unchanged. `choi::collinear_triple(P)` and `choi::require_general_position(P)` remain
+  unchanged. `GeneralPositionError` is no longer thrown by any public solver entry point in
+  `largest.hpp`; `choi::collinear_triple(P)` and `choi::require_general_position(P)` remain
   available in `include/choi/general_position.hpp` for callers that want an explicit
   general-position check.
 - Output contract for ties and sliding optima (spec/03 3.39): `largest_rectangles` and
