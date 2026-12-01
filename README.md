@@ -129,16 +129,21 @@ architecture-independent, relocatable CMake packages for C++17 consumers.
 
 ### Supported platforms & system dependencies
 
+Requires **GMP** (with C++ bindings `gmpxx`), **MPFR**, and **FLINT ≥ 3.0**:
+
 | Platform | Toolchain | System dependencies |
 | --- | --- | --- |
-| **Linux** (Ubuntu / Debian) | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev` |
-| **macOS** (Apple Silicon / Intel) | Apple Clang (C++17), CMake ≥ 3.18 | `brew install gmp mpfr flint` |
-| **Windows** (MSYS2 UCRT64 / MinGW64) | MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-mpfr mingw-w64-ucrt-x86_64-flint` |
+| **Linux** (Ubuntu 24.04+ / Debian 13+)* | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` |
+| **macOS** (Apple Silicon; Intel untested in CI) | Apple Clang (C++17), CMake ≥ 3.18 | `brew install cmake ninja gmp mpfr flint` |
+| **Windows** (MSYS2 UCRT64 / MinGW64) | MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-mpfr mingw-w64-ucrt-x86_64-flint` |
+
+\* Ubuntu 22.04 ships FLINT 2.8 and Debian 12 ships FLINT 2.9, which fail `ChoiDependencies.cmake` (FLINT ≥ 3.0 is required). On older Linux releases, build FLINT ≥ 3.0 from source.
 
 You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, matching the
 pinned `v0.2.0` release of
 [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)).
-Extract a release archive or install it to a prefix from the `v0.2.0` tag:
+Extract a release archive or install it to a prefix from the `v0.2.0` tag (on macOS with
+Homebrew, pass `-DCMAKE_PREFIX_PATH="$(brew --prefix)"` so CMake finds Homebrew GMP):
 
 ```sh
 git clone --branch v0.2.0 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
@@ -148,13 +153,13 @@ cmake --install prs-build --prefix /path/to/prs-install
 
 ### Downloading and consuming a release
 
-Download `exact-max-rectangle-0.1.0.tar.gz` and `SHA256SUMS.txt` from the
-[v0.1.0 release](https://github.com/DanielJG123/exact-max-rectangle/releases/tag/v0.1.0),
+Download `exact-max-rectangle-<version>.tar.gz` and `SHA256SUMS.txt` from the
+[latest release](https://github.com/DanielJG123/exact-max-rectangle/releases/latest),
 verify the checksum, and extract:
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf exact-max-rectangle-0.1.0.tar.gz
+tar -xzf exact-max-rectangle-<version>.tar.gz
 ```
 
 Add both prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard dependency prefix
@@ -173,7 +178,7 @@ Use [`tests/package_consumer/main.cpp`](tests/package_consumer/main.cpp) as
 `main.cpp`. It calls `choi::largest_rectangle` and checks that the area is exactly 12.
 
 ```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-0.1.0;/path/to/prs-install"
+cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-<version>;/path/to/prs-install"
 cmake --build build
 ```
 
@@ -184,15 +189,27 @@ To produce the release archive from that configuration, run
 
 ## Python package
 
-Install from PyPI (or a GitHub Release wheel / source distribution):
+Download a prebuilt wheel (`.whl`) or source distribution (`.tar.gz`) from
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases/latest)
+(PyPI publishing via OIDC is held back until the repository is public; see #48):
 
 ```sh
-pip install exact-max-rectangle
+pip install exact_max_rectangle-<version>-<python>-<platform>.whl
 ```
 
-Prebuilt wheels bundle FLINT 3, MPFR, and GMP dynamically, so no C++ toolchain or math
-library installation is required. On platforms without a prebuilt wheel, `pip` builds the
-source distribution against system FLINT 3, MPFR, GMP/GMPXX, and a C++17 compiler.
+Prebuilt wheels (Python 3.9–3.13) bundle FLINT 3, MPFR, and GMP dynamically so no C++
+toolchain or math library installation is required on supported platforms:
+
+| Platform | Prebuilt wheel | Notes |
+| --- | --- | --- |
+| **Linux** `x86_64` | `manylinux_2_28_x86_64` | Bundles FLINT 3.1.2, MPFR 4.2.1, GMP 6.3.0 |
+| **Windows** `AMD64` | `win_amd64` | Bundles FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0, OpenBLAS, and MinGW-w64 runtime DLLs |
+| **macOS** Apple Silicon (`arm64`) | `macosx_<runner>_arm64` (`macos-latest`, currently macOS 26+) | Built against Homebrew bottles (FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0). Older macOS versions and Intel (`x86_64`) Macs build from the source distribution. |
+
+On platforms without a prebuilt wheel, `pip install exact-max-rectangle-<version>.tar.gz`
+builds from source against system FLINT ≥ 3.0, MPFR, GMP/GMPXX, CMake ≥ 3.18, and a C++17
+compiler (with `pedestrian_ray_shooting` installed on `CMAKE_PREFIX_PATH` or fetched via
+CMake `FetchContent`).
 
 ### Example
 
@@ -207,10 +224,10 @@ r.corners    # four (x, y) float pairs, counterclockwise
 r.angle      # direction of the first side, radians in [0, pi/2)
 
 # Exact algebraic values (never silently rounded):
-r.exact.area                     # ExactNumber backed by FLINT qqbar
+r.exact.area                     # ExactNumber backed by FLINT qqbar (hashable & comparable with int/Fraction/float)
 r.exact.area.minimal_polynomial  # primitive integer coefficients (c_0, ..., c_d), c_d > 0
 r.exact.area.isolating_interval(bits=64)  # exact (Fraction, Fraction) isolating bounds
-r.exact.area.decimal(digits=50)  # decimal string to arbitrary precision
+r.exact.area.decimal(digits=50)  # Arb midpoint decimal string (scientific notation for extreme scales; use isolating_interval() for certified bounds)
 r.exact.corners                  # four (ExactNumber, ExactNumber) pairs, counterclockwise
 
 emr.largest_rectangles(poly)            # every tied largest rectangle, in canonical order
@@ -218,18 +235,22 @@ emr.largest_by_type(poly)               # largest rectangle of each type present
 emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL released)
 ```
 
-- **Exactness of `float` inputs:** coordinates may be `int`, `fractions.Fraction`,
-  `decimal.Decimal`, or `float`. Every finite IEEE-754 `float` is converted **exactly** to
-  its dyadic rational (`Fraction(x)`), with zero rounding. For decimal values such as `0.1`,
-  pass `Fraction(1, 10)` or `Decimal("0.1")` if you mean the exact tenth rather than the
-  binary float `3602879701896397 / 2**55`.
+- **Exactness of inputs & comparisons:** coordinates may be any `numbers.Integral` (such as
+  `int`, `numpy.int32`, `numpy.int64`), `numbers.Rational` (`fractions.Fraction`),
+  `decimal.Decimal`, or `float` / `numbers.Real` (`numpy.float32`, `numpy.float64`). Every
+  finite IEEE-754 float is converted **exactly** to its dyadic rational (`Fraction(x)`), with
+  zero rounding. For decimal values such as `0.1`, pass `Fraction(1, 10)` or `Decimal("0.1")`
+  if you mean the exact tenth rather than the binary float `3602879701896397 / 2**55`.
+  `ExactNumber` supports exact comparisons with `int`, `Fraction`, `Decimal`, and `float`
+  (via `Fraction(x)`), and implements `__hash__` consistent with `__eq__`.
 - **Orientation & errors:** both counterclockwise and clockwise simple polygons are accepted
   (clockwise rings are normalized automatically). Invalid inputs (non-simple polygons,
-  general-position violations, non-finite coordinates) raise `ValueError` with the C++
-  library's diagnostic message.
-- **LGPL notice:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR, and GMP
-  (LGPL-3.0-or-later). License notices and relinking instructions are shipped inside every
-  wheel in `exact_max_rectangle/licenses/THIRD_PARTY_LICENSES.md`.
+  general-position violations while guarded, non-finite coordinates) raise `ValueError` with
+  the C++ library's diagnostic message.
+- **LGPL / third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
+  and GMP (LGPL-3.0-or-later), plus OpenBLAS and MinGW-w64 runtime DLLs on Windows. Full
+  copies of `LGPL-3.0.txt`, `GPL-3.0.txt`, bundled version inventories, and relinking
+  instructions are shipped inside every wheel in `exact_max_rectangle/licenses/`.
 
 ### Releasing
 
@@ -241,8 +262,8 @@ emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL rele
    dry-run via **Actions -> Release -> Run workflow** without creating a release.
 3. The workflow checks version parity, runs the full CTest suite, builds and verifies the
    relocatable `exact-max-rectangle-X.Y.Z.tar.gz` CMake package against standalone
-   consumers on Ubuntu and macOS, generates `SHA256SUMS.txt`, and publishes a GitHub
-   Release with install notes and checksums.
+   consumers on Ubuntu, macOS, and Windows (MSYS2), generates `SHA256SUMS.txt`, and
+   publishes a GitHub Release with install notes and checksums.
 4. Once `pyproject.toml` is present (issue #48), the same workflow automatically builds
    and tests the Python source distribution and multi-platform wheels (`cibuildwheel`),
    attaches them to the GitHub Release, and optionally publishes them to PyPI via OIDC

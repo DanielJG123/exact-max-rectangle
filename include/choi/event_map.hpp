@@ -51,14 +51,22 @@ class EventMap {
     // each vertex's (or vertex pair's) entries are computed independently and stored in place.
     // collinear_input: optional precomputed result of collinear_triple(P).has_value(), shared
     // across all MaintainedStaircases built on this map.
-    explicit EventMap(const prs::SimplePolygon& P, int threads = 1, std::optional<bool> collinear_input = std::nullopt)
+    // existing_rs: optional prebuilt prs::RayShooter for P (must outlive EventMap), avoiding
+    // duplicate RayShooter construction in largest_all() / largest_rectangles_by_type_all().
+    explicit EventMap(const prs::SimplePolygon& P, int threads = 1, std::optional<bool> collinear_input = std::nullopt,
+                      const prs::RayShooter* existing_rs = nullptr)
         : P_(P),
           n_(P.size()),
           threads_(std::max(1, threads)),
           has_collinear_triple_(collinear_input ? *collinear_input : collinear_triple(P).has_value()) {
-        prs::Options opt;
-        opt.check_simple = false;
-        rs_ = std::make_unique<prs::RayShooter>(P.vertices(), opt);
+        if (existing_rs) {
+            rs_ptr_ = existing_rs;
+        } else {
+            prs::Options opt;
+            opt.check_simple = false;
+            rs_ = std::make_unique<prs::RayShooter>(P.vertices(), opt);
+            rs_ptr_ = rs_.get();
+        }
         build_visibility();
         build_C();
         build_L();
@@ -130,7 +138,7 @@ class EventMap {
         return -1;
     }
     // Ray shooting in P (Hershberger and Suri, as in Lemma 5).
-    const prs::RayShooter& ray_shooter() const { return *rs_; }
+    const prs::RayShooter& ray_shooter() const { return *rs_ptr_; }
 
     // The edge hit just behind vertex q by the ray from p through q (q a vertex of V(p)
     // where the boundary of V(p) leaves along a window), or -1.
@@ -209,6 +217,63 @@ class EventMap {
         return sgn(A.x - B.x) < 0 && sgn(A.y - B.y) > 0;
     }
 
+    // Fast O(1) exact test: returns false if the axis-aligned bounding box of edge e lies
+    // strictly outside the closed disk D(AB) with diameter AB (so no right-angle corner on the
+    // circle of diameter AB can lie on closed segment e in any orientation).
+    bool edge_box_meets_disk(int e, const prs::Point& A, const prs::Point& B) const {
+        const prs::Point& E1 = P_.vertex(e);
+        const prs::Point& E2 = P_.vertex(P_.next(e));
+        const Rational mx2 = A.x + B.x, my2 = A.y + B.y;
+        const Rational ex0 = (E1.x < E2.x ? E1.x : E2.x) * 2;
+        const Rational ex1 = (E1.x > E2.x ? E1.x : E2.x) * 2;
+        const Rational ey0 = (E1.y < E2.y ? E1.y : E2.y) * 2;
+        const Rational ey1 = (E1.y > E2.y ? E1.y : E2.y) * 2;
+        const Rational dx = mx2 < ex0 ? (ex0 - mx2) : (mx2 > ex1 ? (mx2 - ex1) : Rational(0));
+        const Rational dy = my2 < ey0 ? (ey0 - my2) : (my2 > ey1 ? (my2 - ey1) : Rational(0));
+        const Rational abx = A.x - B.x, aby = A.y - B.y;
+        return dx * dx + dy * dy <= abx * abx + aby * aby;
+    }
+
+    // Rotate vector (dx, dy) clockwise by q quarter turns (matches local_lin).
+    static std::pair<Rational, Rational> rot_vec(const Rational& dx, const Rational& dy, int q) {
+        switch (q & 3) {
+            case 0: return {dx, dy};
+            case 1: return {dy, -dx};
+            case 2: return {-dx, -dy};
+            default: return {-dy, dx};
+        }
+    }
+
+    // Fast nonnegative roots for degree <= 2 polynomials (avoids FLINT / roots_memo_mutex when
+    // Descartes' rule or discriminant proves zero nonnegative roots, or for rational roots).
+    static std::vector<Angle> fast_quad_roots(const Poly& p0, int q) {
+        const Poly p = trim(p0);
+        std::vector<Angle> out;
+        if (p.size() < 2) return out;
+        if (p.size() == 2) {
+            const Rational r = -p[0] / p[1];
+            if (r >= 0) out.emplace_back(q, RealRoot(r));
+            return out;
+        }
+        if (p.size() == 3) {
+            Rational a = p[0], b = p[1], c = p[2];
+            if (c < 0) {
+                a = -a;
+                b = -b;
+                c = -c;
+            }
+            if (a > 0 && b >= 0) return out;
+            const Rational disc = b * b - Rational(4) * a * c;
+            if (disc < 0) return out;
+            if (disc == 0) {
+                const Rational r = -b / (Rational(2) * c);
+                if (r >= 0) out.emplace_back(q, RealRoot(r));
+                return out;
+            }
+        }
+        return roots_in_quadrant(p, q);
+    }
+
     void build_C() {
         // Per a, the lists C(a, b) in increasing b; inserted into C_ after all are built.
         std::vector<std::vector<std::pair<long, std::vector<CEntry>>>> rows(static_cast<size_t>(n_));
@@ -228,12 +293,17 @@ class EventMap {
                     const Angle th = alignment_angle(B, W, Dir::MinusX);
                     if (upper_left(a, b, th)) list.push_back({th, v, -1});
                 }
+                const Rational abx = A.x - B.x, aby = A.y - B.y;
                 for (int e = 0; e < n_; ++e) {
                     if (pieces_[a][e].empty() || pieces_[b][e].empty()) continue;
+                    if (!edge_box_meets_disk(e, A, B)) continue;
                     for (int q = 0; q < 4; ++q) {
+                        // upper_left(a, b, th) needs (dx + dy*t < 0) and (dy - dx*t > 0) for some
+                        // t >= 0, which is impossible whenever dx >= 0.
+                        if (rot_vec(abx, aby, q).first >= 0) continue;
                         const LocalLin LA = local_lin(A, q), LB = local_lin(B, q);
                         const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
-                        for (const Angle& th : roots_in_quadrant(corner_on_line(frac(LA.X), frac(LB.Y), E1, E2), q)) {
+                        for (const Angle& th : fast_quad_roots(corner_on_line(frac(LA.X), frac(LB.Y), E1, E2), q)) {
                             if (!upper_left(a, b, th)) continue;
                             const LocalValue r{value_at(LA.X, th.t), value_at(LB.Y, th.t)};
                             if (!on_closed_segment(local_at(P_.vertex(e), th), local_at(P_.vertex(P_.next(e)), th), r))
@@ -256,18 +326,25 @@ class EventMap {
             const int p = static_cast<int>(pi);
             if (!P_.is_reflex(p)) return;
             L_[p].assign(n_, {});
+            const prs::Point& Pp = P_.vertex(p);
             for (int e = 0; e < n_; ++e) {
                 auto& lists = L_[p][e];
                 for (int t = 0; t < n_; ++t) {
                     if (t == p) continue;
+                    const prs::Point& Pt = P_.vertex(t);
+                    if (!edge_box_meets_disk(e, Pp, Pt)) continue;
+                    const Rational tpx = Pt.x - Pp.x, tpy = Pt.y - Pp.y;
                     for (int q = 0; q < 4; ++q) {
-                        const LocalLin LP = local_lin(P_.vertex(p), q), LT = local_lin(P_.vertex(t), q);
+                        // t lower-left of p needs (dx + dy*t < 0) and (dy - dx*t < 0) for some
+                        // t >= 0, which is impossible whenever dy >= 0.
+                        if (rot_vec(tpx, tpy, q).second >= 0) continue;
+                        const LocalLin LP = local_lin(Pp, q), LT = local_lin(Pt, q);
                         const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
                         for (bool left : {true, false}) {
                             const Poly poly = left ? corner_on_line(frac(LT.X), frac(LP.Y), E1, E2)
                                                    : corner_on_line(frac(LP.X), frac(LT.Y), E1, E2);
-                            for (const Angle& th : roots_in_quadrant(poly, q)) {
-                                const LocalValue Pv = local_at(P_.vertex(p), th), Tv = local_at(P_.vertex(t), th);
+                            for (const Angle& th : fast_quad_roots(poly, q)) {
+                                const LocalValue Pv = local_at(Pp, th), Tv = local_at(Pt, th);
                                 if (!(sgn(Tv.x - Pv.x) < 0 && sgn(Tv.y - Pv.y) < 0)) continue;  // t lower-left of p
                                 const LocalValue c = left ? LocalValue{Tv.x, Pv.y} : LocalValue{Pv.x, Tv.y};
                                 if (!on_closed_segment(local_at(P_.vertex(e), th),
@@ -289,6 +366,7 @@ class EventMap {
     int threads_ = 1;
     bool has_collinear_triple_ = false;
     std::unique_ptr<prs::RayShooter> rs_;
+    const prs::RayShooter* rs_ptr_ = nullptr;
     std::vector<prs::VisibilityPolygon> V_;
     std::vector<std::vector<char>> vis_;
     std::vector<std::vector<std::vector<std::pair<prs::Point, prs::Point>>>> pieces_;

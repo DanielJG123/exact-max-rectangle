@@ -148,6 +148,32 @@ int main(int argc, char** argv) {
     }
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;  // the suite runs one per entry
+    if (only_polygon <= 0) {
+        // Issue #101: convex_seed_area(P) is a valid exact lower bound <= largest(P)->area on
+        // strictly convex polygons (including thin elongated shapes) and nullopt on non-convex ones.
+        const prs_test::Ring octagon{{-2003, -1998}, {-1997, -2002}, {1995, -2006}, {2005, -1994},
+                                     {2001, 1998},   {1999, 2002},   {-1993, 2006}, {-2007, 1994}};
+        prs_test::Ring elongated = prs_test::convex(14, 603);
+        for (auto& [x, y] : elongated) x *= 10.0;
+        const std::vector<std::pair<std::string, prs_test::Ring>> seed_cases{
+            {"review 4 octagon", octagon},
+            {"convex(12, 601)", prs_test::convex(12, 601)},
+            {"convex(20, 602)", prs_test::convex(20, 602)},
+            {"elongated 10:1 convex(14, 603)", elongated},
+        };
+        const choi::RealRoot zero(choi::Rational(0));
+        for (const auto& [sname, sring] : seed_cases) {
+            const prs::SimplePolygon P(sring);
+            const auto seed = choi::largest_detail::convex_seed_area(P);
+            const auto best = choi::largest(P);
+            check(seed.has_value() && *seed > zero, sname + ": convex_seed_area did not produce a positive lower bound");
+            check(best.has_value(), sname + ": largest(P) returned no rectangle");
+            if (seed && best) check(!(*seed > best->area), sname + ": convex_seed_area exceeds largest(P)->area");
+        }
+        const prs::SimplePolygon non_convex(choi_test::notched(1, 400));
+        check(!choi::largest_detail::convex_seed_area(non_convex).has_value(),
+              "convex_seed_area should return nullopt on non-convex polygons");
+    }
     for (int s = 0; s < polygons; ++s) {
         if (only_polygon >= 0 && s != only_polygon) continue;
         switch (s % 4) {
