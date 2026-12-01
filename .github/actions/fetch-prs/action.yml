@@ -10,7 +10,7 @@ inputs:
     required: false
     default: ${{ runner.temp }}/prs-release
   expect-sha256:
-    description: Require exactly this digest instead of the pinned/upstream ones (negative tests)
+    description: Also require this digest (the one the prepare job resolved), on top of the pin and upstream checksums
     required: false
     default: ''
 outputs:

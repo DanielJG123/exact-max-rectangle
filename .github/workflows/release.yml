@@ -52,6 +52,10 @@ jobs:
       prs_tag: ${{ steps.meta.outputs.prs_tag }}
       prs_asset: ${{ steps.meta.outputs.prs_asset }}
       prs_asset_url: ${{ steps.meta.outputs.prs_asset_url }}
+      # The archive's digest, verified once here against the pin and the upstream checksums.
+      # Every later fetch must match it as well, so a release asset replaced mid-run fails
+      # those jobs instead of being tested in one job and named in the notes by another.
+      prs_sha256: ${{ steps.prs.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,6 +67,9 @@ jobs:
         run: python3 tools/release_helper.py check-metadata --tag "$INPUT_TAG" --github-output "$GITHUB_OUTPUT"
       - name: Unit-test the release helper (fetch-prs, upstream pin)
         run: python3 tests/test_release_helper.py
+      - name: Resolve and verify the pinned pedestrian-ray-shooting archive once
+        id: prs
+        uses: ./.github/actions/fetch-prs
 
   verify-suite:
     name: Release CTest suite
@@ -110,6 +117,8 @@ jobs:
       - name: Fetch and verify the release archive
         id: prs
         uses: ./.github/actions/fetch-prs
+        with:
+          expect-sha256: ${{ needs.prepare.outputs.prs_sha256 }}
       - name: Compare the archive with the source install
         env:
           ARCHIVE_PREFIX: ${{ steps.prs.outputs.prefix }}
@@ -169,6 +178,8 @@ jobs:
       - name: Install the pinned pedestrian-ray-shooting release archive
         id: prs
         uses: ./.github/actions/fetch-prs
+        with:
+          expect-sha256: ${{ needs.prepare.outputs.prs_sha256 }}
       - name: Configure and create CPack TGZ archive
         env:
           PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
@@ -215,6 +226,8 @@ jobs:
       - name: Install the pinned pedestrian-ray-shooting release archive
         id: prs
         uses: ./.github/actions/fetch-prs
+        with:
+          expect-sha256: ${{ needs.prepare.outputs.prs_sha256 }}
       - name: Extract tarball and test standalone consumers
         shell: bash
         env:
@@ -272,6 +285,8 @@ jobs:
         # The action runs in the runner's own bash with the hosted Python; its prefix output
         # is a C:/... path that the MSYS2 CMake below accepts.
         uses: ./.github/actions/fetch-prs
+        with:
+          expect-sha256: ${{ needs.prepare.outputs.prs_sha256 }}
       - name: Extract tarball and test standalone consumers
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -318,6 +333,8 @@ jobs:
       - name: Install the pinned pedestrian-ray-shooting release archive
         id: prs
         uses: ./.github/actions/fetch-prs
+        with:
+          expect-sha256: ${{ needs.prepare.outputs.prs_sha256 }}
       - name: Smoke-test installing sdist against system FLINT/GMP
         env:
           PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
@@ -424,7 +441,7 @@ jobs:
           PRS_MINOR: ${{ needs.prepare.outputs.prs_minor }}
           HAS_PYTHON: ${{ needs.prepare.outputs.has_python }}
           PY_VERSION: ${{ needs.prepare.outputs.py_version }}
-          PRS_SHA256: ${{ needs.package-cpp.outputs.prs_sha256 }}
+          PRS_SHA256: ${{ needs.prepare.outputs.prs_sha256 }}
         run: |
           python3 tools/release_helper.py render-notes \
             --tag "$TAG" \

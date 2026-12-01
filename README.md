@@ -147,12 +147,21 @@ Download its release archive, check it against the digest this repository pins i
 its own), and extract it. The extracted directory is a CMake prefix:
 
 ```sh
-curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.0/pedestrian-ray-shooting-0.2.0.tar.gz
-echo "fe2a29579e19fdcf082c93439680de45ccac77182495f975e9b5204c98b57060  pedestrian-ray-shooting-0.2.0.tar.gz" | sha256sum -c
-tar -xzf pedestrian-ray-shooting-0.2.0.tar.gz    # prefix: ./pedestrian-ray-shooting-0.2.0
+# Linux (and MSYS2). Each step runs only if the previous one succeeded, so nothing is
+# extracted unless the checksum matches. Prefix: ./pedestrian-ray-shooting-0.2.0
+curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.0/pedestrian-ray-shooting-0.2.0.tar.gz &&
+  echo "fe2a29579e19fdcf082c93439680de45ccac77182495f975e9b5204c98b57060  pedestrian-ray-shooting-0.2.0.tar.gz" | sha256sum -c &&
+  tar -xzf pedestrian-ray-shooting-0.2.0.tar.gz
 ```
 
-(On macOS use `shasum -a 256 -c` for `sha256sum -c`.) This is the archive the release
+```sh
+# macOS
+curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.0/pedestrian-ray-shooting-0.2.0.tar.gz &&
+  echo "fe2a29579e19fdcf082c93439680de45ccac77182495f975e9b5204c98b57060  pedestrian-ray-shooting-0.2.0.tar.gz" | shasum -a 256 -c &&
+  tar -xzf pedestrian-ray-shooting-0.2.0.tar.gz
+```
+
+This is the archive the release
 workflow installs in every job (`python3 tools/release_helper.py fetch-prs --dest DIR` does
 the same download, check and extraction), and one job checks that it matches the pinned
 source. To build from source instead, install the pinned tag; on macOS with Homebrew, pass
@@ -171,8 +180,8 @@ Download `exact-max-rectangle-<version>.tar.gz` and `SHA256SUMS.txt` from the
 verify the checksum, and extract:
 
 ```sh
-sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf exact-max-rectangle-<version>.tar.gz
+sha256sum -c SHA256SUMS.txt --ignore-missing &&   # macOS: shasum -a 256 -c --ignore-missing
+  tar -xzf exact-max-rectangle-<version>.tar.gz
 ```
 
 Add both prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard dependency prefix

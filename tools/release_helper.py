@@ -17,10 +17,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import pathlib
 import re
+import shutil
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -149,53 +152,70 @@ def cmd_fetch_prs(args: argparse.Namespace) -> int:
     asset = prs_asset_name(version)
     base = f"{args.base_url.rstrip('/')}/v{version}"
     dest = pathlib.Path(args.dest).resolve()
-    dl = dest / "download"
-    dl.mkdir(parents=True, exist_ok=True)
-    tarball = dl / asset
-    download(f"{base}/{asset}", tarball)
-    actual = sha256_of(tarball)
+    top = f"pedestrian-ray-shooting-{version}"
+    prefix = dest / top
+    # Never extract over an earlier prefix: a stale file there could satisfy the checks below
+    # for an archive that lacks it.
+    if prefix.exists():
+        raise SystemExit(f"error: {prefix} already exists; fetch into an empty --dest")
+    dest.mkdir(parents=True, exist_ok=True)
+    work = pathlib.Path(tempfile.mkdtemp(prefix=".fetch-prs-", dir=dest))
+    try:
+        dl = work / "download"
+        dl.mkdir()
+        tarball = dl / asset
+        download(f"{base}/{asset}", tarball)
+        actual = sha256_of(tarball)
 
-    expected: dict[str, str] = {}
-    if args.expect_sha256:
-        expected["--expect-sha256"] = args.expect_sha256.lower()
-    else:
+        # Every source must agree: --expect-sha256 (a digest an earlier job resolved, so all jobs
+        # use one archive), the local pin, and each upstream checksum file. A file listing two
+        # different digests for the asset is refused outright, whichever comes first.
+        expected: list[tuple[str, str]] = []
+        if args.expect_sha256:
+            expected.append(("--expect-sha256", args.expect_sha256.lower()))
         pinned = pinned_prs_sha256(root, version)
         if pinned:
-            expected[PRS_PIN_FILE.as_posix()] = pinned
+            expected.append((PRS_PIN_FILE.as_posix(), pinned))
         for name in ("SHA256SUMS.txt", f"{asset}.sha256"):
             if download(f"{base}/{name}", dl / name, optional=True):
                 digests = upstream_digests((dl / name).read_text(encoding="utf-8", errors="replace"), asset)
                 if not digests:
                     raise SystemExit(f"error: upstream {name} has no digest for {asset}")
-                for d in digests:
-                    expected[f"upstream {name}"] = d
-    if not expected:
-        raise SystemExit(
-            f"error: no checksum to verify {asset} against: v{version} publishes no SHA256SUMS.txt "
-            f"or {asset}.sha256, and {PRS_PIN_FILE} has no line for it. Add "
-            f"'<sha256>  {asset}' to {PRS_PIN_FILE} after checking the archive."
-        )
-    for source, digest in expected.items():
-        if digest != actual:
-            raise SystemExit(f"error: checksum mismatch for {asset}: {source} says {digest}, downloaded {actual}")
-    print(f"verified {asset} sha256 {actual} against {', '.join(expected)}")
+                if len(set(digests)) > 1:
+                    raise SystemExit(f"error: upstream {name} lists conflicting digests for {asset}: {sorted(set(digests))}")
+                expected += [(f"upstream {name}", d) for d in digests]
+        if not any(source != "--expect-sha256" for source, _ in expected):
+            raise SystemExit(
+                f"error: no checksum to verify {asset} against: v{version} publishes no SHA256SUMS.txt "
+                f"or {asset}.sha256, and {PRS_PIN_FILE} has no line for it. Add "
+                f"'<sha256>  {asset}' to {PRS_PIN_FILE} after checking the archive."
+            )
+        for source, digest in expected:
+            if digest != actual:
+                raise SystemExit(f"error: checksum mismatch for {asset}: {source} says {digest}, downloaded {actual}")
+        print(f"verified {asset} sha256 {actual} against {', '.join(dict.fromkeys(s for s, _ in expected))}")
 
-    top = f"pedestrian-ray-shooting-{version}"
-    with tarfile.open(tarball, "r:gz") as tf:
-        for m in tf.getmembers():
-            p = pathlib.PurePosixPath(m.name)
-            if p.is_absolute() or ".." in p.parts or p.parts[0] != top or not (m.isfile() or m.isdir()):
-                raise SystemExit(f"error: unexpected member {m.name!r} in {asset}")
-        if hasattr(tarfile, "data_filter"):
-            tf.extractall(dest, filter="data")
-        else:
-            tf.extractall(dest)
-    prefix = dest / top
-    cfg_version = prefix / "lib/cmake/pedestrian_ray_shooting/pedestrian_ray_shootingConfigVersion.cmake"
-    if not cfg_version.is_file():
-        raise SystemExit(f"error: {asset} has no CMake package ({cfg_version.relative_to(dest)})")
-    if f'set(PACKAGE_VERSION "{version}")' not in cfg_version.read_text(encoding="utf-8"):
-        raise SystemExit(f"error: {asset}'s CMake package does not declare version {version}")
+        # Extract into the fresh work directory, validate there, then move the prefix into place.
+        staging = work / "x"
+        with tarfile.open(tarball, "r:gz") as tf:
+            for m in tf.getmembers():
+                p = pathlib.PurePosixPath(m.name)
+                if p.is_absolute() or ".." in p.parts or p.parts[0] != top or not (m.isfile() or m.isdir()):
+                    raise SystemExit(f"error: unexpected member {m.name!r} in {asset}")
+            if hasattr(tarfile, "data_filter"):
+                tf.extractall(staging, filter="data")
+            else:
+                tf.extractall(staging)
+        cfg_version = staging / top / "lib/cmake/pedestrian_ray_shooting/pedestrian_ray_shootingConfigVersion.cmake"
+        if not cfg_version.is_file():
+            raise SystemExit(f"error: {asset} has no CMake package ({cfg_version.relative_to(staging).as_posix()})")
+        if f'set(PACKAGE_VERSION "{version}")' not in cfg_version.read_text(encoding="utf-8"):
+            raise SystemExit(f"error: {asset}'s CMake package does not declare version {version}")
+        if prefix.exists():
+            raise SystemExit(f"error: {prefix} appeared during the fetch; refusing to replace it")
+        os.replace(staging / top, prefix)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
     outputs = {"prefix": prefix.as_posix(), "sha256": actual, "asset": asset, "version": version}
     for k, v in outputs.items():
@@ -440,7 +460,7 @@ def main() -> int:
     p_fetch.add_argument("--root", default=".")
     p_fetch.add_argument("--dest", required=True, help="directory to extract into (prefix = DEST/pedestrian-ray-shooting-X.Y.Z)")
     p_fetch.add_argument("--base-url", default=PRS_BASE_URL, help="release download base URL (tests)")
-    p_fetch.add_argument("--expect-sha256", default="", help="override: require exactly this digest")
+    p_fetch.add_argument("--expect-sha256", default="", help="also require this digest (one resolved by an earlier job), in addition to the pin and upstream checksums")
     p_fetch.add_argument("--github-output", default="")
     p_fetch.set_defaults(func=cmd_fetch_prs)
     p_notes.set_defaults(func=cmd_render_notes)

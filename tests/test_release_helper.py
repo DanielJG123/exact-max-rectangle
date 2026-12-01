@@ -103,6 +103,52 @@ class FetchPrsTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.fetch(expect="0" * 64)
 
+    def test_conflicting_entries_in_one_file_are_refused(self):
+        # A wrong digest first, then the right one: neither order may pass, even with the pin.
+        self.pin(self.digest)
+        (self.mirror / f"v{VERSION}" / "SHA256SUMS.txt").write_text(
+            f"{'f' * 64}  {ASSET}\n{self.digest}  {ASSET}\n", encoding="utf-8")
+        with self.assertRaises(SystemExit) as cm:
+            self.fetch()
+        self.assertIn("conflicting digests", str(cm.exception))
+        self.assertFalse((self.tmp / "out" / f"pedestrian-ray-shooting-{VERSION}").exists())
+
+    def test_existing_prefix_is_refused_not_reused(self):
+        self.pin(self.digest)
+        self.fetch()
+        # A second, separately checksummed archive holding only a header must not pass by
+        # reading the first fetch's ConfigVersion.cmake.
+        top = f"pedestrian-ray-shooting-{VERSION}"
+        with tarfile.open(self.archive, "w:gz") as tf:
+            data = b"// header only\n"
+            info = tarfile.TarInfo(f"{top}/include/prs/geometry.hpp")
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        self.pin(hashlib.sha256(self.archive.read_bytes()).hexdigest())
+        with self.assertRaises(SystemExit) as cm:
+            self.fetch()
+        self.assertIn("already exists", str(cm.exception))
+        # Into a fresh directory, the incomplete archive fails on its own content, and no
+        # prefix or work directory is left behind.
+        args = argparse.Namespace(root=str(self.root), dest=str(self.tmp / "fresh"), base_url=self.mirror.as_uri(),
+                                  expect_sha256="", github_output="")
+        with self.assertRaises(SystemExit) as cm, redirect_stdout(io.StringIO()):
+            rh.cmd_fetch_prs(args)
+        self.assertIn("has no CMake package", str(cm.exception))
+        self.assertEqual(list((self.tmp / "fresh").iterdir()), [])
+
+    def test_expected_digest_is_required_in_addition(self):
+        # --expect-sha256 (the digest the prepare job resolved) must match too...
+        self.pin(self.digest)
+        self.fetch(expect=self.digest.upper())
+        # ...but is not a checksum source on its own.
+        (self.root / rh.PRS_PIN_FILE).unlink()
+        args = argparse.Namespace(root=str(self.root), dest=str(self.tmp / "other"), base_url=self.mirror.as_uri(),
+                                  expect_sha256=self.digest, github_output="")
+        with self.assertRaises(SystemExit) as cm, redirect_stdout(io.StringIO()):
+            rh.cmd_fetch_prs(args)
+        self.assertIn("no checksum", str(cm.exception))
+
     def test_no_checksum_anywhere_is_refused(self):
         with self.assertRaises(SystemExit) as cm:
             self.fetch()
