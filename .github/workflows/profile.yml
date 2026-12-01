@@ -572,6 +572,9 @@ jobs:
         with:
           name: ${{ needs.profile.outputs.bundle_name }}-bundle
           path: bundle
+      # `gh release upload` sends each file separately, so a failed attempt can leave one of the
+      # pair attached. A rerun keeps an existing asset when it is byte-identical to this run's,
+      # uploads only what is missing, and refuses (never replaces) an asset that differs.
       - name: Verify, rename and upload without replacing existing assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -587,13 +590,28 @@ jobs:
           cp "bundle/${NAME}.tar.gz" "upload/${ASSET}"
           (cd upload && sha256sum "${ASSET}" > "${ASSET}.sha256" && sha256sum -c "${ASSET}.sha256")
           existing="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          todo=()
           for f in "${ASSET}" "${ASSET}.sha256"; do
             if printf '%s\n' "$existing" | grep -qxF "$f"; then
-              echo "::error::Release $TAG already has $f; refusing to replace it."
-              exit 1
+              rm -rf attached && mkdir attached
+              gh release download "$TAG" --pattern "$f" --dir attached
+              if cmp -s "attached/$f" "upload/$f"; then
+                echo "Release $TAG already has $f, identical to this run's; keeping it."
+              else
+                echo "::error::Release $TAG already has a different $f; refusing to replace it."
+                exit 1
+              fi
+            else
+              todo+=("upload/$f")
             fi
           done
-          # No --clobber: gh also refuses to overwrite if an asset appeared meanwhile.
-          gh release upload "$TAG" "upload/${ASSET}" "upload/${ASSET}.sha256"
+          if [ "${#todo[@]}" -gt 0 ]; then
+            # No --clobber: gh also refuses to overwrite if an asset appeared meanwhile.
+            gh release upload "$TAG" "${todo[@]}"
+          fi
+          # Check the pair as attached: the tarball must match the attached checksum file.
+          rm -rf attached && mkdir attached
+          gh release download "$TAG" --pattern "${ASSET}" --pattern "${ASSET}.sha256" --dir attached
+          (cd attached && sha256sum -c "${ASSET}.sha256")
           echo "Attached ${ASSET} (from ${NAME}) to ${TAG}:"
-          cat "upload/${ASSET}.sha256"
+          cat "attached/${ASSET}.sha256"

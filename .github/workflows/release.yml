@@ -371,6 +371,7 @@ jobs:
             --assets-dir release-assets \
             --changelog changelog.md \
             --profile-bundle "profile-general-smoke-${VERSION}.tar.gz" \
+            --repo "$GITHUB_REPOSITORY" \
             --output release-notes.md
           cat release-notes.md
       - uses: actions/upload-artifact@v4

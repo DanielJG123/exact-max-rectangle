@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import pathlib
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -59,13 +60,50 @@ class ArchiveTests(unittest.TestCase):
         digest = pa.verify_sha256(tarball)
         src = pa.safe_extract(tarball, self.tmp / "x")
         with redirect_stdout(io.StringIO()):
-            dest = pa.archive_dir(src, self.repo, "general-smoke-run46304636234", digest, True, False)
-        self.assertEqual(dest, self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234")
+            dest = pa.archive_dir(src, self.repo, "general-smoke-run46304636234", (digest, tarball.name), True, False)
+        self.assertEqual(dest, (self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234").resolve())
         self.assertTrue((dest / "repeats.jsonl").is_file())
-        self.assertIn(digest, (dest / "bundle.sha256").read_text(encoding="utf-8"))
+        # The sidecar names the original artifact, so `sha256sum -c` checks that file.
+        self.assertEqual((dest / "bundle.sha256").read_text(encoding="utf-8"), f"{digest}  {tarball.name}\n")
+        self.assertEqual(tarball.name, "profile-general-smoke-3aed523-run46304636234.tar.gz")
         # A second archive of the same run is refused unless forced.
         with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
-            pa.archive_dir(src, self.repo, "general-smoke-run46304636234", digest, True, False)
+            pa.archive_dir(src, self.repo, "general-smoke-run46304636234", (digest, tarball.name), True, False)
+
+    def test_bundle_names_must_stay_inside_runs_dir(self):
+        src = make_run_dir(self.tmp / "local")
+        victim = self.repo / "spec/profile/keep.txt"
+        victim.parent.mkdir(parents=True, exist_ok=True)
+        victim.write_text("keep\n", encoding="utf-8")
+        outside = self.repo / "spec/outside"
+        outside.mkdir()
+        for name in ("..", ".", "../../outside", "a/b", "a\\b", "/abs", "-flag", ".hidden", ""):
+            with self.subTest(name=name), self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
+                pa.archive_dir(src, self.repo, name, None, True, True)
+        self.assertTrue(victim.is_file())
+        self.assertTrue(outside.is_dir())
+        # A workload label from a downloaded run.json goes through the same check.
+        bad = make_run_dir(self.tmp / "bad", workload="../../outside")
+        with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
+            pa.archive_dir(bad, self.repo, "../../outside-run123456", None, True, True)
+        self.assertTrue(outside.is_dir())
+
+    def test_incomplete_run_is_not_archived_or_counted(self):
+        partial = self.tmp / "partial"
+        partial.mkdir()
+        (partial / "run.json").write_text(json.dumps({"workload_name": "w", "solver_rev": SOLVER}), encoding="utf-8")
+        with self.assertRaises(SystemExit) as cm, redirect_stdout(io.StringIO()):
+            pa.archive_dir(partial, self.repo, "w-run46304636234", None, True, False)
+        self.assertIn("repeats.jsonl", str(cm.exception))
+        # A hand-copied directory holding only run.json does not satisfy the citation check.
+        d = self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234"
+        d.mkdir(parents=True)
+        (d / "run.json").write_text("{}", encoding="utf-8")
+        (self.repo / "spec/09.md").write_text("Hosted run `46304636234`.\n", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        self.assertIn("lacks repeats.jsonl, summary.csv, report.md", out.getvalue())
 
     def test_checksum_mismatch_is_refused(self):
         tarball = make_bundle(self.tmp, "1234567890", corrupt=True)
@@ -91,11 +129,25 @@ class ArchiveTests(unittest.TestCase):
             corpus="/home/someone/build/star24.txt",
             hosted="/home/runner/work/exact-max-rectangle/build/choi_benchmark",
             mac="/Users/someone/build/x",
+            spaced="C:\\Users\\Example Person\\build\\choi_benchmark.exe",
+            spaced_fwd="C:/Users/Example Person/build/star24.txt",
+            command_line="python3 tools/profile_runner.py C:\\Users\\Example Person\\b.exe C:\\Users\\someone\\c.txt",
+        )
+        (src / "report.md").write_text(
+            "Binary: `C:\\Users\\Example Person\\build\\choi_benchmark.exe`\n", encoding="utf-8"
         )
         with redirect_stdout(io.StringIO()):
             dest = pa.archive_dir(src, self.repo, "thread-sweep-local-star24", None, True, False)
         text = (dest / "run.json").read_text(encoding="utf-8")
-        self.assertNotIn("someone", text)
+        report = (dest / "report.md").read_text(encoding="utf-8")
+        for t in (text, report):
+            self.assertNotIn("someone", t)
+            self.assertNotIn("Example", t)
+            self.assertNotIn("Person", t)
+        meta = json.loads(text)
+        self.assertEqual(meta["spaced"], "<home>\\build\\choi_benchmark.exe")
+        self.assertEqual(meta["spaced_fwd"], "<home>/build/star24.txt")
+        self.assertEqual(report, "Binary: `<home>\\build\\choi_benchmark.exe`\n")
         self.assertIn("<home>", text)
         self.assertIn("/home/runner/work/exact-max-rectangle", text)
         json.loads(text)  # still valid JSON
@@ -127,6 +179,26 @@ class ArchiveTests(unittest.TestCase):
         d = make_run_dir(self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234")
         (d / "report.md").write_text("Run 99999999999 report\n", encoding="utf-8")
         self.assertEqual(pa.cited_runs(self.repo), {})
+
+
+class ReleaseNotesTests(unittest.TestCase):
+    def test_profile_bundle_links_use_the_release_tag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpd = pathlib.Path(tmp)
+            (tmpd / "assets").mkdir()
+            out = tmpd / "notes.md"
+            subprocess.run(
+                [sys.executable, str(ROOT / "tools/release_helper.py"), "render-notes",
+                 "--tag", "v0.2.0", "--version", "0.2.0", "--prs-version", "0.2.1", "--prs-minor", "0.2",
+                 "--assets-dir", str(tmpd / "assets"), "--output", str(out),
+                 "--profile-bundle", "profile-general-smoke-0.2.0.tar.gz", "--repo", "owner/repo"],
+                check=True, capture_output=True,
+            )
+            notes = out.read_text(encoding="utf-8")
+        base = "https://github.com/owner/repo/releases/download/v0.2.0/profile-general-smoke-0.2.0.tar.gz"
+        self.assertIn(f"[`profile-general-smoke-0.2.0.tar.gz`]({base})", notes)
+        self.assertIn(f"[`profile-general-smoke-0.2.0.tar.gz.sha256`]({base}.sha256)", notes)
+        self.assertIn(f"curl -fLO {base}.sha256", notes)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,11 @@ Subcommands:
 
 Paths under a user's home directory (``C:\\Users\\<name>``, ``/home/<name>``, ``/Users/<name>``)
 are replaced by ``<home>`` in archived text files, since the repository is public; hosted
-runner paths (``/home/runner``) are kept.
+runner paths (``/home/runner``) are kept. A Windows profile name is redacted up to the next
+path separator, so names with spaces are removed whole.
+
+A bundle counts as archived only when it holds all of ``EXPECTED_FILES``: ``run.json`` alone
+is written before the first repeat, so an interrupted run or copy is not evidence.
 """
 from __future__ import annotations
 
@@ -46,8 +50,12 @@ RUN_LINE_RE = re.compile(r"\bruns?\b", re.IGNORECASE)
 RUN_ID_RE = re.compile(r"(?<![0-9A-Za-z.])(\d{10,12})(?![0-9A-Za-z])")
 RUN_URL_RE = re.compile(r"actions/runs/(\d{6,})")
 ARCHIVED_DIR_RE = re.compile(r"-run(\d{6,})$")
+# One portable directory name: no separators, no leading dot or dash.
+BUNDLE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# Windows profile names may contain spaces, so that component runs to the next separator (or
+# the end of a quoted string, code span or line). Unix account names cannot contain spaces.
 HOME_RE = re.compile(
-    r"[A-Za-z]:(?:\\\\|\\|/)+Users(?:\\\\|\\|/)+[^\\/\s'\"]+"
+    r"[A-Za-z]:(?:\\\\|\\|/)+Users(?:\\\\|\\|/)+[^\\/'\"`\r\n]+"
     r"|/(?:home|Users)/(?!runner(?:[/\s'\"]|$))[^/\s'\"]+"
 )
 
@@ -98,6 +106,29 @@ def redact_home(text: str) -> str:
     return HOME_RE.sub("<home>", text)
 
 
+def check_bundle_name(name: str) -> str:
+    if not BUNDLE_NAME_RE.fullmatch(name):
+        raise SystemExit(f"error: bundle name {name!r} must be one directory name of letters, digits, '.', '_' or '-'")
+    return name
+
+
+def bundle_dest(root: pathlib.Path, solver: str, name: str) -> pathlib.Path:
+    """spec/profile/runs/<solver7>/<name>, refusing anything that resolves outside the runs directory."""
+    check_bundle_name(name)
+    runs = (root / RUNS_DIR).resolve()
+    dest = runs / solver[:7] / name
+    for p in (dest.parent, dest):
+        if p.is_symlink():
+            raise SystemExit(f"error: {p} is a symbolic link; refusing to write through it")
+    if dest.resolve().parent.parent != runs:
+        raise SystemExit(f"error: {dest} resolves outside {runs}")
+    return dest
+
+
+def missing_evidence(d: pathlib.Path) -> list[str]:
+    return [f for f in EXPECTED_FILES if not (d / f).is_file()]
+
+
 def load_run_json(src: pathlib.Path) -> dict:
     run_json = src / "run.json"
     if not run_json.is_file():
@@ -130,23 +161,27 @@ def find_bundle(download_dir: pathlib.Path, run_id: str) -> tuple[pathlib.Path |
     return (tarballs[0] if tarballs else None), (raw[0] if len(raw) == 1 else None)
 
 
-def archive_dir(src: pathlib.Path, root: pathlib.Path, name: str, bundle_sha: str | None, redact: bool, force: bool) -> pathlib.Path:
+def archive_dir(src: pathlib.Path, root: pathlib.Path, name: str, bundle: tuple[str, str] | None,
+                redact: bool, force: bool) -> pathlib.Path:
+    """Copy src to spec/profile/runs/<solver7>/<name>; bundle is (sha256, original tarball name)."""
     meta = load_run_json(src)
     solver = str(meta.get("solver_rev") or "")
     if not re.fullmatch(r"[0-9a-f]{7,40}", solver):
         raise SystemExit(f"error: run.json solver_rev {solver!r} is not a commit SHA")
-    dest = root / RUNS_DIR / solver[:7] / name
+    missing = missing_evidence(src)
+    if missing:
+        raise SystemExit(f"error: {src} lacks {', '.join(missing)}; an incomplete run is not archived")
+    dest = bundle_dest(root, solver, name)
     if dest.exists():
         if not force:
             raise SystemExit(f"error: {dest.relative_to(root)} already exists (use --force to replace it)")
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
     copied = copy_bundle(src, dest, redact)
-    if bundle_sha:
-        (dest / "bundle.sha256").write_text(f"{bundle_sha}  {name}.tar.gz\n", encoding="utf-8", newline="\n")
-    missing = [f for f in EXPECTED_FILES if f not in copied]
-    if missing:
-        print(f"warning: {dest.relative_to(root)} lacks {', '.join(missing)}", file=sys.stderr)
+    if bundle:
+        # The original artifact's name, so that `sha256sum -c bundle.sha256` checks that file.
+        digest, tarball_name = bundle
+        (dest / "bundle.sha256").write_text(f"{digest}  {tarball_name}\n", encoding="utf-8", newline="\n")
     print(f"archived {len(copied)} files to {dest.relative_to(root).as_posix()}")
     return dest
 
@@ -157,6 +192,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
     if args.from_dir:
         if not args.name:
             raise SystemExit("error: --from-dir needs --name (e.g. thread-sweep-local-star24)")
+        check_bundle_name(args.name)
         archive_dir(pathlib.Path(args.from_dir), root, args.name, None, redact, args.force)
         return 0
     if not args.run_id or not args.run_id.isdigit():
@@ -168,18 +204,18 @@ def cmd_archive(args: argparse.Namespace) -> int:
             cmd += ["--repo", args.repo]
         subprocess.run(cmd, check=True)
         tarball, raw = find_bundle(tmpd / "dl", args.run_id)
-        bundle_sha = None
+        bundle = None
         if tarball is not None:
-            bundle_sha = verify_sha256(tarball)
+            bundle = (verify_sha256(tarball), tarball.name)
             src = safe_extract(tarball, tmpd / "x")
-            print(f"verified {tarball.name} ({bundle_sha})")
+            print(f"verified {tarball.name} ({bundle[0]})")
         elif raw is not None:
             print(f"run {args.run_id} has no packed bundle (made before #116); archiving its raw artifact")
             src = raw
         else:
             raise SystemExit(f"error: run {args.run_id} has no profile_runner.py output among its artifacts")
         workload = str(load_run_json(src).get("workload_name") or "profile")
-        archive_dir(src, root, f"{workload}-run{args.run_id}", bundle_sha, redact, args.force)
+        archive_dir(src, root, f"{workload}-run{args.run_id}", bundle, redact, args.force)
     return 0
 
 
@@ -198,15 +234,22 @@ def cited_runs(root: pathlib.Path) -> dict[str, list[str]]:
     return cites
 
 
-def archived_runs(root: pathlib.Path) -> set[str]:
+def archived_runs(root: pathlib.Path) -> tuple[set[str], dict[str, list[str]]]:
+    """(run IDs with a complete bundle, {run ID: missing files} for incomplete bundles)."""
     runs = root / RUNS_DIR
-    found = set()
+    found: set[str] = set()
+    incomplete: dict[str, list[str]] = {}
     if runs.is_dir():
         for d in runs.glob("*/*"):
             m = ARCHIVED_DIR_RE.search(d.name)
-            if d.is_dir() and m and (d / "run.json").is_file():
+            if not (d.is_dir() and m):
+                continue
+            missing = missing_evidence(d)
+            if missing:
+                incomplete[m.group(1)] = missing
+            else:
                 found.add(m.group(1))
-    return found
+    return found, incomplete
 
 
 def allowlisted(root: pathlib.Path) -> set[str]:
@@ -224,9 +267,14 @@ def allowlisted(root: pathlib.Path) -> set[str]:
 def cmd_check(args: argparse.Namespace) -> int:
     root = pathlib.Path(args.root).resolve()
     cites = cited_runs(root)
-    have = archived_runs(root) | allowlisted(root)
+    complete, incomplete = archived_runs(root)
+    have = complete | allowlisted(root)
     missing = {rid: where for rid, where in cites.items() if rid not in have}
     for rid, where in sorted(missing.items()):
+        if rid in incomplete:
+            print(f"error: run {rid} is cited at {', '.join(where)} but its bundle lacks "
+                  f"{', '.join(incomplete[rid])} (re-archive it: python3 tools/profile_archive.py archive {rid} --force)")
+            continue
         print(f"error: run {rid} is cited at {', '.join(where)} but has no bundle under "
               f"{RUNS_DIR.as_posix()}/<solver-short>/<workload>-run{rid}/ "
               f"(archive it: python3 tools/profile_archive.py archive {rid})")

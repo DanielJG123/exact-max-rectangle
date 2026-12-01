@@ -37,21 +37,31 @@ git add spec/profile/runs/
 ```
 
 This downloads the run's artifacts with `gh run download`, checks the bundle against its
-`.sha256`, and writes it to `spec/profile/runs/<solver-short>/<workload>-run<id>/` with the
-bundle's digest in `bundle.sha256`. Runs made before #116 have no packed bundle; their raw
-artifact directory is archived instead. A local `profile_runner.py` output directory is
-archived with `--from-dir DIR --name NAME` (for example `thread-sweep-local-star24`).
+`.sha256`, and writes it to `spec/profile/runs/<solver-short>/<workload>-run<id>/`.
+`bundle.sha256` records the digest under the original artifact's file name, so
+`sha256sum -c bundle.sha256` verifies a downloaded copy of that tarball. Runs made before
+#116 have no packed bundle; their raw artifact directory is archived instead. A local
+`profile_runner.py` output directory is archived with `--from-dir DIR --name NAME` (for
+example `thread-sweep-local-star24`).
+
+The bundle directory name (`NAME`, or the workload label from `run.json`) must be a single
+directory name of letters, digits, `.`, `_` and `-`. The tool refuses any destination that
+would resolve outside `spec/profile/runs/`, before it creates or (with `--force`) removes
+anything. It also refuses a run that lacks any of `run.json`, `repeats.jsonl`, `summary.csv`
+and `report.md`: `profile_runner.py` writes `run.json` before the first repeat, so that file
+alone is not evidence.
 
 Home-directory paths (`C:\Users\<name>`, `/home/<name>`, `/Users/<name>`) are replaced by
-`<home>` in the archived text files, because this repository is public. Pass `--keep-paths`
-only for a private copy.
+`<home>` in the archived text files, because this repository is public. A Windows profile name
+is replaced up to the next path separator, so a name with spaces (`C:\Users\First Last\…`)
+goes whole. Pass `--keep-paths` only for a private copy.
 
 ## The check
 
 `python3 tools/profile_archive.py check` (CI job "Cited profiling runs are archived", and the
 `check_profile_archive` CTest) fails when a Markdown file under `spec/` cites a GitHub Actions
 run, by an `actions/runs/<id>` link or a 10–12 digit number on a line that mentions a run, that
-has no bundle under `spec/profile/runs/`. A run that is deliberately cited without a bundle,
+has no complete bundle under `spec/profile/runs/` (all four files above). A run that is deliberately cited without a bundle,
 for example one whose artifact had already expired, goes in `unarchived_runs.txt` with a reason:
 
 ```text
@@ -64,8 +74,12 @@ for example one whose artifact had already expired, goes in `unarchived_runs.txt
 `release.yml` calls `profile.yml` with `release_tag` after it publishes a release. The profile's
 own job keeps `contents: read`. A separate attach job, the only one with `contents: write`,
 verifies the bundle, renames it to `profile-general-smoke-<version>.tar.gz`, and uploads it with
-its `.sha256`. It refuses to run if an asset of that name already exists, and it attaches
-nothing when the profile failed; a failed run stays an artifact. A release published by hand
-(the `release: published` trigger) is profiled and attached the same way. The release notes
-(`release_helper.py render-notes --profile-bundle`) name the asset and how to verify it. It is
-not in `SHA256SUMS.txt`, because it is made after publication.
+its `.sha256`. It never replaces an asset. `gh release upload` sends the two files
+separately, so a failed attempt can leave one attached; a rerun keeps an attached file that is
+byte-identical to its own, uploads only the missing one, and fails if an attached file differs.
+It then downloads the pair from the release and checks the tarball against the attached
+checksum. It attaches nothing when the profile failed; a failed run stays an artifact. A
+release published by hand (the `release: published` trigger) is profiled and attached the same
+way. The release notes (`release_helper.py render-notes --profile-bundle --repo`) link both
+assets by their tag-specific download URLs and show how to verify them. The bundle is not in
+`SHA256SUMS.txt`, because it is made after publication.
