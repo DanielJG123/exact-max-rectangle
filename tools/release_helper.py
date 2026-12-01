@@ -230,6 +230,21 @@ pip install exact-max-rectangle=={args.py_version or args.version}
 Prebuilt wheels bundle FLINT 3, MPFR, and GMP (LGPL); license texts are included inside the wheels."""
         )
 
+    if args.profile_bundle:
+        sections.append(
+            f"""## Profiling baseline (#116)
+
+After this release is published, the release workflow profiles it on the public
+`general-smoke` workload and attaches `{args.profile_bundle}` and
+`{args.profile_bundle}.sha256` (raw repeats, summaries, report, environment log, input
+manifests and hashes). It is produced after publication, so it is not listed in
+`SHA256SUMS.txt`; verify it with its own checksum file:
+
+```sh
+sha256sum -c {args.profile_bundle}.sha256
+```"""
+        )
+
     if "SHA256SUMS.txt" in assets:
         sections.append(
             """## Verification
@@ -272,6 +287,7 @@ def main() -> int:
     p_notes.add_argument("--has-python", default="false")
     p_notes.add_argument("--py-version", default="")
     p_notes.add_argument("--changelog", default="")
+    p_notes.add_argument("--profile-bundle", default="", help="profile bundle asset attached after publication (#116)")
     p_notes.set_defaults(func=cmd_render_notes)
 
     args = parser.parse_args()

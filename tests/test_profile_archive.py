@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Unit tests for tools/profile_archive.py (issue #116)."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import pathlib
+import sys
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import profile_archive as pa  # noqa: E402
+
+SOLVER = "3aed5238628063a8dfb73d2dc490761b0ec39c7a"
+
+
+def make_run_dir(path: pathlib.Path, workload: str = "general-smoke", **extra) -> pathlib.Path:
+    path.mkdir(parents=True)
+    meta = {"workload_name": workload, "solver_rev": SOLVER, **extra}
+    (path / "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    for name in ("repeats.jsonl", "summary.csv", "report.md"):
+        (path / name).write_text(f"{name}\n", encoding="utf-8")
+    return path
+
+
+def make_bundle(tmp: pathlib.Path, run_id: str, corrupt: bool = False) -> pathlib.Path:
+    name = f"profile-general-smoke-3aed523-run{run_id}"
+    src = make_run_dir(tmp / "src" / name)
+    tarball = tmp / "dl" / f"{name}-bundle" / f"{name}.tar.gz"
+    tarball.parent.mkdir(parents=True)
+    with tarfile.open(tarball, "w:gz") as tf:
+        tf.add(src, arcname=name)
+    digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+    if corrupt:
+        digest = "0" * 64
+    tarball.with_name(tarball.name + ".sha256").write_text(f"{digest}  {tarball.name}\n", encoding="utf-8")
+    return tarball
+
+
+class ArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = pathlib.Path(self._tmp.name)
+        self.repo = self.tmp / "repo"
+        (self.repo / "spec").mkdir(parents=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_bundle_verified_extracted_and_archived(self):
+        tarball = make_bundle(self.tmp, "46304636234")
+        found, _ = pa.find_bundle(self.tmp / "dl", "46304636234")
+        self.assertEqual(found, tarball)
+        digest = pa.verify_sha256(tarball)
+        src = pa.safe_extract(tarball, self.tmp / "x")
+        with redirect_stdout(io.StringIO()):
+            dest = pa.archive_dir(src, self.repo, "general-smoke-run46304636234", digest, True, False)
+        self.assertEqual(dest, self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234")
+        self.assertTrue((dest / "repeats.jsonl").is_file())
+        self.assertIn(digest, (dest / "bundle.sha256").read_text(encoding="utf-8"))
+        # A second archive of the same run is refused unless forced.
+        with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
+            pa.archive_dir(src, self.repo, "general-smoke-run46304636234", digest, True, False)
+
+    def test_checksum_mismatch_is_refused(self):
+        tarball = make_bundle(self.tmp, "1234567890", corrupt=True)
+        with self.assertRaises(SystemExit) as cm:
+            pa.verify_sha256(tarball)
+        self.assertIn("checksum mismatch", str(cm.exception))
+
+    def test_unsafe_tar_member_is_refused(self):
+        bad = self.tmp / "bad.tar.gz"
+        with tarfile.open(bad, "w:gz") as tf:
+            data = b"x"
+            info = tarfile.TarInfo("../escape.txt")
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        with self.assertRaises(SystemExit):
+            pa.safe_extract(bad, self.tmp / "x")
+
+    def test_home_paths_redacted_runner_paths_kept(self):
+        src = make_run_dir(
+            self.tmp / "local",
+            workload="thread-sweep-local-star24",
+            binary="C:\\\\Users\\\\someone\\\\scratch\\\\choi_benchmark.exe",
+            corpus="/home/someone/build/star24.txt",
+            hosted="/home/runner/work/exact-max-rectangle/build/choi_benchmark",
+            mac="/Users/someone/build/x",
+        )
+        with redirect_stdout(io.StringIO()):
+            dest = pa.archive_dir(src, self.repo, "thread-sweep-local-star24", None, True, False)
+        text = (dest / "run.json").read_text(encoding="utf-8")
+        self.assertNotIn("someone", text)
+        self.assertIn("<home>", text)
+        self.assertIn("/home/runner/work/exact-max-rectangle", text)
+        json.loads(text)  # still valid JSON
+
+    def test_check_finds_missing_and_accepts_archived_or_allowlisted(self):
+        (self.repo / "spec/09.md").write_text(
+            "| smoke (run `46304636234`) |\n"
+            "Hosted runs `46306929004` and `46306926496`.\n"
+            "See https://github.com/o/r/actions/runs/555555555 for details.\n"
+            "A digest 9586460766004cd86121f3e346c831401083599b60dff83310f03b6079e1ec0e run.\n"
+            "Counted 12345678901 events without the r-word.\n",
+            encoding="utf-8",
+        )
+        cites = pa.cited_runs(self.repo)
+        self.assertEqual(set(cites), {"46304636234", "46306929004", "46306926496", "555555555"})
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        for rid in ("46304636234", "46306929004"):
+            make_run_dir(self.repo / f"spec/profile/runs/3aed523/general-smoke-run{rid}")
+        (self.repo / "spec/profile/unarchived_runs.txt").write_text(
+            "# id  reason\n46306926496  superseded\n555555555  scratch run\n", encoding="utf-8"
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 0)
+        self.assertIn("0 missing", out.getvalue())
+
+    def test_archived_reports_do_not_count_as_citations(self):
+        d = make_run_dir(self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234")
+        (d / "report.md").write_text("Run 99999999999 report\n", encoding="utf-8")
+        self.assertEqual(pa.cited_runs(self.repo), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
