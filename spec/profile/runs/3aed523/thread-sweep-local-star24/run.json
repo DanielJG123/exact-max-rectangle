@@ -1,0 +1,40 @@
+{
+  "workload_name": "thread-sweep-local-star24",
+  "source_kind": "rings_txt",
+  "tier": "all",
+  "corpus_schema": "rings_txt",
+  "corpus_profile": "",
+  "projectmir_revision": null,
+  "in_scope_cases": 1,
+  "reference_cases": 0,
+  "reference_in_scope_cases": 0,
+  "reference_file_cases": 0,
+  "reference_jsonl": "",
+  "verification": {},
+  "solver_rev": "3aed5238628063a8dfb73d2dc490761b0ec39c7a",
+  "ray_rev": "6f3314ac",
+  "build": "Release local, Windows 11 i7-1280P, MSYS2 MinGW-w64 g++ 16.2.0 (-O3), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0",
+  "runner_image": "local",
+  "binary": "build/choi_benchmark.exe",
+  "binary_sha256": "bb22c38e4cbcb3d36da026c24afb346723c3b168ba7b812abccc76c3f00d5ba9",
+  "corpus": "build/star24.txt",
+  "corpus_sha256": "f34d8e505838cc5d86080b59b0218b4c9fd85d692b353912f97e38e28ed19add",
+  "machine": "Windows-11-10.0.26200-SP0",
+  "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+  "logical_cpus": 20,
+  "modes": [
+    "1",
+    "2",
+    "4",
+    "8",
+    "12"
+  ],
+  "repeats": 3,
+  "timeout": 180.0,
+  "use_stats": true,
+  "case_count": 1,
+  "cases": [
+    ""
+  ],
+  "command_line": "python3 tools/profile_runner.py build/choi_benchmark.exe build/star24.txt spec/profile/runs/3aed523/thread-sweep-local-star24 --workload-name thread-sweep-local-star24 --solver-rev 3aed5238628063a8dfb73d2dc490761b0ec39c7a --ray-rev 6f3314ac --build 'Release local, Windows 11 i7-1280P, MSYS2 MinGW-w64 g++ 16.2.0 (-O3), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0' --modes 1 2 4 8 12 --repeats 3 --timeout 180 --progress line --overwrite"
+}

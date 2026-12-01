@@ -1,0 +1,6 @@
+cohort,mode,cases,solved_cases,scope_rejection_cases,error_cases,timeout_cases,total_median_s,median_case_s,max_case_s,mean_f_pruned_pct,median_speedup_vs_1t
+rings,1,1,1,0,0,0,24.3720,24.3720,24.3720,76.03,1.000
+rings,2,1,1,0,0,0,13.8862,13.8862,13.8862,76.03,1.755
+rings,4,1,1,0,0,0,9.2628,9.2628,9.2628,76.03,2.631
+rings,8,1,1,0,0,0,7.3240,7.3240,7.3240,76.03,3.328
+rings,12,1,1,0,0,0,6.7511,6.7511,6.7511,76.03,3.610

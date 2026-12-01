@@ -1,0 +1,109 @@
+{
+  "workload_name": "general-smoke",
+  "source_kind": "general_manifest",
+  "tier": "all",
+  "corpus_schema": "general-corpus-manifest-v1",
+  "corpus_profile": "",
+  "projectmir_revision": null,
+  "in_scope_cases": 8,
+  "reference_cases": 0,
+  "reference_in_scope_cases": 0,
+  "reference_file_cases": 0,
+  "reference_jsonl": "",
+  "verification": {
+    "exit_code": 0,
+    "csv": "profile-output/check-results-smoke.csv",
+    "summary": {
+      "present": true,
+      "rows": 11,
+      "unexpected": [
+        {
+          "case": "g1-axis-rect",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g1-axis-L",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g1-square-notch",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g1-oblique-L",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g1-corridor",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g1-scale-tiny",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g1-scale-huge",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g1-near-collinear",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "reject-g1-bowtie",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "reject-g1-collinear",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "reject-g1-straight",
+          "status": "unknown",
+          "detail": ""
+        }
+      ]
+    }
+  },
+  "solver_rev": "3aed5238628063a8dfb73d2dc490761b0ec39c7a",
+  "ray_rev": "6f3314ac3fcd55e7d12f404c9c0df62382c9e034",
+  "build": "Release (-O3), g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, libflint-dev=3.0.1-3.1build1 libgmp-dev=2:6.3.0+dfsg-2ubuntu6.1 libmpfr-dev=4.2.1-1build1.1",
+  "runner_image": "ubuntu24 (20261122.23.1)",
+  "binary": "/home/runner/work/exact-max-rectangle/exact-max-rectangle/build-solver/choi_benchmark",
+  "binary_sha256": "9586460766004cd86121f3e346c831401083599b60dff83310f03b6079e1ec0e",
+  "corpus": "/home/runner/work/exact-max-rectangle/exact-max-rectangle/workload-input/general_manifest.json",
+  "corpus_sha256": "b5caa24ea1594352a9baf8efb95f66f0bd6124df75fbfc5ee5bd8d01a00a4556",
+  "machine": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+  "cpu": "x86_64",
+  "logical_cpus": 4,
+  "modes": [
+    "full",
+    "1",
+    "4"
+  ],
+  "repeats": 3,
+  "timeout": 120.0,
+  "use_stats": true,
+  "case_count": 8,
+  "cases": [
+    "g1-axis-rect",
+    "g1-axis-L",
+    "g1-square-notch",
+    "g1-oblique-L",
+    "g1-corridor",
+    "g1-scale-tiny",
+    "g1-scale-huge",
+    "g1-near-collinear"
+  ],
+  "command_line": "/usr/bin/python3 tooling/tools/profile_runner.py build-solver/choi_benchmark workload-input/general_manifest.json profile-output --overwrite --workload-name general-smoke --solver-rev 3aed5238628063a8dfb73d2dc490761b0ec39c7a --ray-rev 6f3314ac3fcd55e7d12f404c9c0df62382c9e034 --build 'Release (-O3), g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, libflint-dev=3.0.1-3.1build1 libgmp-dev=2:6.3.0+dfsg-2ubuntu6.1 libmpfr-dev=4.2.1-1build1.1' --runner-image 'ubuntu24 (20261122.23.1)' --modes full 1 4 --repeats 3 --timeout 120 --progress line --heartbeat 15 --assembly-binary build-solver/experiment_assembly --check-exit-code 0 --check-results-csv profile-output/check-results-smoke.csv"
+}

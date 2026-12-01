@@ -1,0 +1,6 @@
+cohort,mode,cases,solved_cases,scope_rejection_cases,error_cases,timeout_cases,total_median_s,median_case_s,max_case_s,mean_f_pruned_pct,median_speedup_vs_1t
+convex,1,1,1,0,0,0,26.7883,26.7883,26.7883,92.63,1.000
+convex,2,1,1,0,0,0,21.9036,21.9036,21.9036,92.63,1.223
+convex,4,1,1,0,0,0,19.7691,19.7691,19.7691,92.63,1.355
+convex,8,1,1,0,0,0,18.8577,18.8577,18.8577,92.63,1.421
+convex,12,1,1,0,0,0,17.4886,17.4886,17.4886,92.63,1.532
