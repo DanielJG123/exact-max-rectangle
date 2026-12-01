@@ -1,0 +1,12 @@
+workload=thread-sweep-local-star24
+modes=1 2 4 8 12
+repeats=3
+timeout_seconds=180
+runner_image=local (Windows 11, Intel Core i7-1280P, 14 cores / 20 logical CPUs, 15.7 GB RAM)
+solver_sha=3aed5238628063a8dfb73d2dc490761b0ec39c7a
+ray_sha=6f3314ac3fcd55e7d12f404c9c0df62382c9e034
+logical_cpus=20
+compiler=g++ (Rev3, Built by MSYS2 project) 16.2.0
+build_flags=Release (-O3)
+deps=mingw-w64-x86_64-gmp=6.3.0-2 mingw-w64-x86_64-mpfr=4.2.2-3 mingw-w64-x86_64-flint=3.6.0-3
+binary_sha256=bb22c38e4cbcb3d36da026c24afb346723c3b168ba7b812abccc76c3f00d5ba9

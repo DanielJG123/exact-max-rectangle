@@ -1,11 +1,11 @@
-// General position guard and opt-in collinear-input verification (issues #3, #82, #83; spec/03 3.27, 3.39).
-// - Default public entry points (largest_rectangle, largest, largest_rectangles_by_type,
-//   largest_all) throw GeneralPositionError on collinear polygons (the two corpus floor plans,
-//   their 3-4-5 rotations, a non-consecutive notch, an oblique collinear wall, and an H-shape).
-// - Under AllowCollinearScope, those same collinear fixtures solve with exact expected areas
-//   and tie counts, identical canonical optima across full/pruned/clockwise runs, and zero
-//   rejected invalid candidates.
-// - Polygons in general position are accepted.
+// Collinear-input public support and general-position helpers (issues #3, #82, #83; spec/03 3.27, 3.39).
+// - Public entry points (largest_rectangle, largest, largest_rectangles, largest_rectangles_by_type,
+//   largest_all) accept non-consecutive collinear polygons directly without AllowCollinearScope:
+//   the two corpus floor plans, their 3-4-5 rotations, lattice 26 and 38, a non-consecutive notch,
+//   an oblique collinear wall, an H-shape with exact ties, a pinched flush-edge box and its 3-4-5
+//   rotation, and a two-room polygon with an isolated pinched tie.
+// - Explicit general-position helpers (collinear_triple, require_general_position) continue to
+//   identify and report collinear triples accurately.
 // - without_straight_angles: a star with the midpoint of every edge added (a ring the polygon
 //   class rejects) gives back the star exactly, and so the same largest rectangle.
 #include "choi/general_position.hpp"
@@ -56,29 +56,22 @@ static bool throws_general_position(F f) {
     return false;
 }
 
-static void check_collinear_guard_and_optin(const std::string& name, const std::vector<prs::Point>& ring,
-                                            std::optional<choi::Rational> expected_area = std::nullopt,
-                                            std::optional<size_t> expected_ties = std::nullopt,
-                                            bool check_all_entry_points = false) {
+static void check_collinear_public(const std::string& name, const std::vector<prs::Point>& ring,
+                                   std::optional<choi::Rational> expected_area = std::nullopt,
+                                   std::optional<size_t> expected_ties = std::nullopt,
+                                   bool check_all_entry_points = false) {
     const prs::SimplePolygon P(ring);
     check(choi::collinear_triple(P).has_value(), name + ": expected collinear triple");
     check(throws_general_position([&] { choi::require_general_position(P); }),
           name + ": require_general_position did not throw");
-    // Public entry points must reject collinear input by default while the guard is in place.
-    check(throws_general_position([&] { choi::largest_rectangle(P); }), name + ": largest_rectangle did not reject");
-    check(throws_general_position([&] { choi::largest(P, nullptr, 2); }), name + ": largest did not reject");
-    check(throws_general_position([&] { choi::largest_rectangles_by_type(P); }),
-          name + ": largest_rectangles_by_type did not reject");
-    check(throws_general_position([&] { choi::largest_all(P); }), name + ": largest_all did not reject");
 
-    // Opt-in collinear path (AllowCollinearScope): exact area, tie list, and zero invalid candidates.
-    const choi::AllowCollinearScope allow;
+    // Public entry points accept collinear inputs directly (without AllowCollinearScope).
     const long inv_before = choi::largest_detail::invalid_candidates().load();
     const auto full = choi::largest_rectangles(P);
     const auto fast2 = choi::largest_all(P, nullptr, 2);
     const long inv_delta = choi::largest_detail::invalid_candidates().load() - inv_before;
 
-    check(!full.empty() && !fast2.empty(), name + ": opt-in solver returned empty");
+    check(!full.empty() && !fast2.empty(), name + ": public solver returned empty");
     if (full.empty() || fast2.empty()) return;
 
     check(same_optima(full, fast2), name + ": largest_all(2) differs from largest_rectangles");
@@ -143,26 +136,50 @@ int main() {
             check(prs::orient(at((*t)[0]), at((*t)[1]), at((*t)[2])) == 0,
                   name + ": the reported triple is not collinear");
         }
-        check_collinear_guard_and_optin(name, ring, area, 1, name == "G3-01-rebate-collinear");
+        check_collinear_public(name, ring, area, 1, name == "G3-01-rebate-collinear");
     }
 
+    // Lattice 26 (16.68 = 417/25) and Lattice 38 (8): classic collinear stress fixtures.
+    check_collinear_public("lattice-26",
+                           {{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}},
+                           choi::Rational(417, 25), 1);
+    check_collinear_public("lattice-38",
+                           {{1, 0}, {1, 3}, {0, 5}, {-1, 4}, {-1, 1}, {-4, 2}, {-3, 0}, {-1, -2}, {0, -1}, {2, -4}, {2, -2}, {3, -1}},
+                           choi::Rational(8), 1);
+
     // A collinear triple that is not consecutive: vertices 2, 4 and 5 on the line y = 2, around
-    // a notch. Both default rejection and opt-in solving are verified.
+    // a notch.
     {
         const auto notch = ring_of({{0, 0}, {6, 0}, {6, 2}, {4, 0.5}, {2, 2}, {0, 2}});
         const prs::SimplePolygon P(notch);
         const auto t = choi::collinear_triple(P);
         check(t && *t == std::array<int, 3>{2, 4, 5}, "the notch's collinear triple 2, 4, 5 is not reported");
-        check_collinear_guard_and_optin("notch", notch);
+        check_collinear_public("notch", notch);
     }
 
-    // Oblique (non-axis-aligned) collinear wall and H-shape with exact ties.
-    check_collinear_guard_and_optin("oblique-collinear-wall",
-                                    {{0, 0}, {10, 0}, {10, 7}, {7, 7}, {6, 8}, {5, 5}, {2, 2}, {-1, 3}});
-    check_collinear_guard_and_optin(
+    // Oblique (non-axis-aligned) collinear wall, H-shape with exact ties, isolated flush-edge
+    // collinear box (+ 3-4-5 rotation), and a two-room polygon with an isolated pinched tie.
+    check_collinear_public("oblique-collinear-wall",
+                           {{0, 0}, {10, 0}, {10, 7}, {7, 7}, {6, 8}, {5, 5}, {2, 2}, {-1, 3}});
+    check_collinear_public(
         "H-shape-exact-ties",
         {{0, 0}, {2, 0}, {2, 4}, {6, 4}, {6, 0}, {8, 0}, {8, 10}, {6, 10}, {6, 6}, {2, 6}, {2, 10}, {0, 10}},
         choi::Rational(20), 2);
+    {
+        const std::vector<prs::Point> pinched = {
+            {0, 0}, {3, 0}, {3, -1}, {4, -1}, {4, 0}, {10, 0},
+            {10, 2}, {11, 2}, {11, 3}, {10, 3}, {10, 6},
+            {7, 6}, {7, 7}, {6, 7}, {6, 6}, {0, 6},
+            {0, 4}, {-1, 4}, {-1, 3}, {0, 3},
+        };
+        check_collinear_public("pinched-flush-box", pinched, choi::Rational(60), 1);
+        check_collinear_public("pinched-flush-box-rot345", rotate_345(pinched), choi::Rational(60), 1);
+    }
+    check_collinear_public(
+        "two-room-pinched-tie",
+        {{0, 0}, {10, 0}, {10, 2}, {12, 2}, {12, 0}, {22, 0}, {22, 6}, {12, 6}, {12, 3}, {10, 3},
+         {10, 6}, {6, 6}, {6, 7}, {5, 7}, {5, 6}, {0, 6}, {0, 4}, {-1, 4}, {-1, 3}, {0, 3}},
+        choi::Rational(60), 2);
 
     // General position: accepted by require_general_position.
     for (unsigned seed : {901u, 902u, 903u}) {

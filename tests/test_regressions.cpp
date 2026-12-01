@@ -265,7 +265,6 @@ int main() {
     // perturbation limit's 16.68 (type C).
     {
         const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
-        const choi::AllowCollinearScope allow;
         std::optional<choi::Rectangle> r, f;
         if (no_throw([&] { r = choi::largest_rectangle_full(P); f = choi::largest(P, nullptr, 2); }, "issue #3 lattice 26"))
             check(r && f && std::abs(r->area.approx() - 16.68) < 1e-9 && r->area == f->area,
@@ -316,7 +315,6 @@ int main() {
         check(best.all().count("D") == 0, "issue #59: an all-rejected type has an entry in the per-type results");
         // On lattice 26 the per-type API reports every type with a nonempty, valid answer.
         const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
-        const choi::AllowCollinearScope allow;
         std::map<std::string, std::vector<choi::Rectangle>> all;
         std::map<std::string, choi::Rectangle> one;
         if (no_throw([&] { all = choi::largest_rectangles_by_type_all(P); one = choi::largest_rectangles_by_type(P); }, "issue #59 lattice 26")) {
@@ -327,6 +325,38 @@ int main() {
                 check(it->second.area.approx() < 18.6 - 1e-9, "issue #59: lattice 26 reports D's rectangle outside P");
         } else
             check(false, "issue #59: lattice 26 throws");
+    }
+    // Issue #83: double flush-edge B3 optimum ([1, 10] x [1, 10], exact area 81) where both the
+    // top edge (3, 10)-(7, 10) and the right edge (10, 3)-(10, 7) are flush at theta = 0, so
+    // theta = 0 is an endpoint of I for all four top/right contacts while corner_contained(v, 0)
+    // is true. TypeB3::end_of_I must check that endpoint directly (in both general position and
+    // collinear polygons).
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{
+            {Q(-1), Q(3)}, {Q(3), Q(-1)}, {Q(105, 10), Q(-1, 2)}, {Q(107, 10), Q(25, 10)},
+            {Q(10), Q(3)}, {Q(10), Q(7)}, {Q(108, 10), Q(75, 10)}, {Q(105, 10), Q(106, 10)},
+            {Q(75, 10), Q(107, 10)}, {Q(7), Q(10)}, {Q(3), Q(10)}, {Q(25, 10), Q(108, 10)},
+            {Q(4, 10), Q(105, 10)},
+        });
+        check(!choi::collinear_triple(P).has_value(), "issue #83 B3 double-flush: expected general position");
+        std::vector<choi::Rectangle> full, fast1, fast2;
+        if (no_throw(
+                [&] {
+                    full = choi::largest_rectangles(P);
+                    fast1 = choi::largest_all(P, nullptr, 1);
+                    fast2 = choi::largest_all(P, nullptr, 2);
+                },
+                "issue #83 B3 double-flush")) {
+            const RealRoot target(Q(81));
+            check(full.size() == 1 && full[0].type == "B3" && full[0].area == target,
+                  "issue #83: unpruned solver missed the B3 double flush-edge optimum of area 81");
+            check(fast1.size() == 1 && fast1[0].type == "B3" && fast1[0].area == target,
+                  "issue #83: pruned 1-thread largest_all missed the B3 double flush-edge optimum of area 81");
+            check(fast2.size() == 1 && fast2[0].type == "B3" && fast2[0].area == target,
+                  "issue #83: pruned 2-thread largest_all missed the B3 double flush-edge optimum of area 81");
+        } else {
+            check(false, "issue #83: B3 double-flush throws");
+        }
     }
     // Review 4: the angle of a rectangle far from the origin.
     {

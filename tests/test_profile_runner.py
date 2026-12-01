@@ -53,8 +53,8 @@ if check_mode:
     if name == "case-timeout":
         time.sleep(2.5)
         sys.exit(0)
-    if name == "case-collinear":
-        print(f"{name},8,,error" + ("," * 28) + "choi: vertices 0  3 and 5 are collinear; the solver requires general position (no three collinear vertices)")
+    if name == "case-straight":
+        print(f"{name},5,,error" + ("," * 28) + "prs: degenerate input: vertex 1 is collinear with its neighbours")
         sys.exit(0)
     if name == "case-empty-err":
         print(f"{name},8,,error" + ("," * 28))
@@ -668,7 +668,15 @@ class TestProfileRunner(unittest.TestCase):
                                 "cohort": "office",
                                 "tier": "core",
                                 "vertices": [[0, 0], [6, 0], [6, 4], [4, 4], [4, 2], [2, 2], [2, 6], [0, 6]],
-                                "properties": {"collinear_triples": 1, "in_scope_expected": False},
+                                "properties": {"collinear_triples": 1, "in_scope_expected": True},
+                            },
+                            {
+                                "id": "case-straight",
+                                "cohort": "office",
+                                "tier": "core",
+                                "expected_error": "collinear with its neighbours",
+                                "vertices": [[0, 0], [2, 0], [4, 0], [4, 3], [0, 3]],
+                                "properties": {"collinear_triples": 1, "straight_vertices": 1, "in_scope_expected": False},
                             },
                         ],
                     }
@@ -706,8 +714,11 @@ class TestProfileRunner(unittest.TestCase):
             self.assertEqual(by_id["rect-4x3"]["exact_agree"], "true")
             self.assertEqual(by_id["rect-4x3"]["exact_valid"], "true")
             self.assertEqual(by_id["rect-4x3"]["ref_match"], "yes")
-            self.assertEqual(by_id["case-collinear"]["status"], "scope_rejection")
-            self.assertIn("collinear", by_id["case-collinear"]["diagnostic"].lower())
+            self.assertEqual(by_id["case-collinear"]["status"], "ok")
+            self.assertEqual(by_id["case-collinear"]["exact_agree"], "true")
+            self.assertEqual(by_id["case-collinear"]["exact_valid"], "true")
+            self.assertEqual(by_id["case-straight"]["status"], "scope_rejection")
+            self.assertIn("collinear", by_id["case-straight"]["diagnostic"].lower())
 
     def test_check_only_rejects_empty_error_message_and_nonzero_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

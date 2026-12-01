@@ -1,0 +1,12 @@
+id,family,tier,scope,outcome,opt_count,full_area,pruned_area,exact_agree,exact_valid,csv_agree,area_ok,oracle_ok,containment_status,seconds_full,seconds_pruned,note
+g1-axis-rect,axis,smoke,accepted,ok,1,12,12,True,True,True,True,ok,verified,0.037763,0.021692,F
+g1-axis-L,axis,smoke,accepted,ok,2,10,10,True,True,True,True,ok,verified,0.128935,0.056111,D
+g1-square-notch,axis,smoke,accepted,ok,2,12,12,True,True,True,True,ok,verified,0.142308,0.053597,D
+g1-oblique-L,oblique,smoke,accepted,ok,2,250,250,True,True,True,True,ok,verified,0.163954,0.072151,D
+g1-corridor,narrow,smoke,accepted,ok,1,3.9050235698879483,3.9050235698879483,True,True,True,True,n/a,ambiguous,4.127562,1.736866,D
+g1-scale-tiny,scale,smoke,accepted,ok,1,1.2000000000000001e-17,1.2000000000000001e-17,True,True,True,True,ok,verified,0.063041,0.037994,F
+g1-scale-huge,scale,smoke,accepted,ok,1,1.2e+19,1.2e+19,True,True,True,True,ok,verified,0.042289,0.025123,F
+g1-near-collinear,near-collinear,smoke,accepted,ok,1,11.999999996,11.999999996,True,True,True,True,n/a,verified,0.247901,0.076250,D
+reject-g1-bowtie,reject,smoke,rejected,ok,,,,,,,,,,,,prs: polygon has zero area
+reject-g1-collinear,reject,smoke,rejected,ok,,,,,,,,,,,,choi: vertices 0  3 and 5 are collinear; the solver requires general position (no three collinear vertices)
+reject-g1-straight,reject,smoke,rejected,ok,,,,,,,,,,,,prs: degenerate input: vertex 1 is collinear with its neighbours
