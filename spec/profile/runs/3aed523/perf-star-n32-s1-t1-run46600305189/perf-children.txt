@@ -1,0 +1,158 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 53K of event 'cpu/cycles/P'
+# Event count (approx.): 201174935065
+#
+# Children      Self  Shared Object         Symbol
+# ........  ........  ....................  ....................................................................................................................
+#
+    95.91%     0.00%  choi_benchmark        [.] _start
+    95.91%     0.00%  libc.so.6             [.] __libc_start_main
+    95.72%     0.00%  choi_benchmark        [.] main
+    95.72%     0.00%  libc.so.6             [.] 0x00007fc5ef62a1ca
+    95.72%     0.00%  choi_benchmark        [.] choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+    80.22%     0.00%  choi_benchmark        [.] choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#1}::operator()(unsigned long, int) const
+    80.22%     0.00%  choi_benchmark        [.] void choi::parallel_for<choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#3}>(unsigned long, int, choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#3}&&)
+    71.51%     0.00%  choi_benchmark        [.] choi::TypeB3::TypeB3(choi::EventMap const&, int, bool, choi::SweepStats*, choi::TypeB3::Stats*)
+    71.34%     0.04%  choi_benchmark        [.] choi::TypeB3::run_pair(int, int, std::vector<std::pair<choi::Angle, int>, std::allocator<std::pair<choi::Angle, int> > > const&, std::vector<choi::TypeB3::CornerEvent, std::allocator<choi::TypeB3::CornerEvent> > const&)
+    45.43%     0.02%  choi_benchmark        [.] choi::TypeB3::contact_end(int, int, choi::Angle const&, int, bool, std::array<std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >, 3ul> const&)
+    39.92%     0.01%  choi_benchmark        [.] choi::TypeB3::midpoint(int, int, int) const
+    25.74%     0.55%  choi_benchmark        [.] choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+    24.48%     0.03%  choi_benchmark        [.] choi::TypeB3::sides(int, int, int, choi::TypeB3::Shape) const
+    18.61%     3.24%  libgmp.so.10.5.0      [.] __gmpz_gcd
+    15.99%     0.25%  choi_benchmark        [.] choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+    11.29%     1.11%  libgmp.so.10.5.0      [.] __gmpq_mul
+    11.13%     0.01%  libflint.so.18.0.1    [.] qqbar_roots_fmpz_poly
+    10.52%     0.10%  choi_benchmark        [.] choi::reduced(choi::Frac const&)
+    10.34%     0.00%  choi_benchmark        [.] choi::EventMap::EventMap(prs::SimplePolygon const&, int, std::optional<bool>)
+     9.45%     6.78%  libc.so.6             [.] malloc
+     9.24%     0.16%  choi_benchmark        [.] choi::operator+(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+     9.09%     1.27%  libgmp.so.10.5.0      [.] __gmp_default_allocate
+     8.61%     0.00%  choi_benchmark        [.] void choi::parallel_for<choi::EventMap::build_L()::{lambda(unsigned long, int)#1}>(unsigned long, int, choi::EventMap::build_L()::{lambda(unsigned long, int)#1}&&)
+     8.56%     0.02%  choi_benchmark        [.] choi::EventMap::build_L()::{lambda(unsigned long, int)#1}::operator()(unsigned long, int) const [clone .isra.0]
+     8.05%     3.09%  libc.so.6             [.] cfree
+     8.01%     0.01%  choi_benchmark        [.] choi::FamilyEngine::incremental_shared(choi::DoubleStaircase&, std::vector<std::pair<std::function<void (choi::DoubleStaircase const&, choi::Angle const&, std::vector<choi::Family, std::allocator<choi::Family> >&)>, std::function<void (choi::DoubleStaircase const&, choi::Angle const&, choi::FamilyChanges&)> >, std::allocator<std::pair<std::function<void (choi::DoubleStaircase const&, choi::Angle const&, std::vector<choi::Family, std::allocator<choi
+     7.57%     0.29%  libflint.so.18.0.1    [.] fmpz_gcd
+     7.46%     1.54%  libgmp.so.10.5.0      [.] __gmpz_init_set
+     7.01%     0.05%  choi_benchmark        [.] choi::b_detail::sign_before(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+     6.73%     1.52%  libgmp.so.10.5.0      [.] __gmpn_gcd
+     6.62%     0.00%  choi_benchmark        [.] choi::TypeB3::check(int, int, choi::Angle const&, bool)
+     6.53%     0.06%  choi_benchmark        [.] choi::operator-(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+     6.22%     0.01%  choi_benchmark        [.] choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+     6.11%     3.06%  libgmp.so.10.5.0      [.] __gmpz_mul
+     5.78%     0.01%  choi_benchmark        [.] choi::b_detail::frac_sub(choi::Frac const&, choi::Frac const&)
+     5.77%     0.00%  libflint.so.18.0.1    [.] 0x00007fc5f04dfb3f
+     5.77%     0.03%  choi_benchmark        [.] choi::FieldValue::polynomial(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+     5.38%     0.01%  choi_benchmark        [.] choi::b_detail::x_on_edge_at(prs::SimplePolygon const&, int, int, choi::Frac const&)
+     5.24%     0.31%  choi_benchmark        [.] std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::vector(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+     5.19%     0.99%  libgmp.so.10.5.0      [.] __gmpz_realloc
+     5.12%     0.00%  choi_benchmark        [.] choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+     5.05%     5.03%  libgmp.so.10.5.0      [.] __gmpn_gcd_11
+     4.74%     0.02%  choi_benchmark        [.] choi::Charts::y_on(int, int, choi::Frac const&) const
+     4.68%     0.01%  choi_benchmark        [.] choi::Charts::mid(choi::Frac const&, choi::Frac const&)
+     4.52%     0.01%  libflint.so.18.0.1    [.] fmpq_poly_gcd
+     4.46%     0.04%  libflint.so.18.0.1    [.] _fmpq_poly_gcd
+     4.43%     0.40%  choi_benchmark        [.] std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::~vector()
+     4.43%     0.00%  choi_benchmark        [.] choi::FamilyEngine::Sweep::apply(choi::FamilyChanges, choi::Angle const&, bool) [clone .constprop.0]
+     4.23%     4.21%  libgmp.so.10.5.0      [.] __gmpn_hgcd2
+     4.15%     0.00%  choi_benchmark        [.] choi::TypeF::evaluate(choi::FDS const&, choi::SweepStats*, choi::RealRoot const*, std::array<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, 4ul> const*, std::optional<bool>) const
+     4.02%     0.83%  libgmp.so.10.5.0      [.] __gmpq_clear
+     3.96%     0.11%  choi_benchmark        [.] choi::local_lin(prs::Point const&, int)
+     3.85%     0.00%  choi_benchmark        [.] choi::FamilyEngine::Sweep::insert(choi::Family, choi::Angle const&, bool)
+     3.84%     0.04%  libflint.so.18.0.1    [.] _acb_poly_find_roots
+     3.73%     0.01%  choi_benchmark        [.] choi::corner_on_line(choi::Frac const&, choi::Frac const&, choi::LocalLin const&, choi::LocalLin const&)
+     3.72%     0.01%  libflint.so.18.0.1    [.] fmpz_poly_factor_deflation
+     3.65%     0.15%  libflint.so.18.0.1    [.] _acb_poly_refine_roots_durand_kerner
+     3.65%     0.00%  choi_benchmark        [.] choi::value_at(choi::Frac const&, choi::RealRoot const&)
+     3.53%     0.11%  libflint.so.18.0.1    [.] _fmpq_canonicalise
+     3.40%     0.03%  libflint.so.18.0.1    [.] fmpz_gcd3
+     3.37%     0.00%  libgmp.so.10.5.0      [.] 0x00007fc5f0940ed5
+     3.02%     0.11%  libflint.so.18.0.1    [.] fmpq_poly_set_coeff_fmpq
+     2.95%     0.00%  choi_benchmark        [.] choi::DoubleStaircase::process_next() [clone .isra.0]
+     2.93%     0.00%  choi_benchmark        [.] choi::MaintainedStaircase::process_next() [clone .isra.0]
+     2.91%     0.01%  choi_benchmark        [.] choi::sign_after(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >, choi::RealRoot const&)
+     2.88%     0.89%  libc.so.6             [.] realloc
+     2.87%     0.37%  libgmp.so.10.5.0      [.] __gmp_default_reallocate
+     2.86%     1.54%  libflint.so.18.0.1    [.] _arf_add_mpn
+     2.72%     0.01%  libflint.so.18.0.1    [.] _fmpz_poly_factor_zassenhaus
+     2.65%     0.00%  choi_benchmark        [.] choi::sign_after(choi::Frac const&, choi::RealRoot const&)
+     2.65%     0.00%  choi_benchmark        [.] choi::MaintainedStaircase::schedule(choi::MaintainedStaircase::Node*, choi::MaintainedStaircase::Cand const*)
+     2.61%     0.63%  libgmp.so.10.5.0      [.] __gmpz_divexact
+     2.47%     0.01%  choi_benchmark        [.] choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+     2.42%     0.01%  choi_benchmark        [.] choi::MaintainedStaircase::build_hinge(choi::MaintainedStaircase::Node*, std::vector<int, std::allocator<int> > const&)
+     2.41%     2.40%  libgmp.so.10.5.0      [.] __gmpn_copyi
+     2.39%     0.01%  choi_benchmark        [.] choi::operator*(choi::FieldValue const&, choi::FieldValue const&)
+     2.39%     0.04%  libflint.so.18.0.1    [.] _fmpz_poly_gcd_subresultant
+     2.31%     1.40%  libgmp.so.10.5.0      [.] __gmpz_add
+     2.28%     0.03%  libflint.so.18.0.1    [.] _fmpz_poly_content
+     2.22%     2.22%  libgmp.so.10.5.0      [.] __gmpn_modexact_1_odd
+     2.20%     0.00%  libgmp.so.10.5.0      [.] 0x00007fc5f09410c8
+     2.14%     0.26%  libflint.so.18.0.1    [.] fmpz_divexact
+     2.11%     2.11%  libgmp.so.10.5.0      [.] __gmpn_mul_1
+     2.08%     0.05%  libflint.so.18.0.1    [.] _fmpz_vec_content_chained
+     2.04%     0.47%  libflint.so.18.0.1    [.] _fmpz_promote
+     2.01%     0.00%  choi_benchmark        [.] choi::TypeB3::candidate(int, int, choi::Angle const&)
+     2.00%     0.03%  choi_benchmark        [.] choi::sgn(choi::FieldValue const&)
+     1.91%     0.03%  libflint.so.18.0.1    [.] _acb_poly_validate_roots
+     1.90%     0.00%  libflint.so.18.0.1    [.] fmpz_poly_hensel_lift_once
+     1.89%     0.01%  libflint.so.18.0.1    [.] _fmpz_poly_hensel_start_lift
+     1.85%     0.02%  choi_benchmark        [.] prs::MeshWalker<choi::FieldValue>::walk(prs::MeshWalker<choi::FieldValue>::State const&, prs::MeshWalker<choi::FieldValue>::Start, prs::Point const*, long&) const
+     1.80%     0.00%  choi_benchmark        [.] choi::TypeB3::reaches_from_vertex(int, std::pair<choi::FieldValue, choi::FieldValue> const&, std::pair<choi::FieldValue, choi::FieldValue> const&) const
+     1.76%     0.00%  choi_benchmark        [.] choi::TypeB3::run_pair(int, int, std::vector<std::pair<choi::Angle, int>, std::allocator<std::pair<choi::Angle, int> > > const&, std::vector<choi::TypeB3::CornerEvent, std::allocator<choi::TypeB3::CornerEvent> > const&)::{lambda(choi::RealRoot const&, bool)#1}::operator()(choi::RealRoot const&, bool) const
+     1.74%     0.08%  choi_benchmark        [.] std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::vector(unsigned long, __gmp_expr<__mpq_struct [1], __mpq_struct [1]> const&, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > const&)
+     1.74%     1.67%  libflint.so.18.0.1    [.] _fmpz_clear_mpz
+     1.74%     0.03%  choi_benchmark        [.] choi::operator-(choi::FieldValue const&, choi::FieldValue const&)
+     1.72%     0.00%  libgmp.so.10.5.0      [.] 0x00007fc5f09410b6
+     1.70%     0.03%  choi_benchmark        [.] choi::rational_between(choi::RealRoot const&, choi::RealRoot const&)
+     1.69%     0.02%  libflint.so.18.0.1    [.] _acb_poly_root_inclusion
+     1.68%     0.00%  libflint.so.18.0.1    [.] fmpz_poly_hensel_lift_tree
+     1.66%     0.00%  libflint.so.18.0.1    [.] fmpz_poly_hensel_lift_tree_recursive
+     1.63%     0.00%  choi_benchmark        [.] void choi::parallel_for<choi::EventMap::build_C()::{lambda(unsigned long, int)#1}>(unsigned long, int, choi::EventMap::build_C()::{lambda(unsigned long, int)#1}&&)
+     1.63%     0.01%  choi_benchmark        [.] choi::EventMap::build_C()::{lambda(unsigned long, int)#1}::operator()(unsigned long, int) const [clone .isra.0]
+     1.63%     0.00%  libgmp.so.10.5.0      [.] 0x00007fc5f0940fe3
+     1.63%     1.45%  libflint.so.18.0.1    [.] _arf_set_round_mpn
+     1.62%     0.27%  libgmp.so.10.5.0      [.] __gmpq_init
+     1.57%     0.03%  libflint.so.18.0.1    [.] fmpq_poly_mul
+     1.55%     1.54%  libgmp.so.10.5.0      [.] __gmpn_divrem_1
+     1.54%     0.98%  libgmp.so.10.5.0      [.] __gmpz_divexact_gcd
+     1.50%     0.00%  choi_benchmark        [.] choi::on_closed_segment(choi::LocalValue const&, choi::LocalValue const&, choi::LocalValue const&)
+     1.49%     0.02%  libflint.so.18.0.1    [.] _fmpq_poly_mul
+     1.46%     0.01%  libflint.so.18.0.1    [.] fmpq_poly_sub_can
+     1.46%     0.01%  libflint.so.18.0.1    [.] _fmpq_poly_scalar_div_fmpz
+     1.45%     0.03%  choi_benchmark        [.] choi::FieldValue::FieldValue(__gmp_expr<__mpq_struct [1], __mpq_struct [1]> const&)
+     1.42%     0.16%  libstdc++.so.6.0.33   [.] operator new(unsigned long)
+     1.41%     0.02%  libflint.so.18.0.1    [.] _fmpz_vec_content
+     1.41%     0.30%  libflint.so.18.0.1    [.] arf_add
+     1.40%     0.00%  choi_benchmark        [.] choi::MaintainedStaircase::replace(std::vector<choi::MaintainedStaircase::Node*, std::allocator<choi::MaintainedStaircase::Node*> > const&, std::vector<choi::Step, std::allocator<choi::Step> > const&)
+     1.39%     0.00%  libflint.so.18.0.1    [.] fmpz_poly_hensel_lift
+     1.38%     0.93%  libgmp.so.10.5.0      [.] __gmpz_set
+     1.37%     0.09%  choi_benchmark        [.] __gmp_expr<__mpq_struct [1], __mpq_struct [1]>* std::__do_uninit_copy<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> const*, __gmp_expr<__mpq_struct [1], __mpq_struct [1]>*>(__gmp_expr<__mpq_struct [1], __mpq_struct [1]> const*, __gmp_expr<__mpq_struct [1], __mpq_struct [1]> const*, __gmp_expr<__mpq_struct [1], __mpq_struct [1]>*)
+     1.36%     1.36%  libgmp.so.10.5.0      [.] __gmpn_gcd_1
+     1.36%     0.05%  libflint.so.18.0.1    [.] _acb_poly_evaluate_mid
+     1.36%     0.04%  libflint.so.18.0.1    [.] _fmpq_poly_sub_can
+     1.35%     0.00%  choi_benchmark        [.] choi::TypeB3::corner_contained(int, choi::Angle const&) const
+     1.33%     0.00%  libflint.so.18.0.1    [.] fmpq_poly_xgcd
+     1.33%     0.01%  libflint.so.18.0.1    [.] fmpq_poly_rem
+     1.32%     0.00%  libflint.so.18.0.1    [.] _fmpq_poly_xgcd
+     1.31%     0.44%  libflint.so.18.0.1    [.] arf_complex_mul
+     1.28%     0.21%  libflint.so.18.0.1    [.] arf_sub
+     1.27%     1.27%  libgmp.so.10.5.0      [.] __gmpn_divexact_1
+     1.27%     1.26%  ld-linux-x86-64.so.2  [.] __tls_get_addr
+     1.26%     0.00%  libflint.so.18.0.1    [.] _fmpq_poly_rem
+     1.26%     0.01%  libflint.so.18.0.1    [.] _fmpz_poly_primitive_part
+     1.22%     0.01%  choi_benchmark        [.] choi::sign_at(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+     1.16%     0.01%  libflint.so.18.0.1    [.] fmpq_poly_div
+     1.15%     1.15%  libgmp.so.10.5.0      [.] __gmpn_invert_limb
+     1.15%     0.00%  choi_benchmark        [.] choi::area_upper_bound(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, __gmp_expr<__mpq_struct [1], __mpq_struct [1]> const&, std::optional<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > const&)
+     1.07%     1.06%  libgmp.so.10.5.0      [.] __gmpn_mul_basecase
+     1.03%     0.00%  libflint.so.18.0.1    [.] _fmpq_poly_div
+     1.03%     0.00%  libgmp.so.10.5.0      [.] 0x00007fc5f0940f8d
+     1.02%     0.01%  libflint.so.18.0.1    [.] _fmpz_poly_hensel_lift_without_inverse
+     1.01%     1.01%  libgmp.so.10.5.0      [.] __gmpn_gcd_22
+     1.00%     0.02%  libflint.so.18.0.1    [.] qqbar_equal
+#
+# (Cannot load tips.txt file, please install perf!)
+#

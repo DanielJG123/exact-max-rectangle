@@ -1,0 +1,83 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 62K of event 'cpu/cycles/P'
+# Event count (approx.): 231837706763
+#
+# Overhead  Shared Object         Symbol
+# ........  ....................  ..............................................................................................................................
+#
+     6.76%  libgmp.so.10.5.0      [.] __gmpn_hgcd2
+     4.17%  libflint.so.18.0.1    [.] _arf_set_round_mpn
+     3.69%  libflint.so.18.0.1    [.] _arf_add_mpn
+     3.56%  libgmp.so.10.5.0      [.] __gmpz_cmp
+     3.31%  libflint.so.18.0.1    [.] n_gcdinv
+     2.99%  libc.so.6             [.] malloc
+     2.34%  libgmp.so.10.5.0      [.] __gmpn_mul_basecase
+     2.21%  libflint.so.18.0.1    [.] _fmpz_clear_mpz
+     2.00%  libgmp.so.10.5.0      [.] __gmpn_copyi
+     1.86%  libc.so.6             [.] cfree
+     1.78%  libgmp.so.10.5.0      [.] __gmpn_mul_1
+     1.63%  libgmp.so.10.5.0      [.] __gmpn_mod_1_1p
+     1.60%  libflint.so.18.0.1    [.] arf_mul_rnd_down
+     1.54%  libgmp.so.10.5.0      [.] __gmpz_gcd
+     1.20%  choi_benchmark        [.] choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+     1.18%  libgmp.so.10.5.0      [.] __gmpn_invert_limb
+     1.16%  libgmp.so.10.5.0      [.] __gmpz_mul
+     1.13%  libflint.so.18.0.1    [.] arf_complex_mul
+     1.05%  libgmp.so.10.5.0      [.] __gmpn_divrem_1
+     1.05%  libgmp.so.10.5.0      [.] __gmpn_gcd_11
+     0.98%  libc.so.6             [.] 0x00000000000a9bc3
+     0.96%  libgmp.so.10.5.0      [.] __gmpn_gcd
+     0.96%  libc.so.6             [.] 0x00000000000a9ba9
+     0.89%  libgmp.so.10.5.0      [.] __gmpz_set
+     0.89%  libflint.so.18.0.1    [.] _arf_set_round_uiui
+     0.80%  libgmp.so.10.5.0      [.] __gmpn_divexact_1
+     0.75%  libgmp.so.10.5.0      [.] __gmpn_submul_1
+     0.73%  libflint.so.18.0.1    [.] arf_sub
+     0.71%  libgmp.so.10.5.0      [.] __gmpn_modexact_1_odd
+     0.67%  libgmp.so.10.5.0      [.] __gmpn_gcd_22
+     0.66%  libgmp.so.10.5.0      [.] __gmpn_addmul_1
+     0.66%  libgmp.so.10.5.0      [.] __gmpz_init_set
+     0.65%  libgmp.so.10.5.0      [.] __gmpn_sub_n
+     0.65%  libflint.so.18.0.1    [.] fmpz_poly_clear
+     0.64%  libc.so.6             [.] 0x00000000000a9d21
+     0.64%  libgmp.so.10.5.0      [.] __gmpn_rshift
+     0.63%  ld-linux-x86-64.so.2  [.] __tls_get_addr
+     0.60%  libc.so.6             [.] 0x00000000000ab8c0
+     0.60%  libc.so.6             [.] realloc
+     0.58%  libflint.so.18.0.1    [.] arf_div
+     0.57%  libgmp.so.10.5.0      [.] __gmp_default_allocate
+     0.57%  libflint.so.18.0.1    [.] arb_mul_arf
+     0.55%  libflint.so.18.0.1    [.] arb_set
+     0.53%  libflint.so.18.0.1    [.] arf_add
+     0.52%  libgmp.so.10.5.0      [.] __gmpn_lshift
+     0.49%  libgmp.so.10.5.0      [.] __gmpn_gcd_1
+     0.45%  libflint.so.18.0.1    [.] _acb_poly_refine_roots_durand_kerner
+     0.44%  libflint.so.18.0.1    [.] _fmpz_new_mpz
+     0.44%  libgmp.so.10.5.0      [.] __gmpz_realloc
+     0.42%  libgmp.so.10.5.0      [.] __gmpz_divexact
+     0.41%  libgmp.so.10.5.0      [.] __gmpq_mul
+     0.39%  libc.so.6             [.] 0x00000000000a9cc6
+     0.38%  libgmp.so.10.5.0      [.] __gmpq_clear
+     0.38%  libc.so.6             [.] 0x00000000000aba40
+     0.37%  libflint.so.18.0.1    [.] n_mulmod_preinv
+     0.37%  libgmp.so.10.5.0      [.] __gmpz_divexact_gcd
+     0.36%  libflint.so.18.0.1    [.] acb_clear
+     0.34%  libflint.so.18.0.1    [.] qqbar_swap
+     0.34%  libgmp.so.10.5.0      [.] __gmpz_add
+     0.33%  libflint.so.18.0.1    [.] fmpz_set
+     0.33%  libflint.so.18.0.1    [.] mag_add
+     0.32%  libc.so.6             [.] 0x00000000000ab230
+     0.32%  libflint.so.18.0.1    [.] __tls_get_addr@plt
+     0.32%  libc.so.6             [.] 0x00000000000a9bbd
+     0.31%  libc.so.6             [.] 0x00000000000ab2bc
+     0.31%  libc.so.6             [.] 0x00000000000ab2a2
+     0.30%  libc.so.6             [.] 0x00000000000ab281
+     0.30%  libc.so.6             [.] 0x00000000000ac26c
+     0.30%  libflint.so.18.0.1    [.] arf_get_mag
+#
+# (Cannot load tips.txt file, please install perf!)
+#

@@ -6,9 +6,6 @@ name: Perf hot spots
 # text reports and hotspots.md (tools/perf_hotspots.py). Commit the text reports of a run you
 # cite under spec/profile/runs/ (python3 tools/profile_archive.py archive <run-id>, #116).
 on:
-  push:  # TEMP: run on this branch for the #121 capture; removed before review
-    branches: [profiling/issue-121-perf-hotspots]
-    paths: ['.github/workflows/perf-hotspots.yml']
   workflow_dispatch:
     inputs:
       solver_refs:

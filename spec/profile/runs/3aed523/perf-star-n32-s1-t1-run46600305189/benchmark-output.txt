@@ -1,0 +1,6 @@
+case,n,reflex,part,seconds,area,x0,y0,x1,y1,x2,y2,x3,y3,type
+star-n32-s1,32,15,largest,53.449799,0.54616553210054053,-0.033228165562681496,-0.81363149360388098,0.42481866973561139,0.16021342865924851,-0.034419226147477444,0.37621544299378468,-0.49246606144577032,-0.59762947926934473,B1
+
+--- stderr ---
+[ perf record: Woken up 36 times to write data ]
+[ perf record: Captured and wrote 9.046 MB perf-out/perf-star-n32-s1-t1-run46600305189/perf.data (53511 samples) ]

@@ -1,0 +1,6 @@
+case,n,reflex,part,seconds,area,x0,y0,x1,y1,x2,y2,x3,y3,type
+g2-convex-n128-s0,128,0,largest,135.021804,1.9999128325719107,-0.020915019678999999,-0.99978125705200005,0.99971467317147766,-0.022315222037783005,0.020884082460684013,0.99973928355460651,-0.99974561038979359,0.022273248540389499,F
+
+--- stderr ---
+[ perf record: Woken up 92 times to write data ]
+[ perf record: Captured and wrote 23.069 MB perf-out/perf-g2-convex-n128-s0-t1-run46600305189/perf.data (134723 samples) ]

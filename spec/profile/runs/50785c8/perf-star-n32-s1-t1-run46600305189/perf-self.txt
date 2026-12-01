@@ -1,0 +1,78 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 16K of event 'cpu/cycles/P'
+# Event count (approx.): 60765801604
+#
+# Overhead  Shared Object         Symbol
+# ........  ....................  ..............................................................................................................................
+#
+     7.38%  libgmp.so.10.5.0      [.] __gmpn_hgcd2
+     4.98%  libgmp.so.10.5.0      [.] __gmpn_gcd_11
+     3.70%  libc.so.6             [.] malloc
+     3.03%  libflint.so.18.0.1    [.] _arf_add_mpn
+     2.69%  libflint.so.18.0.1    [.] _arf_set_round_mpn
+     2.36%  libgmp.so.10.5.0      [.] __gmpz_gcd
+     1.93%  libgmp.so.10.5.0      [.] __gmpn_mul_basecase
+     1.90%  libgmp.so.10.5.0      [.] __gmpn_mul_1
+     1.86%  libc.so.6             [.] cfree
+     1.77%  libgmp.so.10.5.0      [.] __gmpn_copyi
+     1.71%  libflint.so.18.0.1    [.] _fmpz_clear_mpz
+     1.65%  libflint.so.18.0.1    [.] n_gcdinv
+     1.53%  libgmp.so.10.5.0      [.] __gmpz_mul
+     1.53%  ld-linux-x86-64.so.2  [.] __tls_get_addr
+     1.37%  libgmp.so.10.5.0      [.] __gmpn_gcd_22
+     1.28%  libgmp.so.10.5.0      [.] __gmpn_gcd
+     1.27%  libgmp.so.10.5.0      [.] __gmpn_divrem_1
+     1.19%  libgmp.so.10.5.0      [.] __gmpn_invert_limb
+     1.18%  libgmp.so.10.5.0      [.] __gmpz_cmp
+     1.14%  libgmp.so.10.5.0      [.] __gmpn_modexact_1_odd
+     0.89%  libgmp.so.10.5.0      [.] __gmpn_gcd_1
+     0.84%  libgmp.so.10.5.0      [.] __gmpn_rshift
+     0.83%  libflint.so.18.0.1    [.] arf_mul_rnd_down
+     0.83%  libgmp.so.10.5.0      [.] __gmpz_add
+     0.82%  libgmp.so.10.5.0      [.] __gmpn_divexact_1
+     0.81%  libflint.so.18.0.1    [.] arf_complex_mul
+     0.80%  libflint.so.18.0.1    [.] _fmpz_new_mpz
+     0.68%  libgmp.so.10.5.0      [.] __gmpz_set
+     0.67%  libflint.so.18.0.1    [.] _arf_set_round_uiui
+     0.64%  libgmp.so.10.5.0      [.] __gmp_default_allocate
+     0.64%  libgmp.so.10.5.0      [.] __gmpn_lshift
+     0.64%  libgmp.so.10.5.0      [.] __gmpz_divexact_gcd
+     0.64%  libgmp.so.10.5.0      [.] __gmpq_mul
+     0.63%  libflint.so.18.0.1    [.] _fmpz_promote
+     0.62%  libgmp.so.10.5.0      [.] __gmpz_init_set
+     0.60%  libflint.so.18.0.1    [.] arf_add
+     0.59%  libgmp.so.10.5.0      [.] __gmpn_mod_1_1p
+     0.59%  libc.so.6             [.] realloc
+     0.58%  libgmp.so.10.5.0      [.] __gmpn_tdiv_qr
+     0.56%  libgmp.so.10.5.0      [.] __gmpz_realloc
+     0.51%  libgmp.so.10.5.0      [.] __gmpq_clear
+     0.49%  libflint.so.18.0.1    [.] __tls_get_addr@plt
+     0.47%  libgmp.so.10.5.0      [.] __gmpn_divexact
+     0.45%  libgmp.so.10.5.0      [.] __gmpn_sub_n
+     0.44%  libflint.so.18.0.1    [.] arb_mul
+     0.43%  libgmp.so.10.5.0      [.] __gmpn_submul_1
+     0.43%  libflint.so.18.0.1    [.] arf_sub
+     0.41%  libflint.so.18.0.1    [.] _fmpz_demote_val
+     0.40%  libgmp.so.10.5.0      [.] __gmpz_divexact
+     0.40%  libc.so.6             [.] __libc_calloc
+     0.40%  libgmp.so.10.5.0      [.] __gmpn_add_n
+     0.39%  choi_benchmark        [.] choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+     0.37%  libc.so.6             [.] 0x00000000000ab244
+     0.37%  libflint.so.18.0.1    [.] _flint_mpz_addmul_large
+     0.36%  libgmp.so.10.5.0      [.] __gmpn_divrem_2
+     0.35%  libc.so.6             [.] 0x00000000000ab2a2
+     0.35%  libflint.so.18.0.1    [.] fmpz_set
+     0.35%  libgmp.so.10.5.0      [.] __gmpn_addmul_1
+     0.33%  libc.so.6             [.] 0x00000000000ab2bc
+     0.32%  libflint.so.18.0.1    [.] fmpz_mul
+     0.32%  libflint.so.18.0.1    [.] fmpz_poly_clear
+     0.31%  libgmp.so.10.5.0      [.] __gmpn_sbpi1_div_qr
+     0.31%  libflint.so.18.0.1    [.] acb_mul
+     0.30%  libflint.so.18.0.1    [.] mag_add
+#
+# (Cannot load tips.txt file, please install perf!)
+#
