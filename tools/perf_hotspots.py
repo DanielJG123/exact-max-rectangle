@@ -6,18 +6,25 @@ and writes, into OUT:
 
   case.txt               the single-case ring file that was timed
   benchmark-output.txt   the benchmark's own row (time, area, type) and perf's summary
-  perf-self.txt          perf report --no-children (self samples per symbol)
-  perf-children.txt      perf report --children (inclusive samples per symbol)
-  perf-dso.txt           samples per shared object (solver vs GMP / FLINT / MPFR / libc)
+  perf-self.txt          perf report --no-children (self share per symbol)
+  perf-children.txt      perf report --children (inclusive share per symbol)
+  perf-dso.txt           share per shared object (solver vs GMP / FLINT / MPFR / libc)
   hotspots.md            the tables below, the exact commands, and the run's identity
   run.json               identity fields (workload_name, solver_rev, hashes) so the bundle can
                          be archived with tools/profile_archive.py (#116)
 
-perf.data stays in OUT for the workflow artifact; it is not meant to be committed.
+The perf-*.txt reports are perf's own output, unmodified: rendering filters them in memory
+(inclusive rows below 1% are not tabled) and writes only hotspots.md. perf.data stays in OUT
+for the workflow artifact; it is not committed.
+
+perf's percentages are shares of the sampled event's periods. With the default event
+(cycles) and -F, each sample carries the cycles since the previous one, so a share is an
+estimated share of CPU cycles, and share x "Event count (approx.)" estimates the cycles
+themselves. Samples are not equally weighted, so the sample count gives no binomial error bar.
 
     python3 tools/perf_hotspots.py build/choi_benchmark build/general-stress/general_manifest.json \\
         --case g2-convex-n128-s0 --threads 1 --out build/perf-convex128 --solver-rev "$(git rev-parse HEAD)"
-    python3 tools/perf_hotspots.py --render-only build/perf-convex128   # re-render hotspots.md
+    python3 tools/perf_hotspots.py --render-only build/perf-convex128   # re-render hotspots.md only
 """
 from __future__ import annotations
 
@@ -60,24 +67,22 @@ def run(cmd: list[str], out: pathlib.Path | None = None) -> str:
     return res.stdout
 
 
-def tidy(path: pathlib.Path, min_pct: float = 0.0, width: int = 500) -> None:
-    """Keep a report committable: comment headers and percentage rows only (no call-graph
-    trees), rows below min_pct dropped, trailing padding stripped, lines capped at width."""
+# Inclusive rows pile up below 1% (every caller of a hot function), so tables stop there.
+CHILDREN_MIN_PCT = 1.0
+
+
+def read_report(path: pathlib.Path, min_pct: float = 0.0) -> str:
+    """A report's comment headers and percentage rows at or above min_pct, in memory. The
+    file itself is never changed, so a re-render always starts from perf's full output."""
     out = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if line.startswith("#"):
-            out.append(line[:160].rstrip())
+            out.append(line.rstrip())
             continue
         m = re.match(r"^\s+(\d+\.\d+)%", line)
         if m and float(m.group(1)) >= min_pct:
-            out.append(line.rstrip()[:width])
-    path.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
-
-
-def tidy_reports(out: pathlib.Path) -> None:
-    tidy(out / "perf-self.txt")
-    tidy(out / "perf-children.txt", min_pct=1.0)  # inclusive rows pile up below 1%
-    tidy(out / "perf-dso.txt")
+            out.append(line.rstrip())
+    return "\n".join(out) + "\n"
 
 
 def parse_rows(text: str) -> list[dict]:
@@ -148,10 +153,11 @@ def benchmark_row(out: pathlib.Path) -> dict:
 
 def render(out: pathlib.Path, top: int) -> str:
     meta = json.loads((out / "run.json").read_text(encoding="utf-8"))
-    self_txt = (out / "perf-self.txt").read_text(encoding="utf-8", errors="replace")
-    child_txt = (out / "perf-children.txt").read_text(encoding="utf-8", errors="replace")
-    dso_txt = (out / "perf-dso.txt").read_text(encoding="utf-8", errors="replace")
+    self_txt = read_report(out / "perf-self.txt")
+    child_txt = read_report(out / "perf-children.txt", CHILDREN_MIN_PCT)
+    dso_txt = read_report(out / "perf-dso.txt")
     samples = re.search(r"# Samples: (\S+) of event '([^']+)'", self_txt)
+    events = re.search(r"# Event count \(approx\.\): (\d+)", self_txt)
     self_rows = parse_rows(self_txt)
     child_rows = [r for r in parse_rows(child_txt) if r["self_pct"] is not None]
     solver_rows = [r for r in child_rows if r["dso"] == SOLVER_DSO and r["symbol"] not in ENTRY_POINTS]
@@ -166,25 +172,30 @@ def render(out: pathlib.Path, top: int) -> str:
         md += [f"- `largest()` time reported by the benchmark under perf: **{bench['seconds']:.2f} s** "
                f"(area {float(bench['area']):.6f}, type {bench['type']}); wall time of the whole process "
                f"under perf {meta['wall_s_under_perf']:.1f} s"]
+    event = samples.group(2) if samples else "the sampled event"
     md += [f"- {meta['perf_version']}, `-F {meta['freq_hz']} --call-graph {meta['call_graph']}`"
-           + (f"; {samples.group(1)} samples of `{samples.group(2)}`" if samples else ""),
+           + (f"; {samples.group(1)} samples of `{event}`" if samples else "")
+           + (f", event count (approx.) {int(events.group(1)):,}" if events else ""),
            f"- Record: `{meta['record_command']}`",
            "- Report: `perf report --stdio --no-children --sort dso,symbol` (self) and "
            "`perf report --stdio --children --sort dso,symbol -g none` (inclusive), `--percent-limit 0.3`",
-           f"- Case file SHA-256 `{meta['case_sha256']}`; binary SHA-256 `{meta['binary_sha256']}`", ""]
-    md += ["## Samples per object", "", "| Share | Object |", "| ---: | --- |"]
+           f"- Case file SHA-256 `{meta['case_sha256']}`; binary SHA-256 `{meta['binary_sha256']}`",
+           f"- Percentages are perf's overhead: shares of the sampled `{event}` periods, i.e. estimated "
+           "shares of CPU cycles, not of sample counts. Share × event count estimates the cycles.", ""]
+    md += ["## Estimated CPU-cycle share per object", "", "| Share | Object |", "| ---: | --- |"]
     md += [f"| {p:.2f}% | `{d}` |" for p, d in dso_rows[:10]]
-    md += ["", f"## Solver functions by inclusive samples (top {top})", "",
-           "Time spent in the function and everything it calls, including GMP/FLINT. Entry points "
-           "(`main`, `_start`) are omitted.", "", table(solver_rows, top, True), ""]
-    md += [f"## Library functions by inclusive samples (top {min(top, 15)})", "",
-           "The GMP / FLINT / libc entry points the solver spends its time in.", "",
+    md += ["", f"## Solver functions by inclusive cycle share (top {top})", "",
+           "Cycles in the function and everything it calls, including GMP/FLINT. Entry points "
+           f"(`main`, `_start`) are omitted; rows below {CHILDREN_MIN_PCT:g}% are not listed.", "",
+           table(solver_rows, top, True), ""]
+    md += [f"## Library functions by inclusive cycle share (top {min(top, 15)})", "",
+           "The GMP / FLINT / libc entry points the solver spends its cycles in.", "",
            table(library_rows, min(top, 15), True), ""]
-    md += [f"## All functions by self samples (top {top})", "",
-           "Where the samples land. Almost all of it is arbitrary-precision arithmetic and allocation "
+    md += [f"## All functions by self cycle share (top {top})", "",
+           "Where the cycles land. Almost all of it is arbitrary-precision arithmetic and allocation "
            "called from the solver functions above.", "", table(self_rows, top, False), ""]
     text = "\n".join(md)
-    (out / "hotspots.md").write_text(text, encoding="utf-8")
+    (out / "hotspots.md").write_text(text, encoding="utf-8", newline="\n")
     return text
 
 
@@ -205,7 +216,6 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.render_only:
-        tidy_reports(pathlib.Path(args.render_only))
         print(render(pathlib.Path(args.render_only), args.top))
         return 0
     if not (args.binary and args.input and args.case and args.out):
@@ -259,7 +269,6 @@ def main(argv: list[str] | None = None) -> int:
         "record_command": shlex.join(["perf"] + record_cmd[1:]).replace(str(out), "<out>").replace(str(binary.parent), "<build>"),
     }
     (out / "run.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    tidy_reports(out)
     text = render(out, args.top)
     print("\n".join(text.splitlines()[:20]))
     print(f"wrote {out}/hotspots.md")

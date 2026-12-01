@@ -3,8 +3,12 @@ name: Perf hot spots
 # Function-level sampling profile of the slowest cases with Linux perf (issue #121).
 # Manual only: each job builds choi_benchmark at one solver revision in Release with frame
 # pointers, runs one case at one thread under `perf record`, and uploads perf.data plus the
-# text reports and hotspots.md (tools/perf_hotspots.py). Commit the text reports of a run you
-# cite under spec/profile/runs/ (python3 tools/profile_archive.py archive <run-id>, #116).
+# text reports and hotspots.md (tools/perf_hotspots.py). The plan job resolves each solver ref
+# to a commit and profiles each commit once, so refs naming the same commit (v0.1.0 and
+# 3aed523) cannot schedule two jobs that upload to one artifact name. Commit the text reports
+# of a run you cite (#116): `python3 tools/profile_archive.py archive <run-id>` writes every
+# artifact's reports to spec/profile/runs/<solver-short>/perf-<case>-t<threads>-run<id>/,
+# leaving perf.data in the artifact.
 on:
   workflow_dispatch:
     inputs:
@@ -24,22 +28,47 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      refs: ${{ steps.p.outputs.refs }}
+      solvers: ${{ steps.p.outputs.solvers }}
     steps:
-      - id: p
+      - name: Resolve solver refs to commits, once each
+        id: p
         env:
+          GH_TOKEN: ${{ github.token }}
           REFS: ${{ inputs.solver_refs || '3aed5238628063a8dfb73d2dc490761b0ec39c7a main' }}
-        run: echo "refs=$(printf '%s\n' $REFS | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+        run: |
+          declare -A label
+          order=()
+          for r in $REFS; do
+            if ! [[ "$r" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::solver ref '$r' has characters outside [A-Za-z0-9._/-]"; exit 1
+            fi
+            sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${r}" --jq .sha)" || {
+              echo "::error::cannot resolve solver ref '$r'"; exit 1; }
+            if [ -n "${label[$sha]+set}" ]; then
+              echo "::notice::'$r' is ${sha:0:7}, already listed as ${label[$sha]}; profiling it once"
+              label[$sha]="${label[$sha]}, $r"
+            else
+              order+=("$sha")
+              label[$sha]="$r"
+            fi
+          done
+          [ "${#order[@]}" -gt 0 ] || { echo "::error::no solver refs given"; exit 1; }
+          solvers="$(for sha in "${order[@]}"; do
+            jq -cn --arg sha "$sha" --arg label "${label[$sha]} (${sha:0:7})" '{sha: $sha, short: $sha[0:7], label: $label}'
+          done | jq -cs .)"
+          echo "solvers=$solvers" >> "$GITHUB_OUTPUT"
+          echo "$solvers" | jq .
 
   perf:
-    name: perf ${{ matrix.case }} @ ${{ matrix.ref }}
+    name: perf ${{ matrix.case }} @ ${{ matrix.solver.label }}
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        ref: ${{ fromJSON(needs.plan.outputs.refs) }}
+        # Distinct commits (plan job) x cases: every job has its own artifact name.
+        solver: ${{ fromJSON(needs.plan.outputs.solvers) }}
         case: [star-n32-s1, g2-convex-n128-s0]
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +77,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.ref }}
+          ref: ${{ matrix.solver.sha }}
           path: solver
           persist-credentials: false
       - name: Install build dependencies and perf
@@ -95,6 +124,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: perf-${{ matrix.case }}-${{ env.SOLVER_SHORT || 'unknown' }}-t${{ inputs.threads || '1' }}-run${{ github.run_id }}
+          name: perf-${{ matrix.case }}-${{ matrix.solver.short }}-t${{ inputs.threads || '1' }}-run${{ github.run_id }}
           path: perf-out/
           if-no-files-found: warn

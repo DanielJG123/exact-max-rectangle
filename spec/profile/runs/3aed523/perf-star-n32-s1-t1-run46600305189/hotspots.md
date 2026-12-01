@@ -2,12 +2,13 @@
 
 - Solver `3aed5238628063a8dfb73d2dc490761b0ec39c7a`; build: Release -O3 -fno-omit-frame-pointer, g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, libflint-dev=3.0.1-3.1build1 libgmp-dev=2:6.3.0+dfsg-2ubuntu6.1 libmpfr-dev=4.2.1-1build1.1 , ubuntu24 20261122.23.1, 4 vCPU
 - `largest()` time reported by the benchmark under perf: **53.45 s** (area 0.546166, type B1); wall time of the whole process under perf 55.3 s
-- perf version 7.0.14, `-F 999 --call-graph fp`; 53K samples of `cpu/cycles/P`
+- perf version 7.0.14, `-F 999 --call-graph fp`; 53K samples of `cpu/cycles/P`, event count (approx.) 201,174,935,065
 - Record: `perf record -F 999 --call-graph fp -o <out>/perf.data -- <build>/choi_benchmark <out>/case.txt 1 1`
 - Report: `perf report --stdio --no-children --sort dso,symbol` (self) and `perf report --stdio --children --sort dso,symbol -g none` (inclusive), `--percent-limit 0.3`
 - Case file SHA-256 `995433781adb17bb9d1aacf940e1aa77094269581ef05ff6a52f99590961ecaf`; binary SHA-256 `4f45437e4ff30ae712ab51b5564788ddd24b8e54feef5285b74c18a8ad3d1e47`
+- Percentages are perf's overhead: shares of the sampled `cpu/cycles/P` periods, i.e. estimated shares of CPU cycles, not of sample counts. Share × event count estimates the cycles.
 
-## Samples per object
+## Estimated CPU-cycle share per object
 
 | Share | Object |
 | ---: | --- |
@@ -22,9 +23,9 @@
 | 0.01% | `libm.so.6` |
 | 0.00% | `[ena]` |
 
-## Solver functions by inclusive samples (top 25)
+## Solver functions by inclusive cycle share (top 30)
 
-Time spent in the function and everything it calls, including GMP/FLINT. Entry points (`main`, `_start`) are omitted.
+Cycles in the function and everything it calls, including GMP/FLINT. Entry points (`main`, `_start`) are omitted; rows below 1% are not listed.
 
 | # | Inclusive | Self | Object | Function |
 | ---: | ---: | ---: | --- | --- |
@@ -53,10 +54,15 @@ Time spent in the function and everything it calls, including GMP/FLINT. Entry p
 | 23 | 5.38% | 0.01% | `choi_benchmark` | `choi::b_detail::x_on_edge_at()` |
 | 24 | 5.24% | 0.31% | `choi_benchmark` | `std::vector<...>::vector()` |
 | 25 | 5.12% | 0.00% | `choi_benchmark` | `choi::TypeF::run()` |
+| 26 | 4.74% | 0.02% | `choi_benchmark` | `choi::Charts::y_on() const` |
+| 27 | 4.68% | 0.01% | `choi_benchmark` | `choi::Charts::mid()` |
+| 28 | 4.43% | 0.40% | `choi_benchmark` | `std::vector<...>::~vector()` |
+| 29 | 4.43% | 0.00% | `choi_benchmark` | `choi::FamilyEngine::Sweep::apply()` |
+| 30 | 4.15% | 0.00% | `choi_benchmark` | `choi::TypeF::evaluate() const` |
 
-## Library functions by inclusive samples (top 15)
+## Library functions by inclusive cycle share (top 15)
 
-The GMP / FLINT / libc entry points the solver spends its time in.
+The GMP / FLINT / libc entry points the solver spends its cycles in.
 
 | # | Inclusive | Self | Object | Function |
 | ---: | ---: | ---: | --- | --- |
@@ -76,9 +82,9 @@ The GMP / FLINT / libc entry points the solver spends its time in.
 | 14 | 4.46% | 0.04% | `libflint.so.18.0.1` | `_fmpq_poly_gcd` |
 | 15 | 4.23% | 4.21% | `libgmp.so.10.5.0` | `__gmpn_hgcd2` |
 
-## All functions by self samples (top 25)
+## All functions by self cycle share (top 30)
 
-Where the samples land. Almost all of it is arbitrary-precision arithmetic and allocation called from the solver functions above.
+Where the cycles land. Almost all of it is arbitrary-precision arithmetic and allocation called from the solver functions above.
 
 | # | Self | Object | Function |
 | ---: | ---: | --- | --- |
@@ -107,3 +113,8 @@ Where the samples land. Almost all of it is arbitrary-precision arithmetic and a
 | 23 | 1.06% | `libgmp.so.10.5.0` | `__gmpn_mul_basecase` |
 | 24 | 1.01% | `libgmp.so.10.5.0` | `__gmpn_gcd_22` |
 | 25 | 0.99% | `libgmp.so.10.5.0` | `__gmpz_realloc` |
+| 26 | 0.98% | `libgmp.so.10.5.0` | `__gmpz_divexact_gcd` |
+| 27 | 0.93% | `libgmp.so.10.5.0` | `__gmpz_set` |
+| 28 | 0.90% | `libgmp.so.10.5.0` | `__gmpn_rshift` |
+| 29 | 0.89% | `libc.so.6` | `realloc` |
+| 30 | 0.83% | `libgmp.so.10.5.0` | `__gmpq_clear` |

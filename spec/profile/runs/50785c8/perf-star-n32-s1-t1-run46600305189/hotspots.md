@@ -2,12 +2,13 @@
 
 - Solver `50785c8a2d8bc31be837b6b57bb688ecbe6e48d0`; build: Release -O3 -fno-omit-frame-pointer, g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, libflint-dev=3.0.1-3.1build1 libgmp-dev=2:6.3.0+dfsg-2ubuntu6.1 libmpfr-dev=4.2.1-1build1.1 , ubuntu24 20261122.23.1, 4 vCPU
 - `largest()` time reported by the benchmark under perf: **16.20 s** (area 0.546166, type B1); wall time of the whole process under perf 17.6 s
-- perf version 7.0.14, `-F 999 --call-graph fp`; 16K samples of `cpu/cycles/P`
+- perf version 7.0.14, `-F 999 --call-graph fp`; 16K samples of `cpu/cycles/P`, event count (approx.) 60,765,801,604
 - Record: `perf record -F 999 --call-graph fp -o <out>/perf.data -- <build>/choi_benchmark <out>/case.txt 1 1`
 - Report: `perf report --stdio --no-children --sort dso,symbol` (self) and `perf report --stdio --children --sort dso,symbol -g none` (inclusive), `--percent-limit 0.3`
 - Case file SHA-256 `995433781adb17bb9d1aacf940e1aa77094269581ef05ff6a52f99590961ecaf`; binary SHA-256 `b9da0b3abc4b823d3037f4df9f118c478832ab42e883c6d241d9a58d963768de`
+- Percentages are perf's overhead: shares of the sampled `cpu/cycles/P` periods, i.e. estimated shares of CPU cycles, not of sample counts. Share × event count estimates the cycles.
 
-## Samples per object
+## Estimated CPU-cycle share per object
 
 | Share | Object |
 | ---: | --- |
@@ -21,9 +22,9 @@
 | 0.05% | `libmpfr.so.6.2.1` |
 | 0.04% | `libm.so.6` |
 
-## Solver functions by inclusive samples (top 25)
+## Solver functions by inclusive cycle share (top 30)
 
-Time spent in the function and everything it calls, including GMP/FLINT. Entry points (`main`, `_start`) are omitted.
+Cycles in the function and everything it calls, including GMP/FLINT. Entry points (`main`, `_start`) are omitted; rows below 1% are not listed.
 
 | # | Inclusive | Self | Object | Function |
 | ---: | ---: | ---: | --- | --- |
@@ -52,10 +53,15 @@ Time spent in the function and everything it calls, including GMP/FLINT. Entry p
 | 23 | 7.61% | 0.00% | `choi_benchmark` | `void choi::parallel_for<...>()` |
 | 24 | 7.55% | 0.01% | `choi_benchmark` | `choi::EventMap::build_L()::{lambda()#1}::operator()() const` |
 | 25 | 7.36% | 0.00% | `choi_benchmark` | `choi::TypeB3::build_chart() const` |
+| 26 | 6.96% | 0.01% | `choi_benchmark` | `choi::operator/()` |
+| 27 | 5.11% | 0.02% | `choi_benchmark` | `choi::b_detail::sign_before()` |
+| 28 | 5.06% | 0.04% | `choi_benchmark` | `choi::operator*()` |
+| 29 | 4.76% | 0.00% | `choi_benchmark` | `choi::MaintainedStaircase::replace()` |
+| 30 | 4.53% | 0.07% | `choi_benchmark` | `choi::operator+()` |
 
-## Library functions by inclusive samples (top 15)
+## Library functions by inclusive cycle share (top 15)
 
-The GMP / FLINT / libc entry points the solver spends its time in.
+The GMP / FLINT / libc entry points the solver spends its cycles in.
 
 | # | Inclusive | Self | Object | Function |
 | ---: | ---: | ---: | --- | --- |
@@ -75,9 +81,9 @@ The GMP / FLINT / libc entry points the solver spends its time in.
 | 14 | 5.03% | 1.86% | `libc.so.6` | `cfree` |
 | 15 | 5.01% | 4.98% | `libgmp.so.10.5.0` | `__gmpn_gcd_11` |
 
-## All functions by self samples (top 25)
+## All functions by self cycle share (top 30)
 
-Where the samples land. Almost all of it is arbitrary-precision arithmetic and allocation called from the solver functions above.
+Where the cycles land. Almost all of it is arbitrary-precision arithmetic and allocation called from the solver functions above.
 
 | # | Self | Object | Function |
 | ---: | ---: | --- | --- |
@@ -106,3 +112,8 @@ Where the samples land. Almost all of it is arbitrary-precision arithmetic and a
 | 23 | 0.83% | `libflint.so.18.0.1` | `arf_mul_rnd_down` |
 | 24 | 0.83% | `libgmp.so.10.5.0` | `__gmpz_add` |
 | 25 | 0.82% | `libgmp.so.10.5.0` | `__gmpn_divexact_1` |
+| 26 | 0.81% | `libflint.so.18.0.1` | `arf_complex_mul` |
+| 27 | 0.80% | `libflint.so.18.0.1` | `_fmpz_new_mpz` |
+| 28 | 0.68% | `libgmp.so.10.5.0` | `__gmpz_set` |
+| 29 | 0.67% | `libflint.so.18.0.1` | `_arf_set_round_uiui` |
+| 30 | 0.64% | `libgmp.so.10.5.0` | `__gmp_default_allocate` |

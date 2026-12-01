@@ -43,6 +43,13 @@ RUNS_DIR = pathlib.Path("spec/profile/runs")
 ALLOWLIST = pathlib.Path("spec/profile/unarchived_runs.txt")
 TEXT_SUFFIXES = {".json", ".jsonl", ".md", ".txt", ".log", ".csv"}
 EXPECTED_FILES = ("run.json", "repeats.jsonl", "summary.csv", "report.md")
+# Evidence by run.json "kind": perf_hotspots.py (#121) writes perf reports, not repeats.
+EVIDENCE_BY_KIND = {
+    "perf-hotspots": ("run.json", "perf-self.txt", "perf-children.txt", "perf-dso.txt", "hotspots.md"),
+}
+# Raw recordings stay in the Actions artifact: perf.data is binary, 3-25 MB, and readable
+# only with the exact binary that was profiled.
+EXCLUDED_FILES = {"perf.data", "perf.data.old"}
 
 # A GitHub Actions run ID cited in prose: a 10-12 digit number on a line that mentions a run,
 # or any actions/runs/<id> URL. Hex digests are excluded by the surrounding-character guards.
@@ -125,8 +132,16 @@ def bundle_dest(root: pathlib.Path, solver: str, name: str) -> pathlib.Path:
     return dest
 
 
+def evidence_files(d: pathlib.Path) -> tuple[str, ...]:
+    try:
+        kind = json.loads((d / "run.json").read_text(encoding="utf-8")).get("kind")
+    except (OSError, ValueError, AttributeError):
+        kind = None
+    return EVIDENCE_BY_KIND.get(kind, EXPECTED_FILES)
+
+
 def missing_evidence(d: pathlib.Path) -> list[str]:
-    return [f for f in EXPECTED_FILES if not (d / f).is_file()]
+    return [f for f in evidence_files(d) if not (d / f).is_file()]
 
 
 def load_run_json(src: pathlib.Path) -> dict:
@@ -139,7 +154,7 @@ def load_run_json(src: pathlib.Path) -> dict:
 def copy_bundle(src: pathlib.Path, dest: pathlib.Path, redact: bool) -> list[str]:
     copied = []
     for f in sorted(src.rglob("*")):
-        if not f.is_file():
+        if not f.is_file() or f.name in EXCLUDED_FILES:
             continue
         rel = f.relative_to(src)
         out = dest / rel
@@ -152,13 +167,40 @@ def copy_bundle(src: pathlib.Path, dest: pathlib.Path, redact: bool) -> list[str
     return copied
 
 
-def find_bundle(download_dir: pathlib.Path, run_id: str) -> tuple[pathlib.Path | None, pathlib.Path | None]:
-    """Return (bundle tarball, raw directory) from a `gh run download` tree."""
+def find_bundle(download_dir: pathlib.Path, run_id: str) -> tuple[pathlib.Path | None, list[pathlib.Path]]:
+    """Return (bundle tarball, raw output directories) from a `gh run download` tree.
+
+    A profile.yml run since #116 has one packed bundle and an older one a single raw
+    directory; a matrix run (perf-hotspots.yml, #121) has one raw directory per artifact.
+    """
     tarballs = sorted(download_dir.rglob(f"profile-*-run{run_id}.tar.gz"))
     if len(tarballs) > 1:
         raise SystemExit(f"error: several bundles for run {run_id}: {[t.name for t in tarballs]}")
     raw = sorted(p.parent for p in download_dir.rglob("run.json"))
-    return (tarballs[0] if tarballs else None), (raw[0] if len(raw) == 1 else None)
+    return (tarballs[0] if tarballs else None), raw
+
+
+def archive_raw_dirs(raw: list[pathlib.Path], root: pathlib.Path, run_id: str, redact: bool, force: bool) -> list[pathlib.Path]:
+    """Archive each raw output directory of a run, after checking all of them first, so a
+    problem with one artifact leaves nothing half-archived."""
+    plan = []
+    for src in raw:
+        meta = load_run_json(src)
+        name = f"{meta.get('workload_name') or 'profile'}-run{run_id}"
+        solver = str(meta.get("solver_rev") or "")
+        if not re.fullmatch(r"[0-9a-f]{7,40}", solver):
+            raise SystemExit(f"error: {src}/run.json solver_rev {solver!r} is not a commit SHA")
+        missing = missing_evidence(src)
+        if missing:
+            raise SystemExit(f"error: {src} lacks {', '.join(missing)}; an incomplete run is not archived")
+        dest = bundle_dest(root, solver, name)
+        if dest.exists() and not force:
+            raise SystemExit(f"error: {dest.relative_to(root)} already exists (use --force to replace it)")
+        plan.append((src, name, dest))
+    dests = [d for _, _, d in plan]
+    if len(set(dests)) != len(dests):
+        raise SystemExit(f"error: two artifacts of run {run_id} map to the same directory: {sorted(map(str, dests))}")
+    return [archive_dir(src, root, name, None, redact, force) for src, name, _ in plan]
 
 
 def archive_dir(src: pathlib.Path, root: pathlib.Path, name: str, bundle: tuple[str, str] | None,
@@ -204,18 +246,18 @@ def cmd_archive(args: argparse.Namespace) -> int:
             cmd += ["--repo", args.repo]
         subprocess.run(cmd, check=True)
         tarball, raw = find_bundle(tmpd / "dl", args.run_id)
-        bundle = None
         if tarball is not None:
             bundle = (verify_sha256(tarball), tarball.name)
             src = safe_extract(tarball, tmpd / "x")
             print(f"verified {tarball.name} ({bundle[0]})")
-        elif raw is not None:
-            print(f"run {args.run_id} has no packed bundle (made before #116); archiving its raw artifact")
-            src = raw
+            workload = str(load_run_json(src).get("workload_name") or "profile")
+            archive_dir(src, root, f"{workload}-run{args.run_id}", bundle, redact, args.force)
+        elif raw:
+            print(f"run {args.run_id} has no packed bundle; archiving its {len(raw)} raw output "
+                  f"director{'y' if len(raw) == 1 else 'ies'} (without {', '.join(sorted(EXCLUDED_FILES))})")
+            archive_raw_dirs(raw, root, args.run_id, redact, args.force)
         else:
-            raise SystemExit(f"error: run {args.run_id} has no profile_runner.py output among its artifacts")
-        workload = str(load_run_json(src).get("workload_name") or "profile")
-        archive_dir(src, root, f"{workload}-run{args.run_id}", bundle, redact, args.force)
+            raise SystemExit(f"error: run {args.run_id} has no run.json output among its artifacts")
     return 0
 
 

@@ -6,20 +6,361 @@
 # Samples: 62K of event 'cpu/cycles/P'
 # Event count (approx.): 231837706763
 #
-# Overhead  Shared Object
+# Overhead  Shared Object       
 # ........  ....................
 #
-    40.90%  libgmp.so.10.5.0
-    36.06%  libflint.so.18.0.1
-    17.75%  libc.so.6
-     3.60%  choi_benchmark
+    40.90%  libgmp.so.10.5.0    
+            |          
+            |--6.76%--__gmpn_hgcd2
+            |          |          
+            |           --6.73%--__gmpn_gcd
+            |                     __gmpz_gcd
+            |                     |          
+            |                     |--4.05%--fmpz_gcd3
+            |                     |          |          
+            |                     |           --3.60%--_fmpz_vec_content_chained
+            |                     |                     |          
+            |                     |                     |--1.90%--_fmpq_poly_scalar_div_fmpz
+            |                     |                     |          |          
+            |                     |                     |           --1.86%--_fmpq_poly_rem
+            |                     |                     |                     fmpq_poly_rem
+            |                     |                     |                     fmpq_poly_rem
+            |                     |                     |                     |          
+            |                     |                     |                      --1.60%--choi::FieldValue::polynomial(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+            |                     |                     |                                |          
+            |                     |                     |                                 --0.94%--choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |                     |                     |                                           |          
+            |                     |                     |                                            --0.71%--choi::TypeF::evaluate(choi::FDS const&, choi::SweepStats*, choi::RealRoot const*, std::array<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, 4ul> const*, std::optional<bool>) const
+            |                     |                     |                                                      choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                     |                     |                                                      choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                     |                     |                                                      main
+            |                     |                     |                                                      0x7f02a982a1ca
+            |                     |                     |                                                      __libc_start_main
+            |                     |                     |                                                      _start
+            |                     |                     |          
+            |                     |                     |--0.73%--_fmpq_poly_mul
+            |                     |                     |          fmpq_poly_mul
+            |                     |                     |          |          
+            |                     |                     |           --0.65%--choi::operator*(choi::FieldValue const&, choi::FieldValue const&)
+            |                     |                     |                     choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+            |                     |                     |                     choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |                     |                     |          
+            |                     |                      --0.65%--_fmpq_poly_canonicalise
+            |                     |                                |          
+            |                     |                                 --0.64%--_fmpq_poly_xgcd
+            |                     |                                           fmpq_poly_xgcd
+            |                     |                                           choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+            |                     |                                           choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |                     |          
+            |                      --2.42%--fmpz_gcd
+            |                                |          
+            |                                |--0.69%--_fmpz_poly_content
+            |                                |          
+            |                                |--0.64%--_fmpq_canonicalise
+            |                                |          
+            |                                 --0.55%--_fmpq_poly_canonicalise
+            |                                           _fmpq_poly_xgcd
+            |                                           fmpq_poly_xgcd
+            |                                           choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+            |                                           choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |          
+            |--3.56%--__gmpz_cmp
+            |          |          
+            |           --3.50%--choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          
+            |                      --3.31%--choi::TypeF::fast_nonneg_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                                choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#3}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                                choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                                void choi::parallel_for<choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}>(unsigned long, int, choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}&&)
+            |                                choi::TypeF::generate(int)
+            |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                main
+            |                                0x7f02a982a1ca
+            |                                __libc_start_main
+            |                                _start
+            |          
+            |--2.34%--__gmpn_mul_basecase
+            |          
+            |--2.00%--__gmpn_copyi
+            |          |          
+            |           --0.71%--fmpz_poly_set
+            |                     |          
+            |                      --0.60%--qqbar_set
+            |          
+            |--1.78%--__gmpn_mul_1
+            |          |          
+            |           --0.74%--__gmpn_gcd
+            |                     __gmpz_gcd
+            |                     |          
+            |                      --0.51%--fmpz_gcd3
+            |          
+            |--1.63%--__gmpn_mod_1_1p
+            |          
+            |--1.54%--__gmpz_gcd
+            |          
+            |--1.18%--__gmpn_invert_limb
+            |          
+            |--1.16%--__gmpz_mul
+            |          
+            |--1.05%--__gmpn_divrem_1
+            |          
+            |--1.05%--__gmpn_gcd_11
+            |          |          
+            |           --0.90%--__gmpz_gcd
+            |                     |          
+            |                      --0.63%--fmpz_gcd
+            |          
+            |--0.96%--__gmpn_gcd
+            |          |          
+            |           --0.88%--__gmpz_gcd
+            |          
+            |--0.89%--__gmpz_set
+            |          
+            |--0.80%--__gmpn_divexact_1
+            |          |          
+            |           --0.63%--__gmpz_divexact
+            |          
+            |--0.75%--__gmpn_submul_1
+            |          |          
+            |           --0.56%--__gmpn_gcd
+            |                     __gmpz_gcd
+            |          
+            |--0.71%--__gmpn_modexact_1_odd
+            |          |          
+            |           --0.61%--__gmpz_gcd
+            |          
+            |--0.67%--__gmpn_gcd_22
+            |          __gmpz_gcd
+            |          |          
+            |           --0.54%--fmpz_gcd
+            |          
+            |--0.66%--__gmpn_addmul_1
+            |          
+            |--0.66%--__gmpz_init_set
+            |          
+            |--0.65%--__gmpn_sub_n
+            |          
+            |--0.64%--__gmpn_rshift
+            |          
+            |--0.57%--__gmp_default_allocate
+            |          
+             --0.52%--__gmpn_lshift
+
+    36.06%  libflint.so.18.0.1  
+            |          
+            |--4.17%--_arf_set_round_mpn
+            |          |          
+            |          |--1.97%--_arf_add_mpn
+            |          |          |          
+            |          |          |--0.72%--arf_sub
+            |          |          |          
+            |          |           --0.56%--arf_complex_mul
+            |          |          
+            |          |--0.67%--arf_mul_rnd_down
+            |          |          
+            |           --0.56%--arf_div
+            |          
+            |--3.69%--_arf_add_mpn
+            |          |          
+            |          |--1.39%--arf_sub
+            |          |          |          
+            |          |           --0.96%--_acb_poly_refine_roots_durand_kerner
+            |          |                     _acb_poly_find_roots
+            |          |                     0x7f02aa6dfb3f
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |                     |          
+            |          |                      --0.92%--choi::TypeF::fast_nonneg_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |                                choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#3}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |                                choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |                                void choi::parallel_for<choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}>(unsigned long, int, choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}&&)
+            |          |                                choi::TypeF::generate(int)
+            |          |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |                                main
+            |          |                                0x7f02a982a1ca
+            |          |                                __libc_start_main
+            |          |                                _start
+            |          |          
+            |          |--1.14%--arf_add
+            |          |          |          
+            |          |           --0.61%--_acb_poly_evaluate_mid
+            |          |                     _acb_poly_refine_roots_durand_kerner
+            |          |                     _acb_poly_find_roots
+            |          |                     0x7f02aa6dfb3f
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |                     |          
+            |          |                      --0.59%--choi::TypeF::fast_nonneg_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |                                choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#3}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |                                choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |                                void choi::parallel_for<choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}>(unsigned long, int, choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}&&)
+            |          |                                choi::TypeF::generate(int)
+            |          |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |                                main
+            |          |                                0x7f02a982a1ca
+            |          |                                __libc_start_main
+            |          |                                _start
+            |          |          
+            |           --0.78%--arf_complex_mul
+            |          
+            |--3.31%--n_gcdinv
+            |          |          
+            |          |--1.99%--_nmod_poly_xgcd_euclidean
+            |          |          _nmod_poly_xgcd
+            |          |          |          
+            |          |           --1.98%--_fmpz_poly_xgcd_modular
+            |          |                     _fmpq_poly_xgcd
+            |          |                     fmpq_poly_xgcd
+            |          |                     choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+            |          |                     choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |          |                     |          
+            |          |                     |--1.06%--choi::TypeF::evaluate(choi::FDS const&, choi::SweepStats*, choi::RealRoot const*, std::array<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, 4ul> const*, std::optional<bool>) const
+            |          |                     |          choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |                     |          choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |                     |          main
+            |          |                     |          0x7f02a982a1ca
+            |          |                     |          __libc_start_main
+            |          |                     |          _start
+            |          |                     |          
+            |          |                      --0.52%--choi::TypeF::evaluate(choi::FDS const&, choi::SweepStats*, choi::RealRoot const*, std::array<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, 4ul> const*, std::optional<bool>) const::{lambda(choi::RealRoot const&)#1}::operator()(choi::RealRoot const&) const
+            |          |                                choi::TypeF::evaluate(choi::FDS const&, choi::SweepStats*, choi::RealRoot const*, std::array<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, 4ul> const*, std::optional<bool>) const
+            |          |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |                                main
+            |          |                                0x7f02a982a1ca
+            |          |                                __libc_start_main
+            |          |                                _start
+            |          |          
+            |           --0.81%--_fmpz_poly_xgcd_modular
+            |                     _fmpq_poly_xgcd
+            |                     fmpq_poly_xgcd
+            |                     choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+            |                     choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |          
+            |--2.21%--_fmpz_clear_mpz
+            |          |          
+            |           --1.06%--fmpz_poly_clear
+            |                     |          
+            |                      --0.89%--qqbar_clear
+            |          
+            |--1.60%--arf_mul_rnd_down
+            |          |          
+            |           --1.00%--arf_complex_mul_fallback
+            |                     |          
+            |                      --0.51%--_acb_poly_evaluate_mid
+            |                                _acb_poly_refine_roots_durand_kerner
+            |                                _acb_poly_find_roots
+            |                                0x7f02aa6dfb3f
+            |                                qqbar_roots_fmpz_poly
+            |                                qqbar_roots_fmpz_poly
+            |                                choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--1.13%--arf_complex_mul
+            |          |          
+            |           --0.55%--_acb_poly_evaluate_mid
+            |                     _acb_poly_refine_roots_durand_kerner
+            |                     _acb_poly_find_roots
+            |                     0x7f02aa6dfb3f
+            |                     qqbar_roots_fmpz_poly
+            |                     qqbar_roots_fmpz_poly
+            |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          
+            |                      --0.53%--choi::TypeF::fast_nonneg_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                                choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#3}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                                choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                                void choi::parallel_for<choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}>(unsigned long, int, choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}&&)
+            |                                choi::TypeF::generate(int)
+            |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                main
+            |                                0x7f02a982a1ca
+            |                                __libc_start_main
+            |                                _start
+            |          
+            |--0.89%--_arf_set_round_uiui
+            |          |          
+            |           --0.81%--_arf_add_mpn
+            |          
+            |--0.73%--arf_sub
+            |          
+            |--0.65%--fmpz_poly_clear
+            |          
+            |--0.58%--arf_div
+            |          
+            |--0.57%--arb_mul_arf
+            |          
+            |--0.55%--arb_set
+            |          
+             --0.53%--arf_add
+
+    17.75%  libc.so.6           
+            |          
+            |--2.99%--malloc
+            |          |          
+            |           --2.15%--__gmp_default_allocate
+            |                     |          
+            |                      --1.45%--__gmpz_init_set
+            |                                |          
+            |                                 --0.52%--std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::vector(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--1.86%--cfree
+            |          |          
+            |           --0.52%--__gmpq_clear
+            |          
+            |--0.98%--0x7f02a98a9bc3
+            |          |          
+            |           --0.86%--0x7f02a98ac295
+            |                     |          
+            |                      --0.55%--malloc
+            |          
+            |--0.96%--0x7f02a98a9ba9
+            |          |          
+            |           --0.94%--0x7f02a98ac295
+            |                     |          
+            |                      --0.67%--malloc
+            |          
+            |--0.64%--0x7f02a98a9d21
+            |          |          
+            |           --0.50%--0x7f02a98abb50
+            |                     malloc
+            |          
+            |--0.60%--0x7f02a98ab8c0
+            |          
+             --0.60%--realloc
+
+     3.60%  choi_benchmark      
+            |          
+             --1.20%--choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+                       |          
+                        --1.11%--choi::TypeF::fast_nonneg_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+                                  choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#3}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+                                  choi::TypeF::generate(int)::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+                                  void choi::parallel_for<choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}>(unsigned long, int, choi::TypeF::generate(int)::{lambda(unsigned long, int)#4}&&)
+                                  choi::TypeF::generate(int)
+                                  choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+                                  choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+                                  main
+                                  0x7f02a982a1ca
+                                  __libc_start_main
+                                  _start
+
      0.63%  ld-linux-x86-64.so.2
-     0.56%  [kernel.kallsyms]
-     0.37%  libstdc++.so.6.0.33
-     0.12%  libmpfr.so.6.2.1
-     0.01%  libm.so.6
-     0.00%  [ena]
-     0.00%  [kvm]
+            |          
+             --0.63%--__tls_get_addr
+
+     0.56%  [kernel.kallsyms]   
+     0.37%  libstdc++.so.6.0.33 
+     0.12%  libmpfr.so.6.2.1    
+     0.01%  libm.so.6           
+     0.00%  [ena]               
+     0.00%  [kvm]               
+
+
 #
 # (Cannot load tips.txt file, please install perf!)
 #

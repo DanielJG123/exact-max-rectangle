@@ -6,18 +6,247 @@
 # Samples: 16K of event 'cpu/cycles/P'
 # Event count (approx.): 60765801604
 #
-# Overhead  Shared Object
+# Overhead  Shared Object       
 # ........  ....................
 #
-    47.27%  libgmp.so.10.5.0
-    32.77%  libflint.so.18.0.1
-    14.08%  libc.so.6
-     3.25%  choi_benchmark
+    47.27%  libgmp.so.10.5.0    
+            |          
+            |--7.38%--__gmpn_hgcd2
+            |          |          
+            |           --7.27%--__gmpn_gcd
+            |                     __gmpz_gcd
+            |                     |          
+            |                     |--3.58%--fmpz_gcd
+            |                     |          |          
+            |                     |          |--1.12%--_fmpq_canonicalise
+            |                     |          |          |          
+            |                     |          |           --0.73%--choi::sgn(choi::FieldValue const&)
+            |                     |          |          
+            |                     |          |--1.05%--_fmpz_poly_content
+            |                     |          |          |          
+            |                     |          |           --0.59%--_fmpz_poly_primitive_part
+            |                     |          |          
+            |                     |           --0.80%--_fmpq_poly_mul
+            |                     |                     fmpq_poly_mul
+            |                     |                     choi::operator*(choi::FieldValue const&, choi::FieldValue const&)
+            |                     |                     |          
+            |                     |                      --0.70%--choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+            |                     |                                choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |                     |                                |          
+            |                     |                                 --0.58%--choi::TypeB3::contact_end(int, int, choi::Angle const&, int, bool, choi::TypeB3::ChartData const&, std::array<std::optional<choi::TypeB3::ChartData>, 4ul>&)
+            |                     |                                           choi::TypeB3::run_pair(int, int, std::vector<std::pair<choi::Angle, int>, std::allocator<std::pair<choi::Angle, int> > > const&, std::vector<choi::TypeB3::CornerEvent, std::allocator<choi::TypeB3::CornerEvent> > const&, std::vector<choi::TypeB3::VecBound, std::allocator<choi::TypeB3::VecBound> > const*)
+            |                     |                                           choi::TypeB3::run_for_v(int)
+            |                     |                                           choi::TypeB3::TypeB3(choi::EventMap const&, int, bool, choi::SweepStats*, choi::TypeB3::Stats*)
+            |                     |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#2}::operator()(unsigned long, int) const
+            |                     |                                           void choi::parallel_for<choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#4}>(unsigned long, int, choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#4}&&)
+            |                     |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                     |                                           main
+            |                     |                                           0x7fa14dc2a1ca
+            |                     |                                           __libc_start_main
+            |                     |                                           _start
+            |                     |          
+            |                      --3.05%--fmpz_gcd3
+            |                                |          
+            |                                |--2.45%--_fmpz_vec_content_chained
+            |                                |          |          
+            |                                |           --1.28%--_fmpq_poly_scalar_div_fmpz
+            |                                |                     |          
+            |                                |                      --1.23%--_fmpq_poly_rem
+            |                                |                                fmpq_poly_rem
+            |                                |                                fmpq_poly_rem
+            |                                |                                |          
+            |                                |                                |--0.62%--choi::FieldValue::polynomial(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+            |                                |                                |          
+            |                                |                                 --0.61%--choi::operator*(choi::FieldValue const&, choi::FieldValue const&)
+            |                                |          
+            |                                 --0.59%--_fmpz_vec_content
+            |          
+            |--4.98%--__gmpn_gcd_11
+            |          |          
+            |           --4.40%--__gmpz_gcd
+            |                     |          
+            |                     |--1.93%--fmpz_gcd
+            |                     |          |          
+            |                     |           --1.19%--_fmpq_canonicalise
+            |                     |                     |          
+            |                     |                      --0.64%--choi::FieldValue::FieldValue(__gmp_expr<__mpq_struct [1], __mpq_struct [1]> const&)
+            |                     |                                |          
+            |                     |                                 --0.60%--choi::FieldValue::polynomial(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+            |                     |          
+            |                      --1.89%--__gmpq_mul
+            |                                |          
+            |                                |--1.01%--choi::FieldValue::polynomial(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+            |                                |          |          
+            |                                |           --0.59%--choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |                                |                     |          
+            |                                |                      --0.51%--choi::TypeB3::contact_end(int, int, choi::Angle const&, int, bool, choi::TypeB3::ChartData const&, std::array<std::optional<choi::TypeB3::ChartData>, 4ul>&)
+            |                                |                                choi::TypeB3::run_pair(int, int, std::vector<std::pair<choi::Angle, int>, std::allocator<std::pair<choi::Angle, int> > > const&, std::vector<choi::TypeB3::CornerEvent, std::allocator<choi::TypeB3::CornerEvent> > const&, std::vector<choi::TypeB3::VecBound, std::allocator<choi::TypeB3::VecBound> > const*)
+            |                                |                                choi::TypeB3::run_for_v(int)
+            |                                |                                choi::TypeB3::TypeB3(choi::EventMap const&, int, bool, choi::SweepStats*, choi::TypeB3::Stats*)
+            |                                |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#2}::operator()(unsigned long, int) const
+            |                                |                                void choi::parallel_for<choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#4}>(unsigned long, int, choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#4}&&)
+            |                                |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                |                                main
+            |                                |                                0x7fa14dc2a1ca
+            |                                |                                __libc_start_main
+            |                                |                                _start
+            |                                |          
+            |                                 --0.63%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--2.36%--__gmpz_gcd
+            |          |          
+            |          |--0.63%--fmpz_gcd
+            |          |          
+            |           --0.62%--0x7fa14e2ebed5
+            |          
+            |--1.93%--__gmpn_mul_basecase
+            |          
+            |--1.90%--__gmpn_mul_1
+            |          
+            |--1.77%--__gmpn_copyi
+            |          
+            |--1.53%--__gmpz_mul
+            |          
+            |--1.37%--__gmpn_gcd_22
+            |          __gmpz_gcd
+            |          |          
+            |           --0.93%--fmpz_gcd
+            |          
+            |--1.28%--__gmpn_gcd
+            |          |          
+            |           --1.23%--__gmpz_gcd
+            |                     |          
+            |                      --0.59%--fmpz_gcd
+            |          
+            |--1.27%--__gmpn_divrem_1
+            |          
+            |--1.19%--__gmpn_invert_limb
+            |          
+            |--1.18%--__gmpz_cmp
+            |          |          
+            |           --1.10%--choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--1.14%--__gmpn_modexact_1_odd
+            |          |          
+            |           --0.98%--__gmpz_gcd
+            |          
+            |--0.89%--__gmpn_gcd_1
+            |          |          
+            |           --0.65%--__gmpz_gcd
+            |          
+            |--0.84%--__gmpn_rshift
+            |          
+            |--0.83%--__gmpz_add
+            |          
+            |--0.82%--__gmpn_divexact_1
+            |          
+            |--0.68%--__gmpz_set
+            |          
+            |--0.64%--__gmp_default_allocate
+            |          
+            |--0.64%--__gmpn_lshift
+            |          
+            |--0.64%--__gmpz_divexact_gcd
+            |          
+            |--0.64%--__gmpq_mul
+            |          
+            |--0.62%--__gmpz_init_set
+            |          
+            |--0.59%--__gmpn_mod_1_1p
+            |          
+            |--0.58%--__gmpn_tdiv_qr
+            |          
+            |--0.56%--__gmpz_realloc
+            |          
+             --0.51%--__gmpq_clear
+
+    32.77%  libflint.so.18.0.1  
+            |          
+            |--3.03%--_arf_add_mpn
+            |          |          
+            |          |--0.97%--arf_sub
+            |          |          |          
+            |          |           --0.58%--_acb_poly_refine_roots_durand_kerner
+            |          |                     _acb_poly_find_roots
+            |          |                     0x7fa14eadfb3f
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          
+            |          |--0.95%--arf_add
+            |          |          
+            |           --0.76%--arf_complex_mul
+            |          
+            |--2.69%--_arf_set_round_mpn
+            |          |          
+            |           --1.54%--_arf_add_mpn
+            |                     |          
+            |                      --0.54%--arf_sub
+            |          
+            |--1.71%--_fmpz_clear_mpz
+            |          
+            |--1.65%--n_gcdinv
+            |          |          
+            |           --0.65%--_nmod_poly_xgcd_euclidean
+            |                     _nmod_poly_xgcd
+            |                     |          
+            |                      --0.64%--_fmpz_poly_xgcd_modular
+            |                                _fmpq_poly_xgcd
+            |                                fmpq_poly_xgcd
+            |                                choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+            |          
+            |--0.83%--arf_mul_rnd_down
+            |          
+            |--0.81%--arf_complex_mul
+            |          
+            |--0.80%--_fmpz_new_mpz
+            |          |          
+            |           --0.55%--_fmpz_promote
+            |          
+            |--0.67%--_arf_set_round_uiui
+            |          |          
+            |           --0.61%--_arf_add_mpn
+            |          
+            |--0.63%--_fmpz_promote
+            |          
+             --0.60%--arf_add
+
+    14.08%  libc.so.6           
+            |          
+            |--3.70%--malloc
+            |          |          
+            |          |--2.80%--__gmp_default_allocate
+            |          |          |          
+            |          |          |--1.60%--__gmpz_init_set
+            |          |          |          |          
+            |          |          |           --0.51%--std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::vector(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |          
+            |          |           --0.70%--__gmpq_init
+            |          |          
+            |           --0.52%--operator new(unsigned long)
+            |          
+            |--1.86%--cfree
+            |          |          
+            |           --0.58%--__gmpq_clear
+            |          
+             --0.59%--realloc
+                       |          
+                        --0.51%--__gmp_default_reallocate
+                                  __gmpz_realloc
+
+     3.25%  choi_benchmark      
      1.53%  ld-linux-x86-64.so.2
-     0.75%  [kernel.kallsyms]
-     0.25%  libstdc++.so.6.0.33
-     0.05%  libmpfr.so.6.2.1
-     0.04%  libm.so.6
+            |          
+             --1.53%--__tls_get_addr
+                       |          
+                        --0.71%--_fmpz_promote
+
+     0.75%  [kernel.kallsyms]   
+     0.25%  libstdc++.so.6.0.33 
+     0.05%  libmpfr.so.6.2.1    
+     0.04%  libm.so.6           
+
+
 #
 # (Cannot load tips.txt file, please install perf!)
 #
