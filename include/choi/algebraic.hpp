@@ -13,6 +13,12 @@
 //
 // FieldValue meets the number requirements of prs::MeshWalker (construction from a
 // rational, +, -, *, unary -, and sgn), so rays can be shot at algebraic angles.
+//
+// FLINT version notes: requires FLINT >= 3.0 (verified on FLINT 3.0.1 through 3.6.0).
+// RealRoot::real_roots_impl uses FLINT's underscore API `_fmpz_poly_num_real_roots_sturm`
+// (and computes squarefree parts via `z / gcd(z, z')` rather than FLINT 3.1+'s
+// `fmpz_poly_squarefree_part`). Keep an eye on `_fmpz_poly_num_real_roots_sturm` across
+// upstream FLINT upgrades.
 #pragma once
 
 #include <flint/arb.h>
@@ -82,6 +88,48 @@ class RealRoot {
     // in increasing order. The polynomial must be nonzero.
     static std::vector<RealRoot> real_roots(const std::vector<Rational>& c) {
         return real_roots_impl(c, false);
+    }
+
+    // Reference implementation (unfiltered qqbar_roots_fmpz_poly on the primitive integer
+    // polynomial, filtering real roots and sorting) kept for differential testing of
+    // real_roots() / nonneg_real_roots() (issue #102).
+    static std::vector<RealRoot> real_roots_reference(const std::vector<Rational>& c) {
+        fmpq_poly_t q;
+        fmpq_poly_init(q);
+        fmpq_t f;
+        fmpq_init(f);
+        for (size_t i = 0; i < c.size(); ++i) {
+            detail::to_fmpq(f, c[i]);
+            fmpq_poly_set_coeff_fmpq(q, static_cast<slong>(i), f);
+        }
+        fmpq_clear(f);
+        if (fmpq_poly_is_zero(q)) {
+            fmpq_poly_clear(q);
+            throw std::invalid_argument("choi: roots of the zero polynomial");
+        }
+        fmpz_poly_t z;
+        fmpz_poly_init(z);
+        fmpq_poly_get_numerator(z, q);
+        fmpq_poly_clear(q);
+        fmpz_poly_primitive_part(z, z);
+        if (fmpz_sgn(fmpz_poly_lead(z)) < 0) fmpz_poly_neg(z, z);
+        const slong d = fmpz_poly_degree(z);
+        std::vector<RealRoot> out;
+        if (d > 0) {
+            qqbar_ptr r = _qqbar_vec_init(d);
+            qqbar_roots_fmpz_poly(r, z, 0);
+            for (slong i = 0; i < d; ++i) {
+                if (!qqbar_is_real(r + i)) continue;
+                RealRoot x;
+                qqbar_set(x.x_, r + i);
+                out.push_back(std::move(x));
+            }
+            _qqbar_vec_clear(r, d);
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+        }
+        fmpz_poly_clear(z);
+        return out;
     }
 
     // Distinct nonnegative (x >= 0) real roots of c[0] + c[1] x + ..., in increasing order.
@@ -820,6 +868,11 @@ class FieldValue {
         Field(const Field&) = delete;
         Field& operator=(const Field&) = delete;
     };
+    // Thread-local LRU cache of active algebraic fields. parallel_for() workers clear this
+    // cache before calling flint_cleanup(); caller-owned threads (such as Python threads
+    // releasing the GIL in #108) keep cached Field objects until thread exit, so any host
+    // that invokes flint_cleanup() on its own thread must call FieldValue::clear_thread_cache()
+    // first.
     static std::array<std::shared_ptr<Field>, 4>& field_cache() {
         static thread_local std::array<std::shared_ptr<Field>, 4> cache;
         return cache;
