@@ -124,7 +124,8 @@ jobs:
           diff "$SRC/$PKG/PRSFindGMP.cmake" "$ARCHIVE_PREFIX/$PKG/PRSFindGMP.cmake" || fail "$PKG/PRSFindGMP.cmake"
           # The Config file's @PACKAGE_INIT@ block is generated (it varies with the CMake
           # version); compare the hand-written part after the block's closing '####' line.
-          body() { awk '/^#{20,}$/ { n = NR } { line[NR] = $0 } END { for (i = n + 1; i <= NR; i++) print line[i] }' "$1"; }
+          # (CRs stripped and no regex intervals, so this works with mawk and either line ending.)
+          body() { awk '{ sub(/\r$/, "") } /^####################+$/ { n = NR } { line[NR] = $0 } END { for (i = n + 1; i <= NR; i++) print line[i] }' "$1"; }
           diff <(body "$SRC/$PKG/pedestrian_ray_shootingConfig.cmake") \
                <(body "$ARCHIVE_PREFIX/$PKG/pedestrian_ray_shootingConfig.cmake") || fail "$PKG/pedestrian_ray_shootingConfig.cmake"
           # Files CMake generates (PRSTargets*.cmake, ConfigVersion) vary with the CMake version
