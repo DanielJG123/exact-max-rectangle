@@ -68,6 +68,36 @@ class TypeB3 {
         }
         finish(sweep_stats);
     }
+
+    // Precompute u's horizontal alignments in I once so per-(u, v) parallel tasks share them.
+    static std::vector<std::pair<Angle, int>> precompute_top_ends(const EventMap& M, int u,
+                                                                  const std::pair<Angle, Angle>& I) {
+        const prs::SimplePolygon& P = M.polygon();
+        std::vector<std::pair<Angle, int>> out;
+        for (int w = 0; w < P.size(); ++w) {
+            if (w == u || !M.sees_vertex(u, w)) continue;
+            for (int qq = I.first.q; qq <= I.second.q; ++qq) {
+                const int c = chart(qq);
+                const LocalLin X = local_lin(P.vertex(u), c), W = local_lin(P.vertex(w), c);
+                for (const Angle& a : roots_in_quadrant(W.Y - X.Y, c)) {
+                    const Angle at(qq, a.t);
+                    if (I.first < at && at < I.second) out.emplace_back(at, w);
+                }
+            }
+        }
+        return out;
+    }
+
+    // Single right-contact vertex v for top vertex u (finer task granularity for largest_all()).
+    TypeB3(const EventMap& M, int u, int v, const std::pair<Angle, Angle>& I,
+           const std::vector<std::pair<Angle, int>>& top_ends)
+        : M_(M), P_(M.polygon()), u_(u), I_(I), top_ends_(top_ends), FR_(M.ray_shooter()), stats_(&own_) {
+        if (v != u && P_.is_reflex(v) && M.sees_vertex(u, v)) {
+            init_bounds();
+            run_for_v(v);
+        }
+        finish(nullptr);
+    }
     const std::vector<LocalMaxB3>& maxima() const { return out_; }
     const Stats& stats() const { return *stats_; }
 

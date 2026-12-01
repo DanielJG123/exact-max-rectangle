@@ -478,23 +478,56 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     }
     const double setup_s = since(t_setup);
     const auto t_tasks = Clock::now();
-    // Tasks, in the serial order: per pass and top vertex u, B1, B2, C, D and E (B1, D and E on
-    // P only) on one rotation of u's double staircase, then B3.
+    // Tasks: per pass and top vertex u, B1/B2/C/D/E on one shared rotation, plus B3 split
+    // per visible reflex right-contact v when threads > 1 (finer granularity reduces
+    // multi-thread tail latency and refreshes incumbent between right contacts, issue #105).
     enum class Kind { Shared, B3 };
+    struct B3Top {
+        int pass, u;
+        std::pair<Angle, Angle> I;
+        std::vector<std::pair<Angle, int>> top_ends;
+    };
     struct Task {
         int pass, u;
         Kind kind;
+        int v = -1;          // B3 right-contact vertex
+        size_t b3_top = 0;   // index into b3_tops
+        size_t est_cost = 0; // work estimate for heaviest-first scheduling (threads > 1)
     };
+    std::vector<B3Top> b3_tops;
     std::vector<Task> tasks;
     if (!convex) {
         for (int pass = 0; pass < 2; ++pass) {
             const prs::SimplePolygon& Q = *passes[pass];
+            const EventMap& M = *maps[pass];
             for (int u = 0; u < Q.size(); ++u) {
-                if (!Q.is_reflex(u) || !DoubleStaircase::tangent_range(Q, u)) continue;
-                tasks.push_back({pass, u, Kind::Shared});
-                tasks.push_back({pass, u, Kind::B3});
+                if (!Q.is_reflex(u)) continue;
+                const auto I = DoubleStaircase::tangent_range(Q, u);
+                if (!I) continue;
+                // Shared rotation cost scales with visible vertices and event count around u;
+                // pass 0 also runs B1, D, and E so weight it higher than mirror pass 1.
+                const size_t vis_cnt = M.met_leftward(u).size() + M.met_downward(u).size();
+                const size_t shared_cost = (pass == 0 ? 3u : 1u) * (vis_cnt + 1u);
+                tasks.push_back({pass, u, Kind::Shared, -1, 0, shared_cost});
+                if (threads == 1) {
+                    tasks.push_back({pass, u, Kind::B3, -1, 0, vis_cnt});
+                } else {
+                    const size_t top_idx = b3_tops.size();
+                    b3_tops.push_back({pass, u, *I, {}});
+                    for (int v = 0; v < Q.size(); ++v) {
+                        if (v == u || !Q.is_reflex(v) || !M.sees_vertex(u, v)) continue;
+                        const size_t b3_cost = M.met_downward(v).size() + M.C(v, u).size() + 1u;
+                        tasks.push_back({pass, u, Kind::B3, v, top_idx, b3_cost});
+                    }
+                }
             }
         }
+    }
+    if (threads > 1 && !b3_tops.empty()) {
+        parallel_for(b3_tops.size(), threads, [&](size_t bi, int) {
+            B3Top& bt = b3_tops[bi];
+            bt.top_ends = TypeB3::precompute_top_ends(*maps[bt.pass], bt.u, bt.I);
+        });
     }
     struct View {  // a worker's copy of the running best, published as its area floor
         std::optional<RealRoot> best;
@@ -504,9 +537,10 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     std::vector<std::vector<Found>> found(tasks.size());
     // Type F's DSs are generated meanwhile, as one more item; they need no running best.
     TypeF f(R, has_collinear);
-    // Order of execution (not of combination): with several threads the costly shared
-    // rotations start first, then B3, and F's generation first of all; one thread
-    // keeps the serial order (and so the serial run's pruning).
+    // Order of execution (not of combination): with several threads, start F's generation
+    // first, then Shared rotations sorted heaviest-first (raising the incumbent floor early
+    // and avoiding tail stragglers), then fine-grained per-(pass, u, v) B3 tasks sorted
+    // heaviest-first. One thread keeps the exact serial order.
     std::vector<size_t> exec;
     const size_t f_item = tasks.size();
     if (threads == 1) {
@@ -515,9 +549,14 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         // Overlap F's DS generation with A-E tasks; when there are no A-E tasks (convex
         // polygons), let f.run(..., threads) parallelize generate() across all threads.
         exec.push_back(f_item);
-        for (Kind k : {Kind::Shared, Kind::B3})
+        for (Kind k : {Kind::Shared, Kind::B3}) {
+            std::vector<size_t> group;
             for (size_t i = 0; i < tasks.size(); ++i)
-                if (tasks[i].kind == k) exec.push_back(i);
+                if (tasks[i].kind == k) group.push_back(i);
+            std::stable_sort(group.begin(), group.end(),
+                             [&](size_t a, size_t b) { return tasks[a].est_cost > tasks[b].est_cost; });
+            exec.insert(exec.end(), group.begin(), group.end());
+        }
     }
     parallel_for(exec.size(), threads, [&](size_t x, int w) {
         const size_t i = exec[x];
@@ -575,8 +614,14 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
                 break;
             }
             case Kind::B3: {
-                const TypeB3 b3(M, task.u);
-                offer_all("B3", b3.maxima());
+                if (task.v >= 0) {
+                    const B3Top& bt = b3_tops[task.b3_top];
+                    const TypeB3 b3(M, task.u, task.v, bt.I, bt.top_ends);
+                    offer_all("B3", b3.maxima());
+                } else {
+                    const TypeB3 b3(M, task.u);
+                    offer_all("B3", b3.maxima());
+                }
                 break;
             }
         }
