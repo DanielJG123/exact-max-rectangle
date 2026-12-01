@@ -258,8 +258,9 @@ struct FCandidate {
 
 class TypeF {
    public:
-    explicit TypeF(const prs::RayShooter& R)
-        : R_(R), FR_(R), FR_rat_(R), P_(R.polygon()), n_(P_.size()), convex_(P_.strictly_convex()) {}
+    explicit TypeF(const prs::RayShooter& R, bool has_collinear = false)
+        : R_(R), FR_(R), FR_rat_(R), P_(R.polygon()), n_(P_.size()), convex_(P_.strictly_convex()),
+          has_collinear_(has_collinear) {}
     // Tests: also run feasible_by_scan at every feasibility check and count disagreements.
     void set_cross_check(bool on) { cross_check_ = on; }
     // Tests: generate the DSs the earlier way (separate vertex tables, alignment polynomials
@@ -1104,7 +1105,8 @@ class TypeF {
                 const Angle a = foot.at[i];
                 const Angle b = i + 1 < foot.at.size() ? foot.at[i + 1] : foot.at[0].shifted(1);
                 for (int q = a.q; q <= b.q; ++q) {
-                    if (q == b.q && b.t == zero_root && !reference_generation_) continue;  // an empty slice: no t >= 0 is below b
+                    if (q == b.q && b.t == zero_root && !reference_generation_ && !has_collinear_)
+                        continue;  // an empty slice: no t >= 0 is below b
                     const int qq = ((q % 4) + 4) % 4;
                     std::vector<std::pair<RealRoot, int>> fresh;
                     const std::vector<std::pair<RealRoot, int>>* rs;
@@ -1118,11 +1120,20 @@ class TypeF {
                     }
                     for (const auto& [rt, p] : *rs) {
                         const Angle c(q, rt);
-                        if (!(a < c && c < b)) continue;
-                        if (p >= 0) D.cand.push_back({Angle(qq, rt), p});
-                        at.push_back(Angle(qq, rt));
+                        if (a < c && c < b) {
+                            if (p >= 0) D.cand.push_back({Angle(qq, rt), p});
+                            at.push_back(Angle(qq, rt));
+                        } else if (has_collinear_ && p >= 0 && !(c < a) && !(b < c)) {
+                            // On collinear inputs a case-(2) alignment can coincide with a
+                            // horizontal alignment of u (a or b); keep it as a candidate.
+                            D.cand.push_back({Angle(qq, rt), p});
+                        }
                     }
                 }
+            }
+            if (has_collinear_) {
+                std::sort(D.cand.begin(), D.cand.end());
+                D.cand.erase(std::unique(D.cand.begin(), D.cand.end()), D.cand.end());
             }
             D.down.at = full_turn(at);
             D.down.value.reserve(D.down.at.size());
@@ -1211,9 +1222,16 @@ class TypeF {
                 };
                 auto emit_case1 = [&](const Angle& a, int v) {
                     ++st().case1_candidates;
+                    // The segment uv is in P: the rightward ray from u reaches v on one side
+                    // of the event, or uv is an edge of P (the edge turns horizontal). On
+                    // collinear inputs an intermediate collinear vertex can intercept the
+                    // perturbed rays on both sides, so fall back to an exact ray shot.
                     const bool edge = P_.next(u) == v || P_.next(v) == u;
-                    if (!edge && !incident(right[ui].value_before(a), v) && !incident(right[ui].value_after(a), v))
-                        return;
+                    if (!edge && !incident(right[ui].value_before(a), v) && !incident(right[ui].value_after(a), v)) {
+                        if (!has_collinear_) return;
+                        const prs::Point duv(P_.vertex(v).x - P_.vertex(u).x, P_.vertex(v).y - P_.vertex(u).y);
+                        if (R_.shoot_from_vertex(P_.input_index(u), duv).t < Rational(1)) return;
+                    }
                     ++st().case1_events;
                     if (generation_trace_) per_u_c1[ui].push_back({a, u, v});
                     for (bool after : side_flags)
@@ -1241,7 +1259,38 @@ class TypeF {
                 for (const auto& [a, p] : down_left[ui].cand) {
                     const auto& D = down_left[ui].down;
                     const int before = D.value_before(a), after = D.value_after(a);
-                    if (!incident(before, p) && !incident(after, p)) continue;
+                    if (!incident(before, p) && !incident(after, p)) {
+                        if (!has_collinear_) continue;
+                        auto down_reaches = [&](int e1) {
+                            if (e1 < 0) return false;
+                            const int q = a.quadrant();
+                            const LocalLin E1 = V(e1, q), E2 = V(P_.next(e1), q), U = V(u, q), Vp = V(p, q);
+                            if (sign_at(trim(E2.Y - E1.Y), a.t) == 0) return false;
+                            const FieldValue Uy = value_at(U.Y, a.t), Py = value_at(Vp.Y, a.t);
+                            if (sgn(Uy - Py) <= 0) return false;
+                            const Frac fx_f = fdetail::reduce(fdetail::x_at(E1, E2, fdetail::lin(U.Y)));
+                            if (sign_at(fx_f.D, a.t) == 0) return false;
+                            const FieldValue fx = value_at(fx_f, a.t);
+                            if (sgn(fx - value_at(Vp.X, a.t)) != 0) return false;
+                            const FieldValue e1x = value_at(E1.X, a.t), e1y = value_at(E1.Y, a.t),
+                                             e2x = value_at(E2.X, a.t), e2y = value_at(E2.Y, a.t);
+                            if (sgn((fx - e1x) * (e2x - e1x) + (Uy - e1y) * (e2y - e1y)) < 0 ||
+                                sgn((fx - e2x) * (e1x - e2x) + (Uy - e2y) * (e1y - e2y)) < 0)
+                                return false;
+                            const FieldValue tf = FieldValue::generator(a.t), s = FieldValue(1) + tf * tf;
+                            FieldValue wx = (fx - tf * Uy) / s, wy = (Uy + tf * fx) / s;
+                            for (int k = 0; k < q; ++k) {
+                                FieldValue nx = -wy;
+                                wy = wx;
+                                wx = nx;
+                            }
+                            const prs::Point& pv = P_.vertex(p);
+                            return FR_.shoot_from_edge(P_.input_edge(e1), wx, wy,
+                                                       FieldValue(pv.x) - wx, FieldValue(pv.y) - wy)
+                                .reaches(FieldValue(1));
+                        };
+                        if (!down_reaches(left[ui].value_before(a)) && !down_reaches(left[ui].value_after(a))) continue;
+                    }
                     ++st().case2_events;
                     if (generation_trace_) per_u_c2[ui].push_back({a, u, p});
                     for (bool aft : side_flags) {
@@ -1570,6 +1619,7 @@ class TypeF {
     const prs::SimplePolygon& P_;
     int n_;
     bool convex_;
+    bool has_collinear_ = false;
     mutable Stats stats_;
     bool cross_check_ = false;
     bool reference_generation_ = false;

@@ -38,8 +38,14 @@ other lemma before relying on that offset.
    type F.
 7. [07_cde_reference.md](07_cde_reference.md): the brute-force reference for types C, D
    and E.
-8. [parallelisation_design.md](parallelisation_design.md): the design for running the
-   solver on several threads. Its first stages are implemented: `largest(P, stats,
-   threads)` (spec/03 3.22 to 3.24, tested by `test_parallel`).
+8. [08_speed_plan.md](08_speed_plan.md): the filter-bound-certify optimization plan and
+   completed pruning work.
+9. [09_speed_profile.md](09_speed_profile.md): consolidated reproducible speed profile
+   (issue #10) — stage breakdowns, per-type timings, scaling exponents, steady operation
+   counters, thread scaling, hotspots, and corpus summaries, backed by the CSVs in
+   `spec/profile/`.
+10. [parallelisation_design.md](parallelisation_design.md): the design for running the
+    solver on several threads. Its first stages are implemented: `largest(P, stats,
+    threads)` (spec/03 3.22 to 3.24, tested by `test_parallel`).
 
 `assembly_profile.csv` holds the measurements behind spec/03 3.17.
