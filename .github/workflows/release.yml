@@ -2,7 +2,7 @@ name: Release
 
 # Release pipeline for exact-max-rectangle (issues #46 and #48).
 # - Triggers on version tags (vX.Y.Z, vX.Y.Z-rc.N) to build, verify, and publish
-#   a GitHub Release (and optionally PyPI once Python bindings and PyPI OIDC are enabled).
+#   a GitHub Release, then publish the Python sdist and wheels to PyPI (trusted publishing).
 # - Triggers on workflow_dispatch or release-file pull_request for dry-run builds
 #   and verification through bundle assembly without publishing.
 on:
@@ -602,10 +602,10 @@ jobs:
   publish-pypi:
     name: Publish Python packages to PyPI (#48)
     needs: [prepare, assemble-artifacts, publish-github-release]
-    # Disabled until #48 provides verified package metadata and installed-wheel smoke
-    # tests. Remove `false &&` once those land.
+    # Trusted publishing (OIDC): PyPI must list this repository, release.yml and the `pypi`
+    # environment as a trusted publisher for exact-max-rectangle. Runs only for a pushed
+    # v* tag whose release succeeded, and only while the PUBLISH_PYPI variable is 'true'.
     if: >-
-      false &&
       always() &&
       needs.prepare.result == 'success' &&
       needs.assemble-artifacts.result == 'success' &&
