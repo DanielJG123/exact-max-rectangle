@@ -193,13 +193,18 @@ To produce the release archive from that configuration, run
 
 ## Python package
 
-Download a prebuilt wheel (`.whl`) or source distribution (`.tar.gz`) from
-[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases/latest)
-(PyPI publishing via OIDC is held back until the repository is public; see #48):
+Prebuilt wheels (`.whl`) and source distributions (`.tar.gz`) will be published on
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) starting
+with the next release after `v0.1.0` (`v0.1.0` contains the C++ package only; PyPI
+publishing via OIDC is held back until the repository is public, see #48). Once published:
 
 ```sh
 pip install exact_max_rectangle-<version>-<python>-<platform>.whl
 ```
+
+Until that release is published (or on platforms without a prebuilt wheel), install from a
+source checkout with `pip install .` (requires system FLINT ≥ 3.0, MPFR, GMP/GMPXX,
+CMake ≥ 3.18, and a C++17 compiler).
 
 Prebuilt wheels (Python 3.9–3.13) bundle FLINT 3, MPFR, and GMP dynamically so no C++
 toolchain or math library installation is required on supported platforms:
@@ -247,14 +252,18 @@ emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL rele
   if you mean the exact tenth rather than the binary float `3602879701896397 / 2**55`.
   `ExactNumber` supports exact comparisons with `int`, `Fraction`, `Decimal`, and `float`
   (via `Fraction(x)`), and implements `__hash__` consistent with `__eq__`.
-- **Orientation & errors:** both counterclockwise and clockwise simple polygons are accepted
-  (clockwise rings are normalized automatically). Invalid inputs (non-simple polygons,
-  general-position violations while guarded, non-finite coordinates) raise `ValueError` with
-  the C++ library's diagnostic message.
-- **LGPL / third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
-  and GMP (LGPL-3.0-or-later), plus OpenBLAS and MinGW-w64 runtime DLLs on Windows. Full
-  copies of `LGPL-3.0.txt`, `GPL-3.0.txt`, bundled version inventories, and relinking
-  instructions are shipped inside every wheel in `exact_max_rectangle/licenses/`.
+- **Orientation, collinearity & errors:** both counterclockwise and clockwise simple polygons
+  are accepted (clockwise rings are normalized automatically), including polygons with
+  non-consecutive collinear vertices (such as axis-aligned U-notches and architectural
+  footprints). Invalid inputs — non-simple or zero-area polygons, fewer than 3 vertices,
+  consecutive collinear (straight-angle) vertices, and non-finite coordinates — raise
+  `ValueError` with the C++ library's diagnostic message.
+- **LGPL & third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
+  and GMP (LGPL-3.0-or-later), statically link `nanobind` (BSD-3-Clause), and bundle
+  OpenBLAS (BSD-3-Clause) and MinGW-w64 runtime DLLs on Windows. Full copies of
+  `LGPL-3.0.txt`, `GPL-3.0.txt`, `LICENSE-OpenBLAS.txt`, `LICENSE-nanobind.txt`, bundled
+  version inventories, and relinking instructions are shipped inside every wheel in
+  `exact_max_rectangle/licenses/` and `.dist-info/licenses/`.
 
 ### Releasing
 

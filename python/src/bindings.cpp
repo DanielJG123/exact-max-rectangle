@@ -25,18 +25,20 @@ namespace nb = nanobind;
 
 namespace {
 
-// Convert an fmpz_t to an arbitrary-precision Python int via base-10 string.
+// Convert an fmpz_t to an arbitrary-precision Python int via base-16 string.
+// Power-of-two bases are linear-time and exempt from Python's int_max_str_digits limit.
 nb::object fmpz_to_pyint(const fmpz_t z) {
-    char* s = fmpz_get_str(nullptr, 10, z);
+    char* s = fmpz_get_str(nullptr, 16, z);
     if (!s) throw std::runtime_error("choi: failed to format fmpz");
     std::string str(s);
     flint_free(s);
-    return nb::module_::import_("builtins").attr("int")(str);
+    return nb::module_::import_("builtins").attr("int")(str, 16);
 }
 
-// Convert a GMP mpz_class to an arbitrary-precision Python int.
+// Convert a GMP mpz_class to an arbitrary-precision Python int via base-16 string
+// (exempt from Python's decimal int_max_str_digits limit).
 nb::object mpz_to_pyint(const mpz_class& z) {
-    return nb::module_::import_("builtins").attr("int")(z.get_str(10));
+    return nb::module_::import_("builtins").attr("int")(z.get_str(16), 16);
 }
 
 // Convert a choi::Rational (mpq_class) to a Python fractions.Fraction.
@@ -47,10 +49,10 @@ nb::object rational_to_fraction(const choi::Rational& q) {
     return Fraction(mpz_to_pyint(c.get_num()), mpz_to_pyint(c.get_den()));
 }
 
-// Convert exact (num_str, den_str) pairs into a choi::Rational.
+// Convert exact base-16 (num_hex, den_hex) pairs into a choi::Rational.
 choi::Rational parse_rational(const std::string& num_s, const std::string& den_s) {
-    mpz_class num(num_s, 10);
-    mpz_class den(den_s, 10);
+    mpz_class num(num_s, 16);
+    mpz_class den(den_s, 16);
     if (den == 0) throw nb::value_error("coordinate denominator must be nonzero");
     choi::Rational q(num, den);
     q.canonicalize();

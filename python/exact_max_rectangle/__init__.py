@@ -35,6 +35,11 @@ Coord = Union[numbers.Integral, numbers.Rational, numbers.Real, Decimal]
 PointLike = Sequence[Coord]
 
 
+def _int_to_hex(value: int) -> str:
+    """Format an int in base 16 (linear-time, exempt from sys.int_max_str_digits)."""
+    return format(value, "x")
+
+
 def _coerce_finite_exact(other: object) -> ExactNumber | None:
     """Coerce an exact or finite real Python number to ExactNumber, or return None."""
     if isinstance(other, ExactNumber):
@@ -42,20 +47,20 @@ def _coerce_finite_exact(other: object) -> ExactNumber | None:
     if isinstance(other, bool):
         return None
     if isinstance(other, numbers.Integral):
-        return ExactNumber._from_rational(str(operator.index(other)), "1")
+        return ExactNumber._from_rational(_int_to_hex(operator.index(other)), "1")
     if isinstance(other, numbers.Rational):
-        return ExactNumber._from_rational(str(int(other.numerator)), str(int(other.denominator)))
+        return ExactNumber._from_rational(_int_to_hex(int(other.numerator)), _int_to_hex(int(other.denominator)))
     if isinstance(other, Decimal):
         if not other.is_finite():
             return None
         frac = Fraction(other)
-        return ExactNumber._from_rational(str(frac.numerator), str(frac.denominator))
+        return ExactNumber._from_rational(_int_to_hex(frac.numerator), _int_to_hex(frac.denominator))
     if isinstance(other, (float, numbers.Real)):
         fval = float(other)
         if not math.isfinite(fval):
             return None
         frac = Fraction(fval)
-        return ExactNumber._from_rational(str(frac.numerator), str(frac.denominator))
+        return ExactNumber._from_rational(_int_to_hex(frac.numerator), _int_to_hex(frac.denominator))
     return None
 
 
@@ -147,21 +152,21 @@ def _coord_to_rational_strs(value: object) -> Tuple[str, str]:
     if isinstance(value, bool):
         raise TypeError("polygon coordinates must be real numbers (not bool)")
     if isinstance(value, numbers.Integral):
-        return (str(operator.index(value)), "1")
+        return (_int_to_hex(operator.index(value)), "1")
     if isinstance(value, numbers.Rational):
-        return (str(int(value.numerator)), str(int(value.denominator)))
+        return (_int_to_hex(int(value.numerator)), _int_to_hex(int(value.denominator)))
     if isinstance(value, Decimal):
         if not value.is_finite():
             raise ValueError(f"polygon coordinate must be finite, got {value!r}")
         frac = Fraction(value)
-        return (str(frac.numerator), str(frac.denominator))
+        return (_int_to_hex(frac.numerator), _int_to_hex(frac.denominator))
     if isinstance(value, (float, numbers.Real)):
         fval = float(value)
         if not math.isfinite(fval):
             raise ValueError(f"polygon coordinate must be finite, got {value!r}")
         # Every finite IEEE-754 float (including np.float32/np.float64) is an exact dyadic rational.
         frac = Fraction(fval)
-        return (str(frac.numerator), str(frac.denominator))
+        return (_int_to_hex(frac.numerator), _int_to_hex(frac.denominator))
     raise TypeError(
         f"unsupported coordinate type {type(value).__name__!r}; "
         "expected Integral, Rational, Decimal, or float"
@@ -187,11 +192,13 @@ def largest_rectangle(vertices: Iterable[PointLike], threads: int = 1) -> Rectan
     Parameters
     ----------
     vertices : iterable of (x, y) pairs
-        Polygon vertices in boundary order (counterclockwise; clockwise rings are
-        accepted and reversed). Coordinates may be ``numbers.Integral`` (e.g. ``int``,
-        ``numpy.int64``), ``numbers.Rational`` (e.g. ``fractions.Fraction``),
-        ``decimal.Decimal``, or ``float`` / ``numbers.Real`` (converted exactly as
-        dyadic rationals).
+        Simple polygon vertices in boundary order (counterclockwise; clockwise rings are
+        accepted and reversed). Non-consecutive collinear vertices are accepted; non-simple
+        polygons, zero-area polygons, consecutive collinear (straight-angle) vertices, and
+        non-finite coordinates raise ``ValueError``. Coordinates may be ``numbers.Integral``
+        (e.g. ``int``, ``numpy.int64``), ``numbers.Rational`` (e.g. ``fractions.Fraction``),
+        ``decimal.Decimal``, or ``float`` / ``numbers.Real`` (converted exactly as dyadic
+        rationals).
     threads : int, default 1
         Number of solver threads (``0`` uses all hardware threads).
 

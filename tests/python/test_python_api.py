@@ -173,9 +173,9 @@ def test_error_handling():
     with pytest.raises(ValueError):
         emr.largest_rectangle([(0.0, 0.0), (float("inf"), 0.0), (1.0, 1.0)])
 
-    # Collinear non-consecutive vertices (rejected while general-position guard is active)
-    with pytest.raises(ValueError, match="collinear"):
-        emr.largest_rectangle([(0, 0), (6, 0), (6, 4), (4, 4), (4, 2), (2, 2), (2, 4), (0, 4)])
+    # Consecutive collinear (straight-angle) vertex rejected by SimplePolygon
+    with pytest.raises(ValueError):
+        emr.largest_rectangle([(0, 0), (2, 0), (4, 0), (4, 3), (0, 3)])
 
     # Invalid threads
     with pytest.raises(ValueError):
@@ -184,6 +184,61 @@ def test_error_handling():
     # Boolean coordinate rejected
     with pytest.raises(TypeError):
         emr.largest_rectangle([(True, 0), (4, 0), (4, 3), (0, 3)])
+
+
+def test_nonconsecutive_collinear_vertices_succeed():
+    # Issue #98: non-consecutive collinear vertices (axis-aligned U-notch) are accepted by
+    # the public solver entry points and return the exact optimum (6x2 bottom bar, area 12).
+    notch = [(0, 0), (6, 0), (6, 4), (4, 4), (4, 2), (2, 2), (2, 4), (0, 4)]
+    r = emr.largest_rectangle(notch)
+    assert r is not None
+    assert r.exact.area == 12
+    assert r.exact.area.as_fraction() == Fraction(12)
+    by_type = emr.largest_by_type(notch)
+    assert max(item.exact.area for item in by_type.values()) == 12
+
+
+def test_very_large_integers_exceeding_python_str_digit_limit():
+    # Square of side 10**2200 -> exact area 10**4400, exceeding Python's default 4,300-digit
+    # int_max_str_digits limit. All C++/Python integer conversions use base-16 strings so both
+    # inputs (>4,300 digits) and larger outputs work without ValueError.
+    side = 10**2200
+    expected_area = side * side  # 10**4400 (> 4,300 decimal digits)
+    poly = [(0, 0), (side, 0), (side, side), (0, side)]
+    r = emr.largest_rectangle(poly)
+    assert r is not None
+    assert r.exact.area.is_rational
+    assert r.exact.area.as_fraction() == Fraction(expected_area, 1)
+    assert r.exact.area == expected_area
+    assert r.exact.area == Fraction(expected_area, 1)
+    assert r.exact.area < expected_area + 1
+    assert r.exact.area > expected_area - 1
+    assert r.exact.area.minimal_polynomial == (-expected_area, 1)
+    assert r.exact.area.isolating_interval() == (Fraction(expected_area, 1), Fraction(expected_area, 1))
+    assert hash(r.exact.area) == hash(expected_area)
+
+    # Also test signed coordinates whose inputs themselves exceed 4,300 decimal digits.
+    shift = -(10**4500)
+    shifted = [(shift, shift), (shift + side, shift), (shift + side, shift + side), (shift, shift + side)]
+    rs = emr.largest_rectangle(shifted)
+    assert rs is not None
+    assert rs.exact.area.as_fraction() == Fraction(expected_area, 1)
+    assert {c[0].as_fraction() for c in rs.exact.corners} == {Fraction(shift, 1), Fraction(shift + side, 1)}
+    assert {c[1].as_fraction() for c in rs.exact.corners} == {Fraction(shift, 1), Fraction(shift + side, 1)}
+
+
+def test_issue_127_convex_heptagon_exact_optimum():
+    # Issue #127 / PR #131: F1 optimum with a corner pinned at a vertex of el or e2 has exact
+    # area 361152/625 = 577.8432 (both original and mirrored orientations).
+    heptagon = [(-18, 6), (-11, -12), (1, -13), (11, -12), (18, 12), (19, 17), (-5, 18)]
+    expected = Fraction(361152, 625)
+    for ring in (heptagon, [(-x, y) for x, y in heptagon]):
+        r_pruned = emr.largest_rectangle(ring, threads=2)
+        assert r_pruned is not None
+        assert r_pruned.exact.area == expected
+        assert r_pruned.exact.area.as_fraction() == expected
+        by_type = emr.largest_by_type(ring)
+        assert max(item.exact.area for item in by_type.values()) == expected
 
 
 def test_version_matches_metadata():
