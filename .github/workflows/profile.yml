@@ -130,6 +130,14 @@ on:
         required: false
         default: false
         type: boolean
+      scope_policy:
+        description: 'Expected input scope policy (use general-position for pre-#98 solver_ref runs)'
+        required: false
+        default: 'current'
+        type: choice
+        options:
+          - current
+          - general-position
 
 permissions:
   contents: read
@@ -187,9 +195,17 @@ jobs:
           MODES: ${{ inputs.modes || 'full 1 4' }}
           REPEATS: ${{ inputs.repeats || '3' }}
           TIMEOUT_S: ${{ inputs.timeout_seconds || '120' }}
+          SCOPE_POLICY: ${{ inputs.scope_policy || 'current' }}
           INPUT_RUN_CHECKS: ${{ inputs.run_checks }}
           INPUT_INCLUDE_ASM: ${{ inputs.include_assembly_counters }}
         run: |
+          case "$SCOPE_POLICY" in
+            current|general-position) ;;
+            *)
+              echo "::error::Unknown scope_policy: $SCOPE_POLICY (expected current or general-position)"
+              exit 1
+              ;;
+          esac
           # Resolve typed boolean inputs without GitHub Actions `&& ... || 'true'`
           # fallback so `false` is preserved on workflow_dispatch and workflow_call,
           # while `release` (where inputs are unset/empty) defaults both to `true`.
@@ -221,6 +237,7 @@ jobs:
             echo "modes=$MODES"
             echo "repeats=$REPEATS"
             echo "timeout_seconds=$TIMEOUT_S"
+            echo "scope_policy=$SCOPE_POLICY"
             echo "run_checks=$RUN_CHECKS"
             echo "include_assembly_counters=$INCLUDE_ASM"
             echo "runner_image=$RUNNER_IMAGE"
@@ -255,6 +272,7 @@ jobs:
             echo "modes=$MODES"
             echo "repeats=$REPEATS"
             echo "timeout_s=$TIMEOUT_S"
+            echo "scope_policy=$SCOPE_POLICY"
             echo "run_checks=$RUN_CHECKS"
             echo "include_asm=$INCLUDE_ASM"
             echo "solver_sha=$SOLVER_SHA"
@@ -383,6 +401,7 @@ jobs:
           WORKLOAD_LABEL: ${{ steps.workload.outputs.workload_label }}
           VALIDATOR_ARGS: ${{ steps.workload.outputs.validator_args }}
           TIMEOUT_S: ${{ steps.env.outputs.timeout_s }}
+          SCOPE_POLICY: ${{ steps.env.outputs.scope_policy }}
           SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
           RAY_SHA: ${{ steps.env.outputs.ray_sha }}
           BUILD_DESC: ${{ steps.env.outputs.build_desc }}
@@ -406,6 +425,7 @@ jobs:
               profile-output \
               --check-only \
               --check-output "$CHECK_CSV" \
+              --scope-policy "$SCOPE_POLICY" \
               --solver-rev "$SOLVER_SHA" \
               --ray-rev "$RAY_SHA" \
               --build "$BUILD_DESC" \
@@ -432,6 +452,7 @@ jobs:
           MODES: ${{ steps.env.outputs.modes }}
           REPEATS: ${{ steps.env.outputs.repeats }}
           TIMEOUT_S: ${{ steps.env.outputs.timeout_s }}
+          SCOPE_POLICY: ${{ steps.env.outputs.scope_policy }}
           INCLUDE_ASM: ${{ steps.env.outputs.include_asm }}
           SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
           RAY_SHA: ${{ steps.env.outputs.ray_sha }}
@@ -462,6 +483,7 @@ jobs:
             profile-output \
             --overwrite \
             --workload-name "$WORKLOAD_LABEL" \
+            --scope-policy "$SCOPE_POLICY" \
             --solver-rev "$SOLVER_SHA" \
             --ray-rev "$RAY_SHA" \
             --build "$BUILD_DESC" \

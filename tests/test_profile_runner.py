@@ -56,6 +56,9 @@ if check_mode:
     if name == "case-straight":
         print(f"{name},5,,error" + ("," * 28) + "prs: degenerate input: vertex 1 is collinear with its neighbours")
         sys.exit(0)
+    if name == "case-collinear-err":
+        print(f"{name},8,,error" + ("," * 28) + "GeneralPositionError: vertices 1 2 5 are collinear")
+        sys.exit(0)
     if name == "case-empty-err":
         print(f"{name},8,,error" + ("," * 28))
         sys.exit(0)
@@ -362,6 +365,88 @@ class TestProfileRunner(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(row["scope_rejection"], "1")
             self.assertEqual(run["in_scope_cases"], 1)
+
+            # Check-only mode must also flag unexpected rejection under current and accept it under general-position.
+            manifest_chk = root / "corpus_chk.json"
+            manifest_chk.write_text(json.dumps({"schema": "realistic-corpus-v1", "cases": [
+                {"id": "case-collinear-err", "cohort": "office", "vertices": sq,
+                 "properties": {"collinear_triples": 1, "straight_vertices": 0, "in_scope_expected": False}},
+            ]}), encoding="utf-8")
+            for policy, want_rc, want_status in (("current", 1, "error"), ("general-position", 0, "scope_rejection")):
+                out_csv = root / f"check-{policy}.csv"
+                proc = subprocess.run(
+                    [sys.executable, str(ROOT / "tools" / "profile_runner.py"), str(fake_bin), str(manifest_chk),
+                     str(root / f"chk-{policy}"), "--check-only", "--check-output", str(out_csv),
+                     "--scope-policy", policy, "--solver-rev", "abc", "--ray-rev", "def", "--build", "Release",
+                     "--timeout", "10", "--progress", "none", "--heartbeat", "0"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(proc.returncode, want_rc, proc.stderr + proc.stdout)
+                with out_csv.open(encoding="utf-8") as fh:
+                    rows = list(csv.DictReader(fh))
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["status"], want_status)
+
+    def test_unexpected_acceptance_of_out_of_scope_case_fails_in_timing_and_check_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = make_fake_binary(root)
+            straight_ring = [[0, 0], [2, 0], [4, 0], [4, 3], [0, 3]]
+            collinear_ring = [[0, 0], [6, 0], [6, 4], [4, 4], [4, 2], [2, 2], [2, 6], [0, 6]]
+            cases_by_policy = [
+                (
+                    "current",
+                    {"id": "case-straight-accepted", "cohort": "office", "vertices": straight_ring,
+                     "properties": {"collinear_triples": 1, "straight_vertices": 1, "in_scope_expected": False}},
+                ),
+                (
+                    "general-position",
+                    {"id": "case-collinear-accepted", "cohort": "office", "vertices": collinear_ring,
+                     "properties": {"collinear_triples": 1, "straight_vertices": 0, "in_scope_expected": False}},
+                ),
+            ]
+            for policy, case in cases_by_policy:
+                with self.subTest(policy=policy, case=case["id"]):
+                    manifest = root / f"unexpected-accept-{policy}.json"
+                    manifest.write_text(json.dumps({"schema": "realistic-corpus-v1", "cases": [case]}), encoding="utf-8")
+
+                    # Timing mode: fake solver succeeds on this id, which must fail as an error (not solved).
+                    out_dir = root / f"timing-{policy}"
+                    proc = subprocess.run(
+                        [sys.executable, str(ROOT / "tools" / "profile_runner.py"), str(fake_bin), str(manifest),
+                         str(out_dir), "--workload-name", f"unexpected-accept-{policy}", "--scope-policy", policy,
+                         "--solver-rev", "abc", "--ray-rev", "def", "--build", "Release",
+                         "--modes", "1", "--repeats", "1", "--timeout", "10", "--progress", "none", "--heartbeat", "0"],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
+                    run = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+                    self.assertEqual(run["in_scope_cases"], 0)
+                    with (out_dir / "summary.csv").open(encoding="utf-8") as fh:
+                        srows = list(csv.DictReader(fh))
+                    self.assertEqual(len(srows), 1)
+                    self.assertEqual(srows[0]["solved"], "0")
+                    self.assertEqual(srows[0]["scope_rejection"], "0")
+                    self.assertEqual(srows[0]["error"], "1")
+                    rep = json.loads((out_dir / "repeats.jsonl").read_text(encoding="utf-8").splitlines()[0])
+                    self.assertEqual(rep["status"], "error")
+                    self.assertIn("unexpected acceptance", " ".join(rep.get("diagnostics") or []))
+
+                    # Check-only mode: fake solver returns check rows, which must fail as mismatch.
+                    out_csv = root / f"check-accept-{policy}.csv"
+                    proc_chk = subprocess.run(
+                        [sys.executable, str(ROOT / "tools" / "profile_runner.py"), str(fake_bin), str(manifest),
+                         str(root / f"check-dir-{policy}"), "--check-only", "--check-output", str(out_csv),
+                         "--scope-policy", policy, "--solver-rev", "abc", "--ray-rev", "def", "--build", "Release",
+                         "--timeout", "10", "--progress", "none", "--heartbeat", "0"],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(proc_chk.returncode, 1, proc_chk.stderr + proc_chk.stdout)
+                    with out_csv.open(encoding="utf-8") as fh:
+                        crows = list(csv.DictReader(fh))
+                    self.assertEqual(len(crows), 1)
+                    self.assertEqual(crows[0]["status"], "mismatch")
+                    self.assertIn("unexpected acceptance", crows[0]["diagnostic"])
 
     def test_projectmir_reference_match_and_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -842,6 +927,10 @@ class TestProfileRunner(unittest.TestCase):
         self.assertIn("INPUT_INCLUDE_ASM: ${{ inputs.include_assembly_counters }}", wf)
         self.assertNotIn("inputs.run_checks ||", wf)
         self.assertNotIn("inputs.include_assembly_counters ||", wf)
+        self.assertIn("scope_policy:", wf)
+        self.assertIn("SCOPE_POLICY: ${{ inputs.scope_policy || 'current' }}", wf)
+        self.assertIn("- general-position", wf)
+        self.assertGreaterEqual(wf.count('--scope-policy "$SCOPE_POLICY"'), 2)
         self.assertIn("workflow_dispatch:", wf)
         self.assertIn("workflow_call:", wf)
         self.assertIn("release:", wf)

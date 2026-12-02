@@ -97,14 +97,16 @@ SCOPE_POLICIES = ("current", "general-position")
 
 
 def expected_in_scope(case: dict[str, Any], policy: str) -> bool:
-    props = case.get("properties") or {}
-    if policy == "general-position":
-        return bool(props.get("in_scope_expected", props.get("in_scope", props.get("collinear_triples", 0) == 0)))
-    if policy != "current":
+    if policy not in SCOPE_POLICIES:
         raise ValueError(f"unknown scope policy {policy!r} (expected one of {SCOPE_POLICIES})")
+    props = case.get("properties") or {}
     if case.get("scope") == "rejected" or case.get("expected_diagnostic"):
         return False
-    return int(props.get("straight_vertices", 0) or 0) == 0
+    if int(props.get("straight_vertices", 0) or 0) > 0:
+        return False
+    if policy == "general-position":
+        return bool(props.get("in_scope_expected", props.get("in_scope", props.get("collinear_triples", 0) == 0)))
+    return True
 
 
 def is_expected_rejection(case: dict[str, Any], message: str) -> bool:
@@ -118,14 +120,14 @@ def is_expected_rejection(case: dict[str, Any], message: str) -> bool:
         return False
     msg = message.lower()
     expected_diag = (case.get("expected_diagnostic") or "").lower()
-    if case.get("scope_policy") == "general-position":
-        # The pre-#98 rule, unchanged, so archived runs reproduce exactly.
-        collinear = (case.get("properties") or {}).get("collinear_triples", 0) > 0
-        return (collinear and "collinear" in msg) or (bool(expected_diag) and expected_diag in msg)
     if expected_diag:
         return expected_diag in msg
     if case.get("in_scope", True):
         return False
+    if case.get("scope_policy") == "general-position":
+        props = case.get("properties") or {}
+        if props.get("collinear_triples", 0) > 0 or int(props.get("straight_vertices", 0) or 0) > 0:
+            return "collinear" in msg or "straight" in msg
     return any(word in msg for word in ("collinear", "straight", "degenerate", "simple"))
 
 
@@ -408,7 +410,14 @@ def run_check_only(
                     if ref:
                         ref_ok = area_ok and math.isclose(area, ref["area"], rel_tol=1e-12, abs_tol=0.0)
                         row["ref_match"] = "yes" if ref_ok else "NO"
-                    if agree and valid and oracle_ok and count_ok and area_ok and ref_ok:
+                    if not case.get("in_scope", True):
+                        row["status"] = "mismatch"
+                        row["diagnostic"] = (
+                            f"unexpected acceptance: out of scope under "
+                            f"{case.get('scope_policy', 'current')!r} policy"
+                        )
+                        failures += 1
+                    elif agree and valid and oracle_ok and count_ok and area_ok and ref_ok:
                         row["status"] = "ok"
                     else:
                         row["status"] = "mismatch"
@@ -553,7 +562,11 @@ class ProgressReporter:
         elif status == "scope_rejection":
             detail = "scope_rejection"
         else:
-            detail = f"ERROR (exit={record.get('exit_code')})"
+            diags = record.get("diagnostics") or []
+            if diags:
+                detail = f"ERROR ({diags[0]})"
+            else:
+                detail = f"ERROR (exit={record.get('exit_code')})"
 
         counts_str = (
             f"ok={self.counts['solved']} rej={self.counts['scope_rejection']} "
@@ -701,6 +714,20 @@ def run_one(
 
     if not (all(map(math.isfinite, [seconds, area] + corners)) and seconds >= 0 and area > 0 and rect_type):
         return dict(record, status="error")
+
+    if not case.get("in_scope", True):
+        policy = case.get("scope_policy", "current")
+        return dict(
+            record,
+            status="error",
+            n=n_verts,
+            reflex=reflex,
+            seconds=seconds,
+            area=area,
+            type=rect_type,
+            corners=corners,
+            diagnostics=[f"unexpected acceptance: out of scope under {policy!r} policy"],
+        )
 
     stages: dict[str, float] = {}
     counters: dict[str, int] = {}
