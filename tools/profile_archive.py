@@ -53,9 +53,10 @@ ARCHIVED_DIR_RE = re.compile(r"-run(\d{6,})$")
 # One portable directory name: no separators, no leading dot or dash.
 BUNDLE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 # Windows profile names may contain spaces, so that component runs to the next separator (or
-# the end of a quoted string, code span or line). Unix account names cannot contain spaces.
+# the end of a quoted string, code span or line). Match the Windows Users segment
+# case-insensitively (e.g. C:\users\...), while keeping Unix /home and /Users case-sensitive.
 HOME_RE = re.compile(
-    r"[A-Za-z]:(?:\\\\|\\|/)+Users(?:\\\\|\\|/)+[^\\/'\"`\r\n]+"
+    r"[A-Za-z]:(?:\\\\|\\|/)+(?i:Users)(?:\\\\|\\|/)+[^\\/'\"`\r\n]+"
     r"|/(?:home|Users)/(?!runner(?:[/\s'\"]|$))[^/\s'\"]+"
 )
 
@@ -112,15 +113,30 @@ def check_bundle_name(name: str) -> str:
     return name
 
 
+def _is_link_or_junction(path: pathlib.Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(is_junction and is_junction())
+
+
 def bundle_dest(root: pathlib.Path, solver: str, name: str) -> pathlib.Path:
-    """spec/profile/runs/<solver7>/<name>, refusing anything that resolves outside the runs directory."""
+    """spec/profile/runs/<solver7>/<name>, refusing symlinks/junctions or escapes from root."""
     check_bundle_name(name)
-    runs = (root / RUNS_DIR).resolve()
+    resolved_root = root.resolve()
+    runs = resolved_root / RUNS_DIR
     dest = runs / solver[:7] / name
-    for p in (dest.parent, dest):
-        if p.is_symlink():
-            raise SystemExit(f"error: {p} is a symbolic link; refusing to write through it")
-    if dest.resolve().parent.parent != runs:
+    # Check every ancestor from resolved_root through dest before creating or replacing anything,
+    # so a symlink or Windows junction at spec/, spec/profile/, or spec/profile/runs/ cannot
+    # redirect writes outside the checkout.
+    cur = resolved_root
+    for part in (*RUNS_DIR.parts, solver[:7], name):
+        cur = cur / part
+        if _is_link_or_junction(cur):
+            raise SystemExit(f"error: {cur} is a symbolic link or junction; refusing to write through it")
+        if cur.exists() and cur.resolve() != cur:
+            raise SystemExit(f"error: {cur} resolves outside {resolved_root}")
+    if dest.resolve() != dest or dest.resolve().parent.parent != runs:
         raise SystemExit(f"error: {dest} resolves outside {runs}")
     return dest
 
@@ -175,16 +191,38 @@ def archive_dir(src: pathlib.Path, root: pathlib.Path, name: str, bundle: tuple[
     if missing:
         raise SystemExit(f"error: {src} lacks {', '.join(missing)}; an incomplete run is not archived")
     dest = bundle_dest(root, solver, name)
-    if dest.exists():
-        if not force:
-            raise SystemExit(f"error: {dest.relative_to(root)} already exists (use --force to replace it)")
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    copied = copy_bundle(src, dest, redact)
-    if bundle:
-        # The original artifact's name, so that `sha256sum -c bundle.sha256` checks that file.
-        digest, tarball_name = bundle
-        (dest / "bundle.sha256").write_text(f"{digest}  {tarball_name}\n", encoding="utf-8", newline="\n")
+    if dest.exists() and not force:
+        raise SystemExit(f"error: {dest.relative_to(root)} already exists (use --force to replace it)")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Stage and validate the new copy in a sibling directory first, so a failed copy or
+    # validation never deletes or corrupts an existing archive.
+    stage = pathlib.Path(tempfile.mkdtemp(prefix=f".{name}.stage-", dir=dest.parent))
+    try:
+        copied = copy_bundle(src, stage, redact)
+        if bundle:
+            # The original artifact's name, so that `sha256sum -c bundle.sha256` checks that file.
+            digest, tarball_name = bundle
+            (stage / "bundle.sha256").write_text(f"{digest}  {tarball_name}\n", encoding="utf-8", newline="\n")
+        staged_missing = missing_evidence(stage)
+        if staged_missing:
+            raise SystemExit(f"error: staged archive lacks {', '.join(staged_missing)}")
+        load_run_json(stage)  # verify redacted run.json remains valid JSON
+        if not dest.exists():
+            stage.rename(dest)
+        else:
+            suffix = stage.name.rsplit("-", 1)[-1]
+            backup = dest.parent / f".{name}.backup-{suffix}"
+            dest.rename(backup)
+            try:
+                stage.rename(dest)
+            except BaseException:
+                backup.rename(dest)
+                raise
+            shutil.rmtree(backup)
+    except BaseException:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+        raise
     print(f"archived {len(copied)} files to {dest.relative_to(root).as_posix()}")
     return dest
 
