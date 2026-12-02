@@ -42,6 +42,7 @@ jobs:
       has_python: ${{ steps.meta.outputs.has_python }}
       py_version: ${{ steps.meta.outputs.py_version }}
       prs_minor: ${{ steps.meta.outputs.prs_minor }}
+      prs_min_version: ${{ steps.meta.outputs.prs_min_version }}
       prs_version: ${{ steps.meta.outputs.prs_version }}
       prs_git_tag: ${{ steps.meta.outputs.prs_git_tag }}
     steps:
@@ -358,6 +359,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           PRS_VERSION: ${{ needs.prepare.outputs.prs_version }}
           PRS_MINOR: ${{ needs.prepare.outputs.prs_minor }}
+          PRS_MIN_VERSION: ${{ needs.prepare.outputs.prs_min_version }}
           HAS_PYTHON: ${{ needs.prepare.outputs.has_python }}
           PY_VERSION: ${{ needs.prepare.outputs.py_version }}
         run: |
@@ -366,6 +368,7 @@ jobs:
             --version "$VERSION" \
             --prs-version "$PRS_VERSION" \
             --prs-minor "$PRS_MINOR" \
+            --prs-min-version "$PRS_MIN_VERSION" \
             --has-python "$HAS_PYTHON" \
             --py-version "$PY_VERSION" \
             --assets-dir release-assets \
