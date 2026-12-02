@@ -309,6 +309,47 @@ core cases are in scope, including the six the baseline excluded: `G3-01-rebate-
 - **Check time:** median 12.4 s per case for full plus pruned; the slowest is
   `S11-spiky12-000` at 156.8 s.
 
+**Timing (`profile_runner.py`, modes `full 1 4`, 3 repeats interleaved, timeout 120 s):**
+
+| Tier | Cases | In scope | Scope rejections | Mode `4` solved (3/3) | Mode `1` solved (3/3) | Mode `full` solved (3/3) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `core` | 55 | 55 | 0 | **55/55** | **55/55** | **55/55** |
+| `stress` (`n = 32..60`) | 4 | 4 | 0 | 1/4 (`n = 36`, 17.64 s) | 1/4 (`n = 36`, 54.62 s) | 0/4 (4 TO) |
+
+No errors and no timeouts in the core tier (495/495 invocations solved). In the stress tier,
+`R11-office-long-facade36` now solves 3/3 in modes `4` and `1`. In the baseline it was a
+partial (110.0 s) in mode `4` only. It still times out in mode `full`. The three traced
+outlines (`n = 32, 48, 60`) still time out in every mode (30 of 36 stress invocations).
+
+| Cohort (`core`) | Cases | Mode `full` median (max) | Mode `1` median (max) | Mode `4` median (max) | Median 4-thread speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Office-style (`office`)** | 34 (`n = 4..28`) | 2.49 s (100.16 s) | 0.84 s (41.36 s) | **0.32 s** (12.65 s) | 2.74× |
+| **Non-office & control** | 21 (`n = 3..20`) | 9.60 s (49.69 s) | 2.95 s (21.37 s) | **1.10 s** (7.10 s) | 2.56× |
+
+- **The cohorts are not comparable with the baseline table.** The office cohort now has 34
+  cases instead of 28, and the six added cases include some of the largest plans. Office plans
+  with `n ≤ 20` take 0.26 s median on 4 threads (max 6.71 s).
+- **Slowest cases (mode `full` / `1` / `4`, median s):**
+  - `R11-office-bays28-near` (`n = 28`): 100.16 / 41.36 / 12.65
+  - `R11-office-tapered24`: 63.74 / 20.62 / 6.80
+  - `S12-orthL18-000` (formerly excluded): 57.53 / 16.39 / 5.16
+  - `R11-office-offset-wings20`: 50.30 / 19.33 / 6.71
+  - `S8-star20-000` (non-office): 49.69 / 21.37 / 7.10
+- **The formerly excluded cases are not outliers.** On 4 threads they take 0.10 s
+  (`G3-01-rebate-collinear`), 0.30 s (`G3-02-setbacks-same-line`), 1.16 s (`S7-orth12-000`),
+  5.16 s (`S12-orthL18-000`), and 6.69 s (`R11-office-bays28-as-drawn`, `n = 28`).
+- **The same 49 cases against the baseline:** total median time fell from 450.2 s to 229.6 s
+  in mode `1` and from 118.5 s to 77.0 s in mode `4`. The per-case median ratio is 1.07
+  (mode `1`) and 1.19 (mode `4`), so the small cases did not get faster. The two runs use
+  different solver revisions (`ac5aab2` and `6b288a5`) on a laptop whose clock varies, so
+  this comparison does not attribute a speed-up or a slow-down to any change.
+- **Digests:**
+  - `core-run/repeats.jsonl`: `1ad495745a6babf42439fe6450b9a5fb39db33a162f3c8dfe7272a5a0502682d`
+  - `core-run/summary.csv`: `b21be97fdab0d99f2996bc020b25f3b3ccd591e027f71d18f2a4a31f78b03297`
+  - `core-run/cohort_summary.csv`: `56de7c2a5148a8a5f8fda6d994cf4e17f6237a96fc388d1901ccf81513fc92cb`
+  - `stress-run/repeats.jsonl`: `8a64d773bc0c9594163d9915ba6b3ca3fdd32a80214e7a6d7401300cc8945111`
+  - `stress-run/summary.csv`: `1869ac6158fdf6beb2c3ed06d7458de95a00c481c83a090018c237db732d9c94`
+
 ## 9.8 Reproducing every table
 
 ### Hosted GitHub Actions (`profile.yml`)
@@ -381,4 +422,8 @@ python3 tools/profile_runner.py build/choi_benchmark "$CORPUS" "$OUT/core-check"
 python3 tools/profile_runner.py build/choi_benchmark "$CORPUS" "$OUT/core-run" \
   --workload-name realistic-core --solver-rev 6b288a5 --ray-rev 6f3314ac --build "Release local" \
   --modes full 1 4 --repeats 3 --timeout 120 --expect-profile core
+python3 tools/profile_runner.py build/choi_benchmark \
+  exact-max-rectangle-issue-10/run-2026-11-29/corpus-all/corpus.json "$OUT/stress-run" \
+  --workload-name realistic-stress --tier stress --solver-rev 6b288a5 --ray-rev 6f3314ac \
+  --build "Release local" --modes full 1 4 --repeats 3 --timeout 120
 ```
