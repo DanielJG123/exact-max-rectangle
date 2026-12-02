@@ -218,8 +218,10 @@ To produce the release archive from that configuration, run
 
 Prebuilt wheels (`.whl`) and source distributions (`.tar.gz`) will be published on
 [GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) starting
-with the next release after `v0.1.0` (`v0.1.0` contains the C++ package only; PyPI
-publishing via OIDC is held back until the repository is public, see #48). Once published:
+with the next release after `v0.1.0` (`v0.1.0` contains the C++ package only). PyPI
+publishing is not enabled yet: the release workflow's `publish-pypi` job stays switched off
+until a PyPI trusted publisher is configured and the `PUBLISH_PYPI` variable is set (#48).
+Once published:
 
 ```sh
 pip install exact_max_rectangle-<version>-<python>-<platform>.whl
