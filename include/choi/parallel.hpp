@@ -81,6 +81,7 @@ void parallel_for(size_t n, int threads, Fn&& fn) {
         try {
             pool.emplace_back([&work, w] {
                 work(w);
+                FieldValue::clear_thread_cache();
                 flint_cleanup();
             });
         } catch (...) {  // out of threads: the ones started, and the caller, do the work

@@ -115,6 +115,9 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring) {
 }
 
 int main(int argc, char** argv) {
+    // Issue #102: cross-check every ArbFilterFT rejection in TypeF::feasible_by_rays against
+    // exact FieldValue feasibility throughout the test_largest run.
+    const choi::TypeF::ArbCrossCheckScope arb_cross_check;
     if (argc > 1 && std::string(argv[1]).find_first_not_of("0123456789") != std::string::npos) {
         std::ifstream in(argv[1]);
         if (!in) {
@@ -142,8 +145,12 @@ int main(int argc, char** argv) {
                 std::cout << name << ": FAILED with an exception (" << e.what() << ")\n";
             }
         }
-        std::cout << "test_largest: " << checks << " checks, " << failures << " failures (" << skipped << " polygons rejected)\n";
         check(choi::largest_detail::invalid_candidates() == 0, "a candidate failed the exact containment check on input in general position (issue #3)");
+        check(choi::TypeF::global_arb_filter_disagreements().load() == 0,
+              "an ArbFilterFT rejection disagreed with exact feasibility (issue #102)");
+        std::cout << "test_largest: " << checks << " checks, " << failures << " failures (" << skipped
+                  << " polygons rejected, " << choi::TypeF::global_arb_filter_rejections().load()
+                  << " Arb rejections cross-checked)\n";
         return failures == 0 ? 0 : 1;
     }
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
@@ -183,7 +190,10 @@ int main(int argc, char** argv) {
             default: check_polygon("spiral(2, " + std::to_string(400 + s) + ")", prs_test::spiral(2, 400 + s)); break;
         }
     }
-    std::cout << "test_largest: " << checks << " checks, " << failures << " failures\n";
     check(choi::largest_detail::invalid_candidates() == 0, "a candidate failed the exact containment check on input in general position (issue #3)");
-        return failures == 0 ? 0 : 1;
+    check(choi::TypeF::global_arb_filter_disagreements().load() == 0,
+          "an ArbFilterFT rejection disagreed with exact feasibility (issue #102)");
+    std::cout << "test_largest: " << checks << " checks, " << failures << " failures ("
+              << choi::TypeF::global_arb_filter_rejections().load() << " Arb rejections cross-checked)\n";
+    return failures == 0 ? 0 : 1;
 }
