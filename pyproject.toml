@@ -77,7 +77,8 @@ CHOI_BUILD_PYTHON = "ON"
 [tool.cibuildwheel]
 build = "cp39-* cp310-* cp311-* cp312-* cp313-*"
 skip = "*-win32 *-manylinux_i686 *-musllinux*"
-test-requires = ["pytest"]
+# mpmath is pure Python, so test_mpmath_real_is_not_silently_truncated runs on every wheel.
+test-requires = ["pytest", "mpmath"]
 test-command = "pytest {project}/tests/python"
 
 [tool.cibuildwheel.linux]

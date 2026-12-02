@@ -164,19 +164,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install system dependencies and pinned pedestrian-ray-shooting
-        run: |
-          sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build cmake
-          PRS_GIT_TAG="$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' CMakeLists.txt | awk '{print $2}' | head -n1)"
-          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$RUNNER_TEMP/prs-src"
-          git -C "$RUNNER_TEMP/prs-src" checkout "$PRS_GIT_TAG"
-          cmake -S "$RUNNER_TEMP/prs-src" -B "$RUNNER_TEMP/prs-build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
-          cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build cmake
+      # The same verified release archive the wheels and users install (#117).
+      - name: Install the pinned pedestrian-ray-shooting release archive
+        id: prs
+        uses: ./.github/actions/fetch-prs
       - name: Build extension and run pytest
+        env:
+          PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
         run: |
-          python -m pip install --upgrade pip pytest numpy
-          CMAKE_PREFIX_PATH="$RUNNER_TEMP/prs-install" \
+          # numpy and mpmath let the array and non-binary64 real tests run instead of skipping.
+          python -m pip install --upgrade pip pytest numpy mpmath
+          CMAKE_PREFIX_PATH="$PRS_PREFIX" \
           CMAKE_ARGS="-DPRS_SOURCE_DIR=/nonexistent" \
             python -m pip install .
           pytest -v tests/python
