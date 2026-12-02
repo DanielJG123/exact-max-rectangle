@@ -156,6 +156,45 @@ just inside or just outside.
   such a point. Main's families.hpp found the same thing for types B to E (spec/03
   3.14, commit 60873a8).
 
+- **F12. A corner pinned at a vertex of el or e2 (issue #127).** Gamma's rule only clamps
+  c to the ends of e1. At a fixed orientation the area is W(s) H(s), with s the position of
+  c on e1. Its largest value on the segments is at the midpoint, clamped to the interval of s
+  where all three corners are on their closed edges. So the clamp can also stop at s where
+  the bottom-left corner is at an end of el, or the top-right corner at an end of e2. That
+  holds over a whole range of orientations, not only at a BC. The area of that pinned family
+  has its own local maxima, which are neither Gamma's critical points nor its BCs.
+  - Four more F1 shapes are evaluated for every F1 DS: ElA and ElB (bottom-left at the start
+    or end of el) and E2A and E2B (top-right at the start or end of e2). With the corner at w,
+    the left (right) side is the vertical line through w. c is on the line of e1 there, and
+    the remaining corner is on the line of e2 (el). Feasibility alone decides, with no
+    in-force test as for Mid, EndA and EndB. A feasible pinned rectangle is a rectangle in P,
+    so extra candidates cannot raise the maximum above the true one.
+  - The BCs of a pinned shape are c at an end of e1, the other corner at an end of its edge,
+    and the F11 flush orientations. The pinned corner has no BC condition.
+  - **Deduplication.** The rectangle depends on the vertex only, so the end of edge k and the
+    start of edge k + 1 give the same DS. Each is kept once, as the start of the edge leaving
+    the vertex (`TypeF::canonical`), unless that edge is already in Z.
+  - **Chart filter (`TypeF::pin_fits`, exact).** The pinned corner's quarter-turn wedge must
+    lie in P's angle at w, and c must be reached from w along the wedge's side towards e1.
+    The chart is skipped when the arcs of orientations allowed by these conditions and the
+    chart's own arc do not meet pairwise. This is why the bounds use the vertex (not the
+    whole edge) for a pinned corner.
+  - **Evidence.**
+    - `S8-valtr16-000` (local corpus, §9.7): 43.647953198246782 before, 43.648342843845228
+      after, the value ProjectMIR recorded. The optimum has its bottom-left corner pinned at a
+      vertex, c on one edge and the top-right on another, at an interior critical point of
+      the pinned family.
+    - 300 random convex polygons with integer vertices in [-20, 20]^2 (6 to 10 vertices):
+      58 got a larger area, all type F, and one that had returned no rectangle now returns
+      one. An independent numerical reference solves a concave program per orientation and
+      maximises over the orientation. It matches the new area on all 300 polygons (relative
+      difference at most 3e-11); the old areas were below it on those 59.
+    - Regression: `test_regressions`, issue #127. A convex heptagon has exact optimum
+      361152/625 with rational corners (538.8966 before), and its mirror image is checked
+      too. Both use the full and the pruned solver.
+  - **Cost.** On `S8-valtr16-000`, pruned mode evaluates 756 DSs instead of 475. It takes
+    about 1.3 times as long, and so does full mode.
+
 **Case-(2) events: our method (gap G3).**
 - **Candidates.** For each vertex u, the leftward foot eta-bar(u) stays on one edge
   between consecutive horizontal alignments of u with other vertices. Those are O(n)
