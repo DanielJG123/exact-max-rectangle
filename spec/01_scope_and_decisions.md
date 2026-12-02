@@ -39,7 +39,7 @@ Target bounds: O(n^3 log n) time and O(kn^2) space (arXiv Theorem 1, hole-free c
 
 | ID | Question | Options | Recommendation |
 |---|---|---|---|
-| D1 | Degenerate input | (a) Reject input that violates general position, and fail loudly when a coincidence the paper excludes shows up at run time. (b) Symbolic perturbation (simulation of simplicity) so every input is handled. | (a) for v1. It matches the paper. (b) is a separate research project. |
+| D1 | Degenerate input | (a) Reject input that violates general position, and fail loudly when a coincidence the paper excludes shows up at run time. (b) Symbolic perturbation (simulation of simplicity) so every input is handled. (c) Handle collinear vertices natively, layer by layer. | **Decided: (c)** (#3, #82, #83, PR #98). The public rectangle entry points accept every simple polygon accepted by `prs::SimplePolygon`, including polygons with non-consecutive collinear vertices; three consecutive collinear vertices (a straight angle) are still rejected by the polygon class and can be removed with `without_straight_angles`. (a) was the v1 rule (spec/03 3.27) and stays available as `require_general_position`. The degeneracy audit is `spec/collinear_audit.md`, and the completeness argument and output contract are spec/03 3.39. (b) was not needed. |
 | D2 | Repository | | Its own repository. |
 | D3 | One repository with three CMake targets, or three repositories | | One repository with three targets: shared exact layer, one CI. |
 | D4 | Copy ProjectMIR's exact layer, or depend on it | | Copy the few headers with attribution to ProjectMIR (same author, GPL-3.0), then evolve them separately. |

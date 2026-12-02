@@ -143,14 +143,37 @@ Requires **GMP** (with C++ bindings `gmpxx`), **MPFR**, and **FLINT ≥ 3.0**:
 
 \* Ubuntu 22.04 ships FLINT 2.8 and Debian 12 ships FLINT 2.9, which fail `ChoiDependencies.cmake` (FLINT ≥ 3.0 is required). On older Linux releases, build FLINT ≥ 3.0 from source.
 
-You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, matching the
-pinned `v0.2.0` release of
+You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, at least `0.2.1`, matching the
+pinned `v0.2.1` release of
 [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)).
-Extract a release archive or install it to a prefix from the `v0.2.0` tag (on macOS with
-Homebrew, pass `-DCMAKE_PREFIX_PATH="$(brew --prefix)"` so CMake finds Homebrew GMP):
+Download its release archive, verify its SHA-256 against the digest pinned in
+[`tools/prs-release.sha256`](tools/prs-release.sha256) (and upstream `SHA256SUMS.txt` on the
+`v0.2.1` release), and extract it. The extracted directory is a CMake prefix:
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
+# Linux (and MSYS2). Each step runs only if the previous one succeeded, so nothing is
+# extracted unless the checksum matches. Prefix: ./pedestrian-ray-shooting-0.2.1
+curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.1/pedestrian-ray-shooting-0.2.1.tar.gz &&
+  echo "f32bc49724b58f28f842a79893ede86eb28e01658cde5998e77771070b73005a  pedestrian-ray-shooting-0.2.1.tar.gz" | sha256sum -c &&
+  tar -xzf pedestrian-ray-shooting-0.2.1.tar.gz
+```
+
+```sh
+# macOS
+curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.1/pedestrian-ray-shooting-0.2.1.tar.gz &&
+  echo "f32bc49724b58f28f842a79893ede86eb28e01658cde5998e77771070b73005a  pedestrian-ray-shooting-0.2.1.tar.gz" | shasum -a 256 -c &&
+  tar -xzf pedestrian-ray-shooting-0.2.1.tar.gz
+```
+
+This is the archive the release workflow installs in every job
+(`python3 tools/release_helper.py fetch-prs --dest DIR` does the same download, checksum
+verification against both the local pin and upstream `SHA256SUMS.txt`, and extraction), and
+one job checks that it matches the pinned source. To build from source instead, install from
+the `v0.2.1` tag (on macOS with Homebrew, pass `-DCMAKE_PREFIX_PATH="$(brew --prefix)"` so
+CMake finds Homebrew GMP):
+
+```sh
+git clone --branch v0.2.1 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
 cmake -S prs-src -B prs-build -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
 cmake --install prs-build --prefix /path/to/prs-install
 ```
@@ -162,8 +185,8 @@ Download `exact-max-rectangle-<version>.tar.gz` and `SHA256SUMS.txt` from the
 verify the checksum, and extract:
 
 ```sh
-sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf exact-max-rectangle-<version>.tar.gz
+sha256sum -c SHA256SUMS.txt --ignore-missing &&   # macOS: shasum -a 256 -c --ignore-missing
+  tar -xzf exact-max-rectangle-<version>.tar.gz
 ```
 
 Add both prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard dependency prefix
@@ -211,10 +234,10 @@ To produce the release archive from that configuration, run
 
 ## Building
 
-Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread.
+Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread. Note: `include/choi/algebraic.hpp` uses FLINT's internal Sturm real-root counter `_fmpz_poly_num_real_roots_sturm` (verified on FLINT 3.0.1 through 3.6.0).
 Source builds use `PRS_SOURCE_DIR` (by default `../pedestrian-ray-shooting`) if it
 points to a checkout. Without a checkout, a build with tests disabled can use the
-installed ray-shooting package. Otherwise CMake fetches the pinned v0.2.0 sources
+installed ray-shooting package. Otherwise CMake fetches the pinned v0.2.1 sources
 from GitHub. The tests use fixtures from those sources.
 
 **Windows (MSYS2).** Install MSYS2's mingw64 toolchain and libraries:

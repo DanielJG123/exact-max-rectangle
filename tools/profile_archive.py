@@ -22,7 +22,7 @@ are replaced by ``<home>`` in archived text files, since the repository is publi
 runner paths (``/home/runner``) are kept. A Windows profile name is redacted up to the next
 path separator, so names with spaces are removed whole.
 
-A bundle counts as archived only when it holds all of ``EXPECTED_FILES``: ``run.json`` alone
+A bundle counts as archived only when all of ``EXPECTED_FILES`` are present and nonempty: ``run.json`` alone
 is written before the first repeat, so an interrupted run or copy is not evidence.
 """
 from __future__ import annotations
@@ -142,7 +142,12 @@ def bundle_dest(root: pathlib.Path, solver: str, name: str) -> pathlib.Path:
 
 
 def missing_evidence(d: pathlib.Path) -> list[str]:
-    return [f for f in EXPECTED_FILES if not (d / f).is_file()]
+    missing = []
+    for name in EXPECTED_FILES:
+        path = d / name
+        if not path.is_file() or path.stat().st_size == 0:
+            missing.append(name)
+    return missing
 
 
 def load_run_json(src: pathlib.Path) -> dict:

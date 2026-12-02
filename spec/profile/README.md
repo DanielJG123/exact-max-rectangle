@@ -47,7 +47,7 @@ example `thread-sweep-local-star24`).
 The bundle directory name (`NAME`, or the workload label from `run.json`) must be a single
 directory name of letters, digits, `.`, `_` and `-`. The tool refuses any destination that
 would resolve outside `spec/profile/runs/`, before it creates or (with `--force`) removes
-anything. It also refuses a run that lacks any of `run.json`, `repeats.jsonl`, `summary.csv`
+anything. It also requires nonempty `run.json`, `repeats.jsonl`, `summary.csv`
 and `report.md`: `profile_runner.py` writes `run.json` before the first repeat, so that file
 alone is not evidence.
 
@@ -61,7 +61,7 @@ goes whole. Pass `--keep-paths` only for a private copy.
 `python3 tools/profile_archive.py check` (CI job "Cited profiling runs are archived", and the
 `check_profile_archive` CTest) fails when a Markdown file under `spec/` cites a GitHub Actions
 run, by an `actions/runs/<id>` link or a 10–12 digit number on a line that mentions a run, that
-has no complete bundle under `spec/profile/runs/` (all four files above). A run that is deliberately cited without a bundle,
+has no complete bundle under `spec/profile/runs/` (all four files above, each nonempty). A run that is deliberately cited without a bundle,
 for example one whose artifact had already expired, goes in `unarchived_runs.txt` with a reason:
 
 ```text
