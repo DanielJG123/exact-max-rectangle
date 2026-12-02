@@ -1,5 +1,8 @@
 # Collinear input: the problem and the options (issue #3, 2026-11-28)
 
+> **Historical (2026-11-28).** Collinear input is now supported: see spec/03 3.39, the audit in
+> `spec/collinear_audit.md`, and PR #98. This note records the options as they stood before.
+
 This note is self-contained. It explains why exact-max-rectangle cannot yet accept polygons with
 three or more collinear vertices, what has been tried, and three ways forward with their costs
 and risks.
