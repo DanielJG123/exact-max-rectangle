@@ -160,7 +160,8 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
         for (int b = 0; b < n; ++b)
             for (int c = 0; c < n; ++c) {
                 if (a == b || a == c || b == c) continue;
-                for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB}) all.push_back(FDS{a, b, c, -1, s});
+                for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB, FDS::ElA, FDS::ElB, FDS::E2A, FDS::E2B})
+                    if (F.canonical(FDS{a, b, c, -1, s}) == FDS{a, b, c, -1, s}) all.push_back(FDS{a, b, c, -1, s});
                 for (int d = 0; d < n; ++d)
                     if (d != a && d != b && d != c) all.push_back(FDS{a, b, c, d, FDS::Fixed});
             }

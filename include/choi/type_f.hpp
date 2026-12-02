@@ -9,6 +9,9 @@
 //   the intersections of the line of e1 with those of el and e2, or at the endpoint of e1
 //   closer to it (Section 7, Fig. 10(a)).
 // - F2, Z = {e1, el, er, e2}: also the bottom-right corner on er, which fixes c (Fig. 10(b)).
+// - F1 pinned (reading F12, issue #127): the bottom-left corner at an end of el, or the
+//   top-right at an end of e2, where Gamma's midpoint would put that corner off its edge.
+//   Gamma clamps c to e1 only, so these rectangles and their own local maxima were missed.
 //
 // Events (Section 7): (1) two vertices aligned horizontally (vertical alignments are the
 // same events a quarter turn away); (2) delta-bar(eta-bar(u)) meets p. At each event the
@@ -237,12 +240,19 @@ inline Frac y_at(const LocalLin& E1, const LocalLin& E2, const Frac& X) {
 }
 }  // namespace fdetail
 
-// A DS of type F in canonical roles. F1: br == -1. shape (F1 only): where c is on e1.
+// A DS of type F in canonical roles. F1: br == -1. shape (F1 only): which constraint fixes
+// c on e1. Mid, EndA and EndB are Gamma's (c at the midpoint of wt, or at the start or end of
+// e1). ElA and ElB pin the bottom-left corner at the start or end of el, E2A and E2B the
+// top-right corner at the start or end of e2 (reading F12, issue #127): there the midpoint
+// would put that corner off its edge, and the area is largest with the corner at the vertex.
 struct FDS {
-    enum Shape { Mid = 0, EndA = 1, EndB = 2, Fixed = 3 };
+    enum Shape { Mid = 0, EndA = 1, EndB = 2, Fixed = 3, ElA = 4, ElB = 5, E2A = 6, E2B = 7 };
     int e1 = -1, e2 = -1, el = -1, er = -1;
     Shape shape = Mid;
     bool f2() const { return er >= 0; }
+    // F1 with the bottom-left (top-right) corner pinned at a vertex of el (e2).
+    bool pinned_left() const { return !f2() && (shape == ElA || shape == ElB); }
+    bool pinned_right() const { return !f2() && (shape == E2A || shape == E2B); }
     bool operator<(const FDS& o) const {
         return std::tie(e1, e2, el, er, shape) < std::tie(o.e1, o.e2, o.el, o.er, o.shape);
     }
@@ -336,6 +346,32 @@ class TypeF {
             return qsub(cy, qy_at(Ela, Elb, cx));
         };
         const QFrac zero = qconst(0), one = qconst(1);
+        if (Z.pinned_left() || Z.pinned_right()) {
+            // One corner at a vertex w (reading F12). Bottom-left at w: the left side is
+            // x = w_x, so c is on the line of e1 above w and the top-right on the line of e2
+            // level with c. Top-right at w: c is on the line of e1 level with w and the
+            // bottom-left on the line of el below c.
+            QFrac qL, qB, qR, qT;
+            if (Z.pinned_left()) {
+                const QLocalLin W = Vq(Z.shape == FDS::ElA ? Z.el : P_.next(Z.el), q);
+                qL = qlin(W.X);
+                qB = qlin(W.Y);
+                qT = qreduce(qy_at(A, Bv, qL));
+                qR = qreduce(qx_at(E2a, E2b, qT));
+            } else {
+                const QLocalLin W = Vq(Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2), q);
+                qR = qlin(W.X);
+                qT = qlin(W.Y);
+                qL = qreduce(qx_at(A, Bv, qT));
+                qB = qreduce(qy_at(Ela, Elb, qL));
+            }
+            // c's parameter along e1, (c - A) . d / |d|^2: its denominator is (1 + t^2) |e1|^2,
+            // never 0, whichever way e1 points.
+            const QFrac dd = qadd(qmul(dX, dX), qmul(dY, dY));
+            QFrac qs = qreduce(qdiv(qadd(qmul(qsub(qL, aX), dX), qmul(qsub(qT, aY), dY)), dd));
+            return {qL.to_frac(), qB.to_frac(), qR.to_frac(), qT.to_frac(), qs.to_frac(),
+                    std::move(qL), std::move(qB), std::move(qR), std::move(qT), std::move(qs)};
+        }
         QFrac qs;
         if (!Z.f2()) {
             if (Z.shape == FDS::EndA) qs = zero;
@@ -389,9 +425,70 @@ class TypeF {
         return a;
     }
     Frac area(const FDS& Z, int q) const { return area_q(Z, q).to_frac(); }
+    // A pinned corner depends on its vertex only, not on which edge at the vertex is el (e2):
+    // the bottom-left at the end of edge k is the same rectangle as at the start of edge k + 1.
+    // Each is kept once, at the start of the edge that leaves the vertex, unless that edge is
+    // already in Z (reading F12).
+    FDS canonical(FDS Z) const {
+        if (Z.f2()) return Z;
+        auto free_edge = [&](int e) { return e != Z.e1 && e != Z.e2 && e != Z.el; };
+        if (Z.shape == FDS::ElB && free_edge(P_.next(Z.el))) Z.el = P_.next(Z.el), Z.shape = FDS::ElA;
+        else if (Z.shape == FDS::E2B && free_edge(P_.next(Z.e2))) Z.e2 = P_.next(Z.e2), Z.shape = FDS::E2A;
+        return Z;
+    }
+    // Where a pinned corner at w can be, as arcs of directions of its wedge's first side a:
+    // a = u for the bottom-left (the wedge from u to v), a = -u for the top-right (from -u to
+    // -v). Three closed arcs must meet pairwise (necessary conditions, exact on the vertices'
+    // rational coordinates; touching counts as meeting). False when they do not in chart q,
+    // so that no rectangle of Z is oriented in that chart (reading F12):
+    // - the wedge is in P's angle at w, from the edge leaving w counterclockwise to the edge
+    //   entering it: a from `out` to `back` turned a quarter turn clockwise;
+    // - c, on e1, is reached from w along the wedge's other side (v, bottom-left) or its first
+    //   (-u, top-right): that direction is between those of e1's ends;
+    // - a is in chart q (turned a half turn for the top-right).
+    bool pin_fits(const FDS& Z, int q) const {
+        if (!Z.pinned_left() && !Z.pinned_right()) return true;
+        const int w = Z.shape == FDS::ElA ? Z.el : Z.shape == FDS::ElB ? P_.next(Z.el)
+                    : Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2);
+        using V2 = std::pair<Rational, Rational>;
+        const prs::Point& W = P_.vertex(w);
+        auto from_w = [&](int i) { return V2{P_.vertex(i).x - W.x, P_.vertex(i).y - W.y}; };
+        auto cw = [](const V2& a) { return V2{a.second, -a.first}; };  // a quarter turn clockwise
+        auto cross = [](const V2& a, const V2& b) { return Rational(a.first * b.second - a.second * b.first); };
+        auto dot = [](const V2& a, const V2& b) { return Rational(a.first * b.first + a.second * b.second); };
+        const V2 out = from_w(P_.next(w)), back = from_w(P_.prev(w));
+        // The angle at w is below a quarter turn: no wedge fits at any orientation.
+        if (sgn(cross(out, back)) >= 0 && sgn(dot(out, back)) > 0) return false;
+        // Is p in the counterclockwise arc from a to b (closed)? Angles from a, in [0, 2 pi).
+        auto half = [&](const V2& a, const V2& v) {
+            const int c = sgn(cross(a, v));
+            return c > 0 || (c == 0 && sgn(dot(a, v)) > 0) ? 0 : 1;
+        };
+        auto in_arc = [&](const V2& a, const V2& b, const V2& p) {
+            if (sgn(cross(a, p)) == 0 && sgn(dot(a, p)) > 0) return true;  // p along a
+            const int hb = half(a, b), hp = half(a, p);
+            if (hp != hb) return hp < hb;
+            return sgn(cross(p, b)) >= 0;
+        };
+        using Arc = std::pair<V2, V2>;
+        auto meet = [&](const Arc& x, const Arc& y) { return in_arc(x.first, x.second, y.first) || in_arc(y.first, y.second, x.first); };
+        static const int ax[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+        const int k = ((q + (Z.pinned_right() ? 2 : 0)) % 4 + 4) % 4;
+        const Arc chart{V2{Rational(ax[k][0]), Rational(ax[k][1])}, V2{Rational(ax[(k + 1) % 4][0]), Rational(ax[(k + 1) % 4][1])}};
+        const Arc wedge{out, cw(back)};
+        if (!meet(wedge, chart)) return false;
+        V2 ea = from_w(Z.e1), eb = from_w(P_.next(Z.e1));
+        if (sgn(cross(ea, eb)) == 0) return true;  // w on the line of e1: no short arc
+        if (sgn(cross(ea, eb)) < 0) std::swap(ea, eb);
+        if (Z.pinned_left()) ea = cw(ea), eb = cw(eb);  // v = a turned a quarter turn
+        const Arc to_e1{ea, eb};
+        return meet(to_e1, chart) && meet(to_e1, wedge);
+    }
     // F1: the shape is Gamma's (the midpoint on e1, else the closer endpoint) at (q, t).
+    // A pinned shape (reading F12) is always taken: feasibility alone decides, and a feasible
+    // pinned rectangle is a rectangle in P whichever piece is in force.
     bool active(const FDS& Z, int q, const RealRoot& t) const {
-        if (Z.f2()) return true;
+        if (Z.f2() || Z.pinned_left() || Z.pinned_right()) return true;
         FDS M = Z;
         M.shape = FDS::Mid;
         const Frac& sf = rect(M, q).s;
@@ -528,12 +625,15 @@ class TypeF {
                                  qmul(qsub(Y, qlin(l.Y)), qlin(b.Y - a.Y)));
             out.push_back(qreduce(d).N.to_poly());
         };
-        if (Z.shape == FDS::Mid || Z.f2()) {  // c at an end of e1
+        if (Z.shape == FDS::Mid || Z.f2() || Z.pinned_left() || Z.pinned_right()) {  // c at an end of e1
             out.push_back(r.s.N);
             out.push_back((r.qs.N - r.qs.D).to_poly());
         }
-        for (int w : {Z.e2, P_.next(Z.e2)}) at_end(r.qR, r.qT, Z.e2, w);  // top-right at an end of e2
-        for (int w : {Z.el, P_.next(Z.el)}) at_end(r.qL, r.qB, Z.el, w);  // bottom-left at an end of el
+        // A pinned corner is at its vertex at every orientation: no condition for it.
+        if (!Z.pinned_right())
+            for (int w : {Z.e2, P_.next(Z.e2)}) at_end(r.qR, r.qT, Z.e2, w);  // top-right at an end of e2
+        if (!Z.pinned_left())
+            for (int w : {Z.el, P_.next(Z.el)}) at_end(r.qL, r.qB, Z.el, w);  // bottom-left at an end of el
         if (Z.f2())
             for (int w : {Z.er, P_.next(Z.er)}) at_end(r.qR, r.qB, Z.er, w);  // bottom-right at an end of er
         if (!Z.f2()) {
@@ -574,6 +674,7 @@ class TypeF {
             fl = lower_double(*above);
         }
         for (int q = 0; q < 4; ++q) {
+            if (!pin_fits(Z, q)) continue;  // a pinned corner's wedge is outside P at w (F12)
             // Pruned mode: skip the chart if no rectangle of Z oriented in it can beat *above.
             if (above_sq && sgn(FieldValue(charts ? (*charts)[static_cast<size_t>(q)] : chart_bound_sq(Z, q)) - *above_sq) < 0)
                 continue;
@@ -1213,7 +1314,8 @@ class TypeF {
                 auto& local_found = per_u_found[ui];
                 auto add_f1 = [&](int e1, int e2, int el) {
                     if (e1 < 0 || e2 < 0 || el < 0 || e1 == e2 || e1 == el || e2 == el) return;
-                    for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB}) local_found.insert(FDS{e1, e2, el, -1, s});
+                    for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB, FDS::ElA, FDS::ElB, FDS::E2A, FDS::E2B})
+                        local_found.insert(canonical(FDS{e1, e2, el, -1, s}));
                 };
                 auto add_f2 = [&](int e1, int e2, int el, int er) {
                     if (e1 < 0 || e2 < 0 || el < 0 || er < 0) return;
@@ -1351,6 +1453,21 @@ class TypeF {
         if (!Z.f2() && Z.shape == FDS::EndB) return {P_.next(Z.e1), P_.next(Z.e1)};
         return edge_ends(Z.e1);
     }
+    // Likewise the bottom-left corner of ElA and ElB, and the top-right of E2A and E2B (F12).
+    Ends bottom_left(const FDS& Z) const {
+        if (Z.pinned_left()) {
+            const int w = Z.shape == FDS::ElA ? Z.el : P_.next(Z.el);
+            return {w, w};
+        }
+        return edge_ends(Z.el);
+    }
+    Ends top_right(const FDS& Z) const {
+        if (Z.pinned_right()) {
+            const int w = Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2);
+            return {w, w};
+        }
+        return edge_ends(Z.e2);
+    }
     // F2 (issue #52): the corners satisfy TL + BR = TR + BL, each on its closed edge. If the
     // two sums' x ranges, or y ranges, are disjoint (closed intervals; touching is kept), no
     // rectangle exists.
@@ -1451,7 +1568,7 @@ class TypeF {
             if (below(b.bound)) b.dropped = Bounded::Diagonal;
             return;
         }
-        const Ends tl = top_left(Z), e2 = edge_ends(Z.e2), el = edge_ends(Z.el);
+        const Ends tl = top_left(Z), e2 = top_right(Z), el = bottom_left(Z);
         Rational w = far_sq(tl, e2, &cache), h = far_sq(tl, el, &cache);
         if (Z.f2()) {
             w = std::min(w, far_sq(Z.el, Z.er, &cache));
@@ -1494,8 +1611,9 @@ class TypeF {
     // (TR - BR).
     Rational chart_bound_sq(const FDS& Z, int q, BoundCache* cache = nullptr, bool diagonal_checked = false) const {
         if (!diagonal_checked && diagonal_sums_disjoint(Z)) return 0;  // no rectangle of Z at all (issue #52)
+        if (!pin_fits(Z, q)) return 0;  // reading F12
         const Ends tl = top_left(Z);
-        Rational w = extent_sq(tl, edge_ends(Z.e2), q, cache), h = extent_sq(edge_ends(Z.el), tl, q + 1, cache);  // TR - TL along u; TL - BL along v
+        Rational w = extent_sq(tl, top_right(Z), q, cache), h = extent_sq(bottom_left(Z), tl, q + 1, cache);  // TR - TL along u; TL - BL along v
         if (Z.f2()) {
             w = std::min(w, extent_sq(edge_ends(Z.el), edge_ends(Z.er), q, cache));      // BR - BL along u
             h = std::min(h, extent_sq(edge_ends(Z.er), edge_ends(Z.e2), q + 1, cache));  // TR - BR along v
@@ -1510,13 +1628,13 @@ class TypeF {
     Rational area_bound_sq(const FDS& Z) const {
         if (diagonal_sums_disjoint(Z)) return 0;  // issue #52
         const Ends tl = top_left(Z);
-        Rational w = far_sq(tl, edge_ends(Z.e2)), h = far_sq(tl, edge_ends(Z.el));
+        Rational w = far_sq(tl, top_right(Z)), h = far_sq(tl, bottom_left(Z));
         if (Z.f2()) {
             w = std::min(w, far_sq(Z.el, Z.er));
             h = std::min(h, far_sq(Z.e2, Z.er));
         }
         Rational bound = w * h;
-        bound = std::min(bound, tri_sq(tl, edge_ends(Z.e2), edge_ends(Z.el)));  // top-left corner between TR and BL
+        bound = std::min(bound, tri_sq(tl, top_right(Z), bottom_left(Z)));  // top-left corner between TR and BL
         if (Z.f2()) {
             bound = std::min(bound, tri_sq(Z.e2, Z.e1, Z.er));  // top-right
             bound = std::min(bound, tri_sq(Z.er, Z.e2, Z.el));  // bottom-right
