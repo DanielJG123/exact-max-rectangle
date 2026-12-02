@@ -44,6 +44,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <map>
@@ -269,10 +270,32 @@ struct FCandidate {
 class TypeF {
    public:
     explicit TypeF(const prs::RayShooter& R, bool has_collinear = false)
-        : R_(R), FR_(R), FR_rat_(R), P_(R.polygon()), n_(P_.size()), convex_(P_.strictly_convex()),
-          has_collinear_(has_collinear) {}
-    // Tests: also run feasible_by_scan at every feasibility check and count disagreements.
+        : R_(R), FR_(R), FR_rat_(R), walker_arb_(R.mesh()), P_(R.polygon()), n_(P_.size()),
+          convex_(P_.strictly_convex()), has_collinear_(has_collinear) {}
+    // Tests: also run feasible_by_scan at every feasibility check and verify every ArbFilterFT
+    // rejection against the exact FieldValue path, counting disagreements.
     void set_cross_check(bool on) { cross_check_ = on; }
+    // Tests (issue #102): enable ArbFilterFT rejection cross-checking across all TypeF instances
+    // (including those created internally by largest() / largest_rectangle_full()).
+    static std::atomic<bool>& arb_cross_check_flag() {
+        static std::atomic<bool> on{false};
+        return on;
+    }
+    static std::atomic<long>& global_arb_filter_rejections() {
+        static std::atomic<long> count{0};
+        return count;
+    }
+    static std::atomic<long>& global_arb_filter_disagreements() {
+        static std::atomic<long> count{0};
+        return count;
+    }
+    struct ArbCrossCheckScope {
+        bool prev;
+        explicit ArbCrossCheckScope(bool on = true) : prev(arb_cross_check_flag().exchange(on)) {}
+        ~ArbCrossCheckScope() { arb_cross_check_flag().store(prev); }
+        ArbCrossCheckScope(const ArbCrossCheckScope&) = delete;
+        ArbCrossCheckScope& operator=(const ArbCrossCheckScope&) = delete;
+    };
     // Tests: generate the DSs the earlier way (separate vertex tables, alignment polynomials
     // rebuilt per gap), the reference for issue #50's generator.
     void set_reference_generation(bool on) { reference_generation_ = on; }
@@ -492,11 +515,14 @@ class TypeF {
         FDS M = Z;
         M.shape = FDS::Mid;
         const Frac& sf = rect(M, q).s;
-        if (sign_at(sf.D, t) == 0) return false;
-        const FieldValue s = value_at(sf, t);
-        if (Z.shape == FDS::Mid) return sgn(s) >= 0 && sgn(s - FieldValue(1)) <= 0;
-        if (Z.shape == FDS::EndA) return sgn(s) < 0;
-        return sgn(s - FieldValue(1)) > 0;
+        const int sd = sign_at(sf.D, t);
+        if (sd == 0) return false;
+        const int sn = sign_at(sf.N, t);
+        const int s_sgn = sn * sd;
+        if (Z.shape == FDS::EndA) return s_sgn < 0;
+        const int s1_sgn = sign_at(sf.N - sf.D, t) * sd;
+        if (Z.shape == FDS::Mid) return s_sgn >= 0 && s1_sgn <= 0;
+        return s1_sgn > 0;
     }
 
     // Gamma_theta(Z) is a rectangle in P with its contacts on their (closed) edges, exactly.
@@ -511,44 +537,137 @@ class TypeF {
     // Corners on their closed edges (O(1)), then the four sides by ray shooting: from the
     // top-left corner (on e1) rightward and downward, from the top-right (on e2) downward,
     // from the bottom-left (on el) rightward. Each must reach the next corner.
+    // For irrational orientations, a 64-bit FLINT Arb filter first tests width/height, closed
+    // edge membership, and speculative MeshWalker<ArbFilterFT> walks to reject clearly
+    // infeasible candidates without exact Q(t*) arithmetic; any ambiguous ball falls back to
+    // the exact FieldValue path below.
     bool feasible_by_rays(const FDS& Z, int q, const RealRoot& t) const {
         ++st().feasibility_checks;
         const Rect& r = rect(Z, q);
-        for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
-            if (sign_at(f->D, t) == 0) return false;
-        const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
-        if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
-        auto loc = [&](int i) {
-            const LocalLin l = V(i, q);
-            return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
-        };
-        auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
-            const auto a = loc(e), b = loc(P_.next(e));
-            return sgn((x - a.first) * (b.first - a.first) + (y - a.second) * (b.second - a.second)) >= 0 &&
-                   sgn((x - b.first) * (a.first - b.first) + (y - b.second) * (a.second - b.second)) >= 0;
-        };
-        if (!on_edge(Z.e1, L, T) || !on_edge(Z.e2, R, T) || !on_edge(Z.el, L, B)) return false;
-        if (Z.f2() && !on_edge(Z.er, R, B)) return false;
-        // World coordinates: invert local_lin (X = x + t y, Y = y - t x after q quarter turns).
-        const FieldValue tf = FieldValue::generator(t), s = FieldValue(1) + tf * tf;
-        auto world = [&](const FieldValue& X, const FieldValue& Y) {
-            FieldValue x = (X - tf * Y) / s, y = (Y + tf * X) / s;
-            for (int k = 0; k < ((q % 4) + 4) % 4; ++k) {
-                FieldValue nx = -y;
-                y = x;
-                x = nx;
+        const bool check_arb = cross_check_ || arb_cross_check_flag().load(std::memory_order_relaxed);
+        bool arb_rejected = false;
+        if (!t.is_rational()) {
+            ArbFilterFT tx;
+            t.enclosure(tx.v, ArbFilterFT::prec);
+            arb_t sd_arb;
+            arb_init(sd_arb);
+            eval_poly_arb(sd_arb, r.s.D, tx.v, ArbFilterFT::prec);
+            const bool sd_ok = !arb_contains_zero(sd_arb);
+            arb_clear(sd_arb);
+            ArbFilterFT L, B, R, T;
+            if (sd_ok && eval_frac_arb(L.v, r.L, tx.v) && eval_frac_arb(B.v, r.B, tx.v) &&
+                eval_frac_arb(R.v, r.R, tx.v) && eval_frac_arb(T.v, r.T, tx.v)) {
+                const ArbFilterFT W = R - L, H = T - B;
+                if (arb_is_nonpositive(W.v) || arb_is_nonpositive(H.v)) {
+                    arb_rejected = true;
+                } else {
+                    auto loc_arb = [&](int i) {
+                        const LocalLin l = V(i, q);
+                        ArbFilterFT lx, ly;
+                        eval_poly_arb(lx.v, l.X, tx.v);
+                        eval_poly_arb(ly.v, l.Y, tx.v);
+                        return std::make_pair(lx, ly);
+                    };
+                    // Returns -1 if strictly outside edge e, +1 if strictly interior, 0 if ambiguous/endpoint.
+                    auto edge_status = [&](int e, const ArbFilterFT& x, const ArbFilterFT& y) {
+                        const auto a = loc_arb(e), b = loc_arb(P_.next(e));
+                        const ArbFilterFT d1 = (x - a.first) * (b.first - a.first) + (y - a.second) * (b.second - a.second);
+                        if (arb_is_negative(d1.v)) return -1;
+                        const ArbFilterFT d2 = (x - b.first) * (a.first - b.first) + (y - b.second) * (a.second - b.second);
+                        if (arb_is_negative(d2.v)) return -1;
+                        if (arb_is_positive(d1.v) && arb_is_positive(d2.v)) return 1;
+                        return 0;
+                    };
+                    const int s_e1 = edge_status(Z.e1, L, T);
+                    const int s_e2 = s_e1 < 0 ? -1 : edge_status(Z.e2, R, T);
+                    const int s_el = s_e2 < 0 ? -1 : edge_status(Z.el, L, B);
+                    if (s_e1 < 0 || s_e2 < 0 || s_el < 0 || (Z.f2() && edge_status(Z.er, R, B) < 0)) {
+                        arb_rejected = true;
+                    } else if (arb_is_positive(W.v) && arb_is_positive(H.v) && (s_e1 > 0 || s_e2 > 0 || s_el > 0)) {
+                        // Speculative Arb MeshWalker rejection on sides whose source is strictly interior to its edge.
+                        const ArbFilterFT denom = ArbFilterFT(1) + tx * tx;
+                        auto world_arb = [&](const ArbFilterFT& X, const ArbFilterFT& Y) {
+                            ArbFilterFT wx = (X - tx * Y) / denom, wy = (Y + tx * X) / denom;
+                            for (int k = 0; k < ((q % 4) + 4) % 4; ++k) {
+                                ArbFilterFT nx = -wy;
+                                wy = wx;
+                                wx = nx;
+                            }
+                            return std::make_pair(wx, wy);
+                        };
+                        const auto TL = world_arb(L, T), TR = world_arb(R, T), BL = world_arb(L, B), BR = world_arb(R, B);
+                        auto side_fails_arb = [&](int e, int status, const std::pair<ArbFilterFT, ArbFilterFT>& a,
+                                                  const std::pair<ArbFilterFT, ArbFilterFT>& b) {
+                            if (status <= 0) return false;
+                            try {
+                                const auto h = walker_arb_.from_edge(R_.mesh().fan[e][0], a.first, a.second,
+                                                                     b.first - a.first, b.second - a.second);
+                                const ArbFilterFT diff = h.t_num - h.t_den;
+                                return arb_is_negative(diff.v) != 0;
+                            } catch (const ArbAmbiguous&) {
+                                return false;
+                            }
+                        };
+                        if (side_fails_arb(Z.e1, s_e1, TL, TR) || side_fails_arb(Z.e1, s_e1, TL, BL) ||
+                            side_fails_arb(Z.e2, s_e2, TR, BR) || side_fails_arb(Z.el, s_el, BL, BR))
+                            arb_rejected = true;
+                    }
+                }
             }
-            return std::make_pair(x, y);
+            if (arb_rejected) {
+                ++st().arb_filter_rejections;
+                if (!check_arb) return false;
+            }
+        }
+        auto exact_feasible = [&]() -> bool {
+            for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
+                if (sign_at(f->D, t) == 0) return false;
+            const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
+            if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
+            auto loc = [&](int i) {
+                const LocalLin l = V(i, q);
+                return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
+            };
+            auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
+                const auto a = loc(e), b = loc(P_.next(e));
+                return sgn((x - a.first) * (b.first - a.first) + (y - a.second) * (b.second - a.second)) >= 0 &&
+                       sgn((x - b.first) * (a.first - b.first) + (y - b.second) * (a.second - b.second)) >= 0;
+            };
+            if (!on_edge(Z.e1, L, T) || !on_edge(Z.e2, R, T) || !on_edge(Z.el, L, B)) return false;
+            if (Z.f2() && !on_edge(Z.er, R, B)) return false;
+            // World coordinates: invert local_lin (X = x + t y, Y = y - t x after q quarter turns).
+            const FieldValue tf = FieldValue::generator(t), s = FieldValue(1) + tf * tf;
+            auto world = [&](const FieldValue& X, const FieldValue& Y) {
+                FieldValue x = (X - tf * Y) / s, y = (Y + tf * X) / s;
+                for (int k = 0; k < ((q % 4) + 4) % 4; ++k) {
+                    FieldValue nx = -y;
+                    y = x;
+                    x = nx;
+                }
+                return std::make_pair(x, y);
+            };
+            const auto TL = world(L, T), TR = world(R, T), BL = world(L, B), BR = world(R, B);
+            auto side = [&](int e, const std::pair<FieldValue, FieldValue>& a, const std::pair<FieldValue, FieldValue>& b) {
+                const auto h = FR_.shoot_from_edge(P_.input_edge(e), a.first, a.second, b.first - a.first, b.second - a.second);
+                if (!arb_rejected) {
+                    ++st().feasibility_shots;
+                    st().feasibility_faces += h.faces_visited;
+                    st().feasibility_max_faces = std::max(st().feasibility_max_faces, h.faces_visited);
+                }
+                return h.reaches(FieldValue(1));
+            };
+            return side(Z.e1, TL, TR) && side(Z.e1, TL, BL) && side(Z.e2, TR, BR) && side(Z.el, BL, BR);
         };
-        const auto TL = world(L, T), TR = world(R, T), BL = world(L, B), BR = world(R, B);
-        auto side = [&](int e, const std::pair<FieldValue, FieldValue>& a, const std::pair<FieldValue, FieldValue>& b) {
-            const auto h = FR_.shoot_from_edge(P_.input_edge(e), a.first, a.second, b.first - a.first, b.second - a.second);
-            ++st().feasibility_shots;
-            st().feasibility_faces += h.faces_visited;
-            st().feasibility_max_faces = std::max(st().feasibility_max_faces, h.faces_visited);
-            return h.reaches(FieldValue(1));
-        };
-        return side(Z.e1, TL, TR) && side(Z.e1, TL, BL) && side(Z.e2, TR, BR) && side(Z.el, BL, BR);
+        const bool ok = exact_feasible();
+        if (arb_rejected) {
+            global_arb_filter_rejections().fetch_add(1, std::memory_order_relaxed);
+            if (ok) {
+                ++st().arb_filter_disagreements;
+                global_arb_filter_disagreements().fetch_add(1, std::memory_order_relaxed);
+            }
+            return false;
+        }
+        return ok;
     }
     // The earlier test: O(n) exact scan in Q(t*). No edge meets the open box, and its
     // centre is inside.
@@ -713,7 +832,7 @@ class TypeF {
                 if (fresh) {
                     AtAngle& a = it->second;
                     // equal areas are kept (ties, issue #6)
-                    a.small = above && sign_at(A.D, t) != 0 && value_at(A, t).below(*above);
+                    a.small = above && frac_below(A, t, *above);
                 }
                 return it->second;
             };
@@ -778,7 +897,7 @@ class TypeF {
         // Feasibility at the candidate orientations: checks, ray shots, triangles crossed by
         // those shots (total and largest), and disagreements with feasible_by_scan (cross-check).
         long feasibility_checks = 0, feasibility_shots = 0, feasibility_faces = 0, feasibility_max_faces = 0,
-             scan_disagreements = 0;
+             scan_disagreements = 0, arb_filter_rejections = 0, arb_filter_disagreements = 0;
         double generate_seconds = 0, evaluate_seconds = 0;  // run(): wall time of its two halves
     };
 
@@ -1689,6 +1808,7 @@ class TypeF {
         a.shots += b.shots, a.ds += b.ds, a.evaluated += b.evaluated, a.pruned += b.pruned;
         a.feasibility_checks += b.feasibility_checks, a.feasibility_shots += b.feasibility_shots;
         a.feasibility_faces += b.feasibility_faces, a.scan_disagreements += b.scan_disagreements;
+        a.arb_filter_rejections += b.arb_filter_rejections, a.arb_filter_disagreements += b.arb_filter_disagreements;
         a.diagonal_skips += b.diagonal_skips;
         a.feasibility_max_faces = std::max(a.feasibility_max_faces, b.feasibility_max_faces);
     }
@@ -1734,6 +1854,7 @@ class TypeF {
     const prs::RayShooter& R_;
     prs::FieldRayShooter<FieldValue> FR_;
     prs::FieldRayShooter<Rational> FR_rat_;
+    prs::MeshWalker<ArbFilterFT> walker_arb_;
     const prs::SimplePolygon& P_;
     int n_;
     bool convex_;

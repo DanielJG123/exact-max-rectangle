@@ -211,7 +211,7 @@ To produce the release archive from that configuration, run
 
 ## Building
 
-Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread.
+Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread. Note: `include/choi/algebraic.hpp` uses FLINT's internal Sturm real-root counter `_fmpz_poly_num_real_roots_sturm` (verified on FLINT 3.0.1 through 3.6.0).
 Source builds use `PRS_SOURCE_DIR` (by default `../pedestrian-ray-shooting`) if it
 points to a checkout. Without a checkout, a build with tests disabled can use the
 installed ray-shooting package. Otherwise CMake fetches the pinned v0.2.1 sources
