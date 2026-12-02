@@ -1,0 +1,4 @@
+# Pinned SHA-256 of pedestrian-ray-shooting release archives (#117): "<sha256>  <asset>".
+# v0.2.0 publishes no SHA256SUMS.txt; v0.2.1 and later are checked against both this pin and upstream.
+fe2a29579e19fdcf082c93439680de45ccac77182495f975e9b5204c98b57060  pedestrian-ray-shooting-0.2.0.tar.gz
+f32bc49724b58f28f842a79893ede86eb28e01658cde5998e77771070b73005a  pedestrian-ray-shooting-0.2.1.tar.gz
