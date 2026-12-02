@@ -76,30 +76,14 @@ prs::SimplePolygon build_polygon(const std::vector<RawPoint>& raw) {
     }
 }
 
-// Convert a RealRoot to a dyadic rational isolating interval (lo, hi) as Python Fractions.
-// Uses QQBAR_ENCLOSURE(x) intersected with a `bits`-precision arb enclosure, so the interval
-// is guaranteed to contain x and strictly isolate it from every other root of its minimal
-// polynomial.
-nb::tuple real_root_isolating_interval(const choi::RealRoot& x, int bits) {
-    if (bits < 2) throw nb::value_error("bits must be >= 2");
-    if (x.is_rational()) {
-        nb::object q = rational_to_fraction(x.rational_value());
-        return nb::make_tuple(q, q);
-    }
-    arb_t ball, refined;
-    arb_init(ball);
-    arb_init(refined);
-    qqbar_get_arb(refined, x.raw(), static_cast<slong>(bits));
-    // Intersect with the canonical isolating enclosure so isolation is guaranteed even at low `bits`.
-    const arb_srcptr enc = acb_realref(QQBAR_ENCLOSURE(x.raw()));
-    if (!arb_intersection(ball, refined, enc, static_cast<slong>(bits))) {
-        arb_set(ball, enc);
-    }
+// Convert an exact finite arb_t ball [mid - rad, mid + rad] into exact Python Fraction
+// endpoints (lo, hi) with no outward rounding.
+std::pair<nb::object, nb::object> arb_to_exact_fraction_interval(const arb_t x) {
     fmpz_t fa, fb, fexp;
     fmpz_init(fa);
     fmpz_init(fb);
     fmpz_init(fexp);
-    arb_get_interval_fmpz_2exp(fa, fb, fexp, ball);
+    arb_get_interval_fmpz_2exp(fa, fb, fexp, x);
 
     auto Fraction = nb::module_::import_("fractions").attr("Fraction");
     auto builtins = nb::module_::import_("builtins");
@@ -122,9 +106,37 @@ nb::tuple real_root_isolating_interval(const choi::RealRoot& x, int bits) {
     fmpz_clear(fa);
     fmpz_clear(fb);
     fmpz_clear(fexp);
+    return {std::move(lo), std::move(hi)};
+}
+
+// Convert a RealRoot to a dyadic rational isolating interval (lo, hi) as Python Fractions.
+// Intersects the exact dyadic endpoints of a `bits`-precision arb enclosure with those of
+// FLINT's canonical isolating enclosure QQBAR_ENCLOSURE(x) without outward rounding, so
+// [lo, hi] always contains x and strictly isolates it from every other root of its minimal
+// polynomial — even at low `bits` or large translated magnitudes.
+nb::tuple real_root_isolating_interval(const choi::RealRoot& x, int bits) {
+    if (bits < 2) throw nb::value_error("bits must be >= 2");
+    if (x.is_rational()) {
+        nb::object q = rational_to_fraction(x.rational_value());
+        return nb::make_tuple(q, q);
+    }
+    const arb_srcptr enc = acb_realref(QQBAR_ENCLOSURE(x.raw()));
+    arb_t refined;
+    arb_init(refined);
+    qqbar_get_arb(refined, x.raw(), static_cast<slong>(bits));
+
+    auto [enc_lo, enc_hi] = arb_to_exact_fraction_interval(enc);
+    auto [ref_lo, ref_hi] = arb_to_exact_fraction_interval(refined);
     arb_clear(refined);
-    arb_clear(ball);
-    return nb::make_tuple(lo, hi);
+
+    nb::object lo = nb::bool_(ref_lo > enc_lo) ? ref_lo : enc_lo;
+    nb::object hi = nb::bool_(ref_hi < enc_hi) ? ref_hi : enc_hi;
+    if (nb::bool_(lo > hi)) {
+        // Defensive fallback (impossible for valid overlapping enclosures of x).
+        lo = enc_lo;
+        hi = enc_hi;
+    }
+    return nb::make_tuple(std::move(lo), std::move(hi));
 }
 
 // Format a RealRoot to `digits` significant decimal digits using FLINT Arb refinement.

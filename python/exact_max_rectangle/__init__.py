@@ -40,94 +40,123 @@ def _int_to_hex(value: int) -> str:
     return format(value, "x")
 
 
-def _coerce_finite_exact(other: object) -> ExactNumber | None:
-    """Coerce an exact or finite real Python number to ExactNumber, or return None."""
+class _NonFiniteValue(Exception):
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+
+def _exact_integer_ratio(value: object) -> Tuple[int, int] | None:
+    """Recover an exact (numerator, denominator) integer pair without rounding to binary64.
+
+    Supports Integral, Rational, Decimal, and float/Real types that expose ``as_integer_ratio()``.
+    Raises ``_NonFiniteValue`` for non-finite values of supported types, and returns ``None``
+    for unsupported types (including ``numbers.Real`` types without ``as_integer_ratio()``).
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, numbers.Integral):
+        return (operator.index(value), 1)
+    if isinstance(value, numbers.Rational):
+        num = operator.index(value.numerator)
+        den = operator.index(value.denominator)
+        if den == 0:
+            raise ValueError("rational coordinate denominator must be nonzero")
+        return (num, den)
+    if isinstance(value, Decimal):
+        if value.is_nan():
+            raise _NonFiniteValue(math.nan)
+        if value.is_infinite():
+            raise _NonFiniteValue(math.inf if value > 0 else -math.inf)
+        return value.as_integer_ratio()
+    if isinstance(value, (float, numbers.Real)):
+        as_ratio = getattr(value, "as_integer_ratio", None)
+        if not callable(as_ratio):
+            return None
+        try:
+            ratio = as_ratio()
+        except ValueError as exc:
+            try:
+                is_nan = bool(value != value)
+            except TypeError:
+                is_nan = False
+            if is_nan:
+                raise _NonFiniteValue(math.nan) from exc
+            return None
+        except OverflowError as exc:
+            try:
+                is_pos = bool(value > 0)
+            except TypeError:
+                is_pos = False
+            raise _NonFiniteValue(math.inf if is_pos else -math.inf) from exc
+        try:
+            raw_num, raw_den = ratio
+            if isinstance(raw_num, bool) or isinstance(raw_den, bool):
+                return None
+            num = operator.index(raw_num)
+            den = operator.index(raw_den)
+        except (TypeError, ValueError):
+            return None
+        if den <= 0:
+            raise ValueError("as_integer_ratio() denominator must be positive")
+        return (num, den)
+    return None
+
+
+def _coerce_operand(other: object) -> ExactNumber | float | None:
+    """Coerce a comparison operand to ExactNumber, non-finite float, or None (NotImplemented)."""
     if isinstance(other, ExactNumber):
         return other
-    if isinstance(other, bool):
+    try:
+        ratio = _exact_integer_ratio(other)
+    except _NonFiniteValue as exc:
+        return exc.value
+    if ratio is None:
         return None
-    if isinstance(other, numbers.Integral):
-        return ExactNumber._from_rational(_int_to_hex(operator.index(other)), "1")
-    if isinstance(other, numbers.Rational):
-        return ExactNumber._from_rational(_int_to_hex(int(other.numerator)), _int_to_hex(int(other.denominator)))
-    if isinstance(other, Decimal):
-        if not other.is_finite():
-            return None
-        frac = Fraction(other)
-        return ExactNumber._from_rational(_int_to_hex(frac.numerator), _int_to_hex(frac.denominator))
-    if isinstance(other, (float, numbers.Real)):
-        fval = float(other)
-        if not math.isfinite(fval):
-            return None
-        frac = Fraction(fval)
-        return ExactNumber._from_rational(_int_to_hex(frac.numerator), _int_to_hex(frac.denominator))
-    return None
-
-
-def _nonfinite_float(other: object) -> float | None:
-    if isinstance(other, bool):
-        return None
-    if isinstance(other, Decimal):
-        if other.is_nan():
-            return math.nan
-        if other.is_infinite():
-            return math.inf if other > 0 else -math.inf
-        return None
-    if isinstance(other, (float, numbers.Real)) and not isinstance(
-        other, (numbers.Integral, numbers.Rational)
-    ):
-        fval = float(other)
-        if not math.isfinite(fval):
-            return fval
-    return None
+    return ExactNumber._from_rational(_int_to_hex(ratio[0]), _int_to_hex(ratio[1]))
 
 
 def _exact_eq(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_finite_exact(other)
-    if rhs is not None:
+    rhs = _coerce_operand(other)
+    if isinstance(rhs, ExactNumber):
         return ExactNumber._cmp(self, rhs) == 0
-    if _nonfinite_float(other) is not None:
+    if isinstance(rhs, float):
         return False
     return NotImplemented
 
 
 def _exact_lt(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_finite_exact(other)
-    if rhs is not None:
+    rhs = _coerce_operand(other)
+    if isinstance(rhs, ExactNumber):
         return ExactNumber._cmp(self, rhs) < 0
-    nf = _nonfinite_float(other)
-    if nf is not None:
-        return False if math.isnan(nf) else nf > 0
+    if isinstance(rhs, float):
+        return False if math.isnan(rhs) else rhs > 0
     return NotImplemented
 
 
 def _exact_le(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_finite_exact(other)
-    if rhs is not None:
+    rhs = _coerce_operand(other)
+    if isinstance(rhs, ExactNumber):
         return ExactNumber._cmp(self, rhs) <= 0
-    nf = _nonfinite_float(other)
-    if nf is not None:
-        return False if math.isnan(nf) else nf > 0
+    if isinstance(rhs, float):
+        return False if math.isnan(rhs) else rhs > 0
     return NotImplemented
 
 
 def _exact_gt(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_finite_exact(other)
-    if rhs is not None:
+    rhs = _coerce_operand(other)
+    if isinstance(rhs, ExactNumber):
         return ExactNumber._cmp(self, rhs) > 0
-    nf = _nonfinite_float(other)
-    if nf is not None:
-        return False if math.isnan(nf) else nf < 0
+    if isinstance(rhs, float):
+        return False if math.isnan(rhs) else rhs < 0
     return NotImplemented
 
 
 def _exact_ge(self: ExactNumber, other: object) -> bool:
-    rhs = _coerce_finite_exact(other)
-    if rhs is not None:
+    rhs = _coerce_operand(other)
+    if isinstance(rhs, ExactNumber):
         return ExactNumber._cmp(self, rhs) >= 0
-    nf = _nonfinite_float(other)
-    if nf is not None:
-        return False if math.isnan(nf) else nf < 0
+    if isinstance(rhs, float):
+        return False if math.isnan(rhs) else rhs < 0
     return NotImplemented
 
 
@@ -151,26 +180,16 @@ ExactNumber.__hash__ = _exact_hash  # type: ignore[method-assign]
 def _coord_to_rational_strs(value: object) -> Tuple[str, str]:
     if isinstance(value, bool):
         raise TypeError("polygon coordinates must be real numbers (not bool)")
-    if isinstance(value, numbers.Integral):
-        return (_int_to_hex(operator.index(value)), "1")
-    if isinstance(value, numbers.Rational):
-        return (_int_to_hex(int(value.numerator)), _int_to_hex(int(value.denominator)))
-    if isinstance(value, Decimal):
-        if not value.is_finite():
-            raise ValueError(f"polygon coordinate must be finite, got {value!r}")
-        frac = Fraction(value)
-        return (_int_to_hex(frac.numerator), _int_to_hex(frac.denominator))
-    if isinstance(value, (float, numbers.Real)):
-        fval = float(value)
-        if not math.isfinite(fval):
-            raise ValueError(f"polygon coordinate must be finite, got {value!r}")
-        # Every finite IEEE-754 float (including np.float32/np.float64) is an exact dyadic rational.
-        frac = Fraction(fval)
-        return (_int_to_hex(frac.numerator), _int_to_hex(frac.denominator))
-    raise TypeError(
-        f"unsupported coordinate type {type(value).__name__!r}; "
-        "expected Integral, Rational, Decimal, or float"
-    )
+    try:
+        ratio = _exact_integer_ratio(value)
+    except _NonFiniteValue as exc:
+        raise ValueError(f"polygon coordinate must be finite, got {value!r}") from exc
+    if ratio is None:
+        raise TypeError(
+            f"unsupported coordinate type {type(value).__name__!r}; "
+            "expected Integral, Rational, Decimal, or a Real exposing as_integer_ratio()"
+        )
+    return (_int_to_hex(ratio[0]), _int_to_hex(ratio[1]))
 
 
 def _convert_polygon(vertices: Iterable[PointLike]) -> list[Tuple[Tuple[str, str], Tuple[str, str]]]:
@@ -197,8 +216,8 @@ def largest_rectangle(vertices: Iterable[PointLike], threads: int = 1) -> Rectan
         polygons, zero-area polygons, consecutive collinear (straight-angle) vertices, and
         non-finite coordinates raise ``ValueError``. Coordinates may be ``numbers.Integral``
         (e.g. ``int``, ``numpy.int64``), ``numbers.Rational`` (e.g. ``fractions.Fraction``),
-        ``decimal.Decimal``, or ``float`` / ``numbers.Real`` (converted exactly as dyadic
-        rationals).
+        ``decimal.Decimal``, or ``float`` / ``numbers.Real`` exposing ``as_integer_ratio()``
+        (converted exactly; real types whose exact value cannot be recovered raise ``TypeError``).
     threads : int, default 1
         Number of solver threads (``0`` uses all hardware threads).
 

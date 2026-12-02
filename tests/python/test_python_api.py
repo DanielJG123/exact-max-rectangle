@@ -19,6 +19,50 @@ def _eval_poly(coeffs: tuple[int, ...], x: Fraction) -> Fraction:
     return acc
 
 
+def _count_real_roots_in_interval(coeffs: tuple[int, ...], lo: Fraction, hi: Fraction) -> int:
+    """Exact Sturm-sequence real root count of squarefree polynomial `coeffs` on [lo, hi]."""
+    assert lo < hi
+    assert _eval_poly(coeffs, lo) != 0 and _eval_poly(coeffs, hi) != 0
+
+    def trim(p: list[Fraction]) -> list[Fraction]:
+        while len(p) > 1 and p[-1] == 0:
+            p.pop()
+        return p
+
+    def poly_rem(a: list[Fraction], b: list[Fraction]) -> list[Fraction]:
+        r = list(a)
+        deg_b = len(b) - 1
+        lead_b = b[-1]
+        while len(r) - 1 >= deg_b and any(r):
+            shift = (len(r) - 1) - deg_b
+            factor = r[-1] / lead_b
+            for i in range(deg_b + 1):
+                r[shift + i] -= factor * b[i]
+            trim(r)
+        return trim(r)
+
+    p0 = trim([Fraction(c) for c in coeffs])
+    p1 = trim([p0[i] * i for i in range(1, len(p0))])
+    sturm = [p0, p1]
+    while len(sturm[-1]) > 1:
+        rem = poly_rem(sturm[-2], sturm[-1])
+        if not any(rem):
+            break
+        sturm.append([-c for c in rem])
+
+    def eval_f(p: list[Fraction], x: Fraction) -> Fraction:
+        acc = Fraction(0)
+        for c in reversed(p):
+            acc = acc * x + c
+        return acc
+
+    def variations(x: Fraction) -> int:
+        signs = [1 if v > 0 else -1 for v in (eval_f(p, x) for p in sturm) if v != 0]
+        return sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+
+    return variations(lo) - variations(hi)
+
+
 def test_axis_rectangle_exact():
     poly = [(0, 0), (4, 0), (4, 3), (0, 3)]
     r = emr.largest_rectangle(poly)
@@ -95,12 +139,18 @@ def test_irrational_algebraic_number_exactness():
     assert lo <= area <= hi
     if not area.is_rational:
         assert lo < area < hi
+        assert _count_real_roots_in_interval(poly_coeffs, lo, hi) == 1
         # Opposite signs at isolating endpoints certify the root lies in (lo, hi).
         v_lo = _eval_poly(poly_coeffs, lo)
         v_hi = _eval_poly(poly_coeffs, hi)
         assert v_lo * v_hi < 0
         with pytest.raises(ValueError):
             area.as_fraction()
+
+    # Low requested precision must still preserve certified root isolation (exact root count == 1).
+    lo2, hi2 = area.isolating_interval(2)
+    assert lo2 < area < hi2
+    assert _count_real_roots_in_interval(poly_coeffs, lo2, hi2) == 1
 
     dec50 = area.decimal(50)
     dec_val = Decimal(dec50)
@@ -113,6 +163,33 @@ def test_irrational_algebraic_number_exactness():
     dx1, dy1 = c[2][0] - c[1][0], c[2][1] - c[1][1]
     assert dx0 * dx1 + dy0 * dy1 == pytest.approx(0.0, abs=1e-11)
     assert math.hypot(dx0, dy0) * math.hypot(dx1, dy1) == pytest.approx(r.area, rel=1e-12)
+
+
+def test_isolating_interval_preserves_isolation_under_large_translation():
+    # Translating x-coordinates by 2**68 makes sibling roots differ only beyond 64 bits of the
+    # leading magnitude; default isolating_interval() (64 bits) must still isolate a single root.
+    shift = 1 << 68
+    poly = [(x + shift, y) for x, y in [(0, 0), (4, 1), (6, 4), (3, 7), (-1, 5), (-2, 2)]]
+    r = emr.largest_rectangle(poly)
+    assert r is not None
+
+    for bits in (2, 64):
+        lo_a, hi_a = r.exact.area.isolating_interval(bits)
+        assert lo_a < r.exact.area < hi_a
+        assert _count_real_roots_in_interval(r.exact.area.minimal_polynomial, lo_a, hi_a) == 1
+
+    # Check every irrational corner coordinate at the default 64 bits (especially shifted x).
+    checked_irrational_x = 0
+    for cx, cy in r.exact.corners:
+        for coord in (cx, cy):
+            lo, hi = coord.isolating_interval()
+            assert lo <= coord <= hi
+            if not coord.is_rational:
+                assert lo < coord < hi
+                assert _count_real_roots_in_interval(coord.minimal_polynomial, lo, hi) == 1
+        if not cx.is_rational:
+            checked_irrational_x += 1
+    assert checked_irrational_x > 0
 
 
 def test_float_and_fraction_exact_semantics():
@@ -415,6 +492,143 @@ def test_numbers_abc_integral_and_rational():
     r = emr.largest_rectangle(poly)
     assert r is not None
     assert r.exact.area == CustomInt(12)
+
+
+def test_real_value_between_adjacent_binary64_numbers():
+    # Value strictly between 1.0 and 1.0 + 2**-52: float(w) rounds silently to 1.0.
+    exact_w = Fraction((1 << 60) + 1, 1 << 60)
+    assert float(exact_w) == 1.0
+
+    class _BaseReal(numbers.Real):
+        def __init__(self, f: Fraction) -> None:
+            self._f = f
+
+        def __float__(self) -> float:
+            return float(self._f)
+
+        def __trunc__(self) -> int:
+            return math.trunc(self._f)
+
+        def __floor__(self) -> int:
+            return math.floor(self._f)
+
+        def __ceil__(self) -> int:
+            return math.ceil(self._f)
+
+        def __round__(self, ndigits=None):
+            return round(self._f, ndigits)
+
+        def __add__(self, other):
+            return NotImplemented
+
+        def __radd__(self, other):
+            return NotImplemented
+
+        def __neg__(self):
+            return type(self)(-self._f)
+
+        def __pos__(self):
+            return self
+
+        def __mul__(self, other):
+            return NotImplemented
+
+        def __rmul__(self, other):
+            return NotImplemented
+
+        def __truediv__(self, other):
+            return NotImplemented
+
+        def __rtruediv__(self, other):
+            return NotImplemented
+
+        def __pow__(self, exponent):
+            return NotImplemented
+
+        def __rpow__(self, base):
+            return NotImplemented
+
+        def __floordiv__(self, other):
+            return NotImplemented
+
+        def __rfloordiv__(self, other):
+            return NotImplemented
+
+        def __mod__(self, other):
+            return NotImplemented
+
+        def __rmod__(self, other):
+            return NotImplemented
+
+        def __lt__(self, other):
+            return NotImplemented
+
+        def __le__(self, other):
+            return NotImplemented
+
+        def __eq__(self, other):
+            return NotImplemented
+
+        def __abs__(self):
+            return type(self)(abs(self._f))
+
+        def __hash__(self) -> int:
+            return hash(self._f)
+
+    class ExactRatioReal(_BaseReal):
+        def as_integer_ratio(self) -> tuple[int, int]:
+            return self._f.as_integer_ratio()
+
+    class OpaqueReal(_BaseReal):
+        pass
+
+    unit = emr.largest_rectangle([(0, 0), (1, 0), (1, 1), (0, 1)])
+    assert unit is not None
+
+    # A numbers.Real exposing as_integer_ratio() keeps its exact value in coordinates and comparisons.
+    w_exact = ExactRatioReal(exact_w)
+    r_exact = emr.largest_rectangle([(0, 0), (w_exact, 0), (w_exact, 1), (0, 1)])
+    assert r_exact is not None
+    assert r_exact.exact.area.as_fraction() == exact_w
+    assert r_exact.exact.area == w_exact
+    assert hash(r_exact.exact.area) == hash(w_exact)
+    assert not (unit.exact.area == w_exact)
+    assert unit.exact.area < w_exact
+    assert r_exact.exact.area > 1
+
+    # A numbers.Real without as_integer_ratio() must be rejected rather than rounded to float.
+    w_opaque = OpaqueReal(exact_w)
+    with pytest.raises(TypeError):
+        emr.largest_rectangle([(0, 0), (w_opaque, 0), (w_opaque, 1), (0, 1)])
+    assert not (unit.exact.area == w_opaque)
+    with pytest.raises(TypeError):
+        _ = unit.exact.area < w_opaque
+
+    # A finite Decimal between adjacent binary64 values also keeps its exact value.
+    d_w = Decimal("1.0000000000000000001")
+    assert float(d_w) == 1.0
+    r_dec = emr.largest_rectangle([(0, 0), (d_w, 0), (d_w, 1), (0, 1)])
+    assert r_dec is not None
+    assert r_dec.exact.area.as_fraction() == Fraction(d_w)
+    assert r_dec.exact.area == d_w
+    assert not (unit.exact.area == d_w)
+    assert unit.exact.area < d_w
+
+
+def test_mpmath_real_is_not_silently_truncated():
+    mpmath = pytest.importorskip("mpmath")
+    with mpmath.workprec(100):
+        w = 1 + mpmath.mpf(2) ** -60
+        huge = mpmath.mpf("1e400")  # finite in mpmath, overflows binary64
+        unit = emr.largest_rectangle([(0, 0), (1, 0), (1, 1), (0, 1)])
+        assert unit is not None
+        with pytest.raises(TypeError):
+            emr.largest_rectangle([(0, 0), (w, 0), (w, 1), (0, 1)])
+        assert not (unit.exact.area == w)
+        with pytest.raises(TypeError):
+            _ = unit.exact.area < w
+        with pytest.raises(TypeError):
+            _ = unit.exact.area < huge
 
 
 def test_numpy_array_inputs():
