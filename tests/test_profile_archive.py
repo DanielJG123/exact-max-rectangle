@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -101,6 +103,65 @@ class ArchiveTests(unittest.TestCase):
             pa.archive_dir(bad, self.repo, "../../outside-run123456", None, True, True)
         self.assertTrue(outside.is_dir())
 
+    def test_redirected_runs_root_is_refused(self):
+        outside = self.tmp / "outside-runs"
+        outside.mkdir()
+        runs = self.repo / "spec/profile/runs"
+        runs.parent.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(runs), str(outside)], check=True, capture_output=True)
+        else:
+            runs.symlink_to(outside, target_is_directory=True)
+        try:
+            src = make_run_dir(self.tmp / "local")
+            with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()):
+                pa.archive_dir(src, self.repo, "general-smoke-run46304636234", None, True, True)
+            self.assertEqual(list(outside.iterdir()), [])
+        finally:
+            if os.name == "nt" and runs.exists():
+                subprocess.run(["cmd", "/c", "rmdir", str(runs)], check=True, capture_output=True)
+
+    def test_force_replacement_keeps_previous_archive_on_copy_error(self):
+        v1 = make_run_dir(self.tmp / "v1")
+        (v1 / "report.md").write_text("v1 report\n", encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            dest = pa.archive_dir(v1, self.repo, "general-smoke-run46304636234", None, True, False)
+        v2 = make_run_dir(self.tmp / "v2")
+        (v2 / "report.md").write_text("v2 report\n", encoding="utf-8")
+
+        def failing_copy(src, target, redact):
+            (target / "partial.txt").write_text("incomplete\n", encoding="utf-8")
+            raise OSError("simulated copy failure")
+
+        with mock.patch.object(pa, "copy_bundle", side_effect=failing_copy):
+            with self.assertRaises(OSError), redirect_stdout(io.StringIO()):
+                pa.archive_dir(v2, self.repo, "general-smoke-run46304636234", None, True, True)
+        self.assertEqual((dest / "report.md").read_text(encoding="utf-8"), "v1 report\n")
+        self.assertEqual(pa.missing_evidence(dest), [])
+        self.assertEqual([p.name for p in dest.parent.iterdir()], [dest.name])
+
+    def test_force_replacement_rolls_back_on_publish_error(self):
+        v1 = make_run_dir(self.tmp / "v1")
+        (v1 / "report.md").write_text("v1 report\n", encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            dest = pa.archive_dir(v1, self.repo, "general-smoke-run46304636234", None, True, False)
+        v2 = make_run_dir(self.tmp / "v2")
+        (v2 / "report.md").write_text("v2 report\n", encoding="utf-8")
+
+        real_rename = pathlib.Path.rename
+
+        def failing_publish(self_path, target):
+            if ".stage-" in self_path.name and target == dest:
+                raise OSError("simulated publish failure")
+            return real_rename(self_path, target)
+
+        with mock.patch.object(pathlib.Path, "rename", failing_publish):
+            with self.assertRaises(OSError), redirect_stdout(io.StringIO()):
+                pa.archive_dir(v2, self.repo, "general-smoke-run46304636234", None, True, True)
+        self.assertEqual((dest / "report.md").read_text(encoding="utf-8"), "v1 report\n")
+        self.assertEqual(pa.missing_evidence(dest), [])
+        self.assertEqual([p.name for p in dest.parent.iterdir()], [dest.name])
+
     def test_incomplete_run_is_not_archived_or_counted(self):
         partial = self.tmp / "partial"
         partial.mkdir()
@@ -144,6 +205,8 @@ class ArchiveTests(unittest.TestCase):
             mac="/Users/someone/build/x",
             spaced="C:\\Users\\Example Person\\build\\choi_benchmark.exe",
             spaced_fwd="C:/Users/Example Person/build/star24.txt",
+            lower_win="C:\\users\\Example Person\\benchmark.exe",
+            unix_lower="/users/not-a-home/benchmark",
             command_line="python3 tools/profile_runner.py C:\\Users\\Example Person\\b.exe C:\\Users\\someone\\c.txt",
         )
         (src / "report.md").write_text(
@@ -160,6 +223,8 @@ class ArchiveTests(unittest.TestCase):
         meta = json.loads(text)
         self.assertEqual(meta["spaced"], "<home>\\build\\choi_benchmark.exe")
         self.assertEqual(meta["spaced_fwd"], "<home>/build/star24.txt")
+        self.assertEqual(meta["lower_win"], "<home>\\benchmark.exe")
+        self.assertEqual(meta["unix_lower"], "/users/not-a-home/benchmark")
         self.assertEqual(report, "Binary: `<home>\\build\\choi_benchmark.exe`\n")
         self.assertIn("<home>", text)
         self.assertIn("/home/runner/work/exact-max-rectangle", text)
