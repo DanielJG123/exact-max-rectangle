@@ -311,26 +311,8 @@ class TypeB3 {
                      std::array<std::optional<ChartData>, 4>& cache) {
         if (w == u_ || w == v) return;
         const int c = chart(th.q);
-        if (sign_at(cd.s.D, th.t) == 0) return;
-        const FieldValue sv = value_at(cd.s, th.t);
-        const Shape S = shape_of(sgn(sv), sgn(sv - FieldValue(1)));
-        const Sides& r = cd.sides[static_cast<int>(S)];
-        for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
-            if (sign_at(f->D, th.t) == 0) return;
+        const bool pole = sign_at(cd.s.D, th.t) == 0;
         const LocalLin W = local_lin(P_.vertex(w), c);
-        // w strictly inside the side (checked before expensive one-sided sign queries).
-        if (top) {
-            const FieldValue wx = value_at(W.X, th.t);
-            if (!(sgn(wx - value_at(r.L, th.t)) > 0 && sgn(value_at(r.R, th.t) - wx) > 0)) return;
-        } else {
-            const FieldValue wy = value_at(W.Y, th.t);
-            if (!(sgn(wy - value_at(r.B, th.t)) > 0 && sgn(value_at(r.T, th.t) - wy) > 0)) return;
-        }
-        // In pruned mode, drop before computing one-sided derivative signs if area is below floor.
-        if (const RealRoot* floor = area_floor()) {
-            const Frac& Ak = cd.A[static_cast<int>(S)];
-            if (sign_at(Ak.D, th.t) != 0 && value_at(Ak, th.t).below(*floor)) return;
-        }
         // The side where w is outside the rectangle: above the top line, right of the right
         // side's line. out is linear and vanishes at th.t, so its one-sided signs follow from out[1].
         const LocalLin X = local_lin(P_.vertex(top ? u_ : v), c);
@@ -344,16 +326,34 @@ class TypeB3 {
             feasible_after = sign_after(out, th.t) > 0;
             feasible_before = b_detail::sign_before(out, th.t) > 0;
         }
-        bool report = false;
+        auto try_side = [&](Shape sh) {
+            if (pole && sh == Shape::Mid) return;
+            const Sides& r = cd.sides[static_cast<int>(sh)];
+            for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
+                if (sign_at(f->D, th.t) == 0) return;
+            // w strictly inside the side.
+            if (top) {
+                const FieldValue wx = value_at(W.X, th.t);
+                if (!(sgn(wx - value_at(r.L, th.t)) > 0 && sgn(value_at(r.R, th.t) - wx) > 0)) return;
+            } else {
+                const FieldValue wy = value_at(W.Y, th.t);
+                if (!(sgn(wy - value_at(r.B, th.t)) > 0 && sgn(value_at(r.T, th.t) - wy) > 0)) return;
+            }
+            // In pruned mode, drop before check() if the exact piece area is strictly below floor.
+            if (const RealRoot* floor = area_floor()) {
+                const Frac& Ak = cd.A[static_cast<int>(sh)];
+                if (sign_at(Ak.D, th.t) != 0 && value_at(Ak, th.t).below(*floor)) return;
+            }
+            check(e, v, th, true, cache, sh);
+        };
         if (feasible_after) {
             const Shape after = shape_of(sign_after(cd.s, th.t), sign_after(cd.s1, th.t));
-            if (sign_after(cd.g[static_cast<int>(after)], th.t) <= 0) report = true;
+            if (sign_after(cd.g[static_cast<int>(after)], th.t) <= 0) try_side(after);
         }
-        if (!report && feasible_before) {
+        if (feasible_before) {
             const Shape before = shape_of(frac_sign_before(cd.s, th.t), frac_sign_before(cd.s1, th.t));
-            if (b_detail::sign_before(cd.g[static_cast<int>(before)], th.t) >= 0) report = true;
+            if (b_detail::sign_before(cd.g[static_cast<int>(before)], th.t) >= 0) try_side(before);
         }
-        if (report) check(e, v, th, true, cache);
     }
 
     // The corner events of (u, v) in I (C(v, u) a half turn later), with whether the top-right
@@ -438,19 +438,23 @@ class TypeB3 {
                     candidate(e, v, Angle(qq, x), cache);
                 }
             }
-            // The ends of I as theta_Z (issue #44): where the area still grows towards an end of I,
-            // the largest rectangle of the pair on that side is at I's end, and the corner end
-            // nearest it inside I is a candidate, as for a theta_Z. (The rectangle at I's end
-            // itself is a breaking configuration of another type.)
+            // The ends of I as theta_Z (issue #44, #83): where the area does not decrease towards
+            // an end of I, the largest rectangle of the pair on that side is at I's end. When the
+            // top-right corner is contained at I's end, check that endpoint directly (covering
+            // double flush-edge B3 optima where both top and right contacts are at ends of I);
+            // otherwise binary-search for the nearest corner end inside I.
             auto end_of_I = [&](const RealRoot& t, bool at_start) {
-                if (sign_at(s.D, t) == 0) return;
                 const Shape k = at_start ? shape_of(sign_after(s, t), sign_after(s1, t))
                                          : shape_of(frac_sign_before(s, t), frac_sign_before(s1, t));
+                if (k == Shape::Mid && sign_at(s.D, t) == 0) return;
                 const Poly& gk = cd.g[static_cast<int>(k)];
-                const bool grows = at_start ? sign_after(gk, t) < 0 : b_detail::sign_before(gk, t) > 0;
+                const bool grows = at_start ? sign_after(gk, t) <= 0 : b_detail::sign_before(gk, t) >= 0;
                 if (!grows) return;
                 const Angle th(qq, t);
-                if (corner_contained(v, th)) return;
+                if (corner_contained(v, th)) {
+                    check(e, v, th, true, cache, k);
+                    return;
+                }
                 ++stats_->theta_z;
                 candidate(e, v, th, cache);
             };
@@ -461,12 +465,13 @@ class TypeB3 {
             // when a local minimum lies between it and the nearest theta_Z (the paper takes the
             // corner ends nearest each theta_Z only).
             for (const CornerEvent& ce : corners) {
-                if (ce.th.q != qq || ce.before == ce.after || sign_at(s.D, ce.th.t) == 0) continue;
-                const Shape kb = shape_of(frac_sign_before(s, ce.th.t), frac_sign_before(s1, ce.th.t));
-                const Shape ka = shape_of(sign_after(s, ce.th.t), sign_after(s1, ce.th.t));
-                const bool falls = ce.after ? sign_after(cd.g[static_cast<int>(ka)], ce.th.t) <= 0
-                                            : b_detail::sign_before(cd.g[static_cast<int>(kb)], ce.th.t) >= 0;
-                if (falls) check(e, v, ce.th, true, cache);
+                if (ce.th.q != qq || ce.before == ce.after) continue;
+                const Shape k = ce.after ? shape_of(sign_after(s, ce.th.t), sign_after(s1, ce.th.t))
+                                         : shape_of(frac_sign_before(s, ce.th.t), frac_sign_before(s1, ce.th.t));
+                if (k == Shape::Mid && sign_at(s.D, ce.th.t) == 0) continue;
+                const bool falls = ce.after ? sign_after(cd.g[static_cast<int>(k)], ce.th.t) <= 0
+                                            : b_detail::sign_before(cd.g[static_cast<int>(k)], ce.th.t) >= 0;
+                if (falls) check(e, v, ce.th, true, cache, k);
             }
             for (const auto& [a, w] : top_ends_)
                 if (a.q == qq) contact_end(e, v, a, w, true, cd, cache);
@@ -548,13 +553,19 @@ class TypeB3 {
     }
 
     // Step 3: Gamma_theta(Z) at th, with the piece active there, lies in P with its contacts.
-    void check(int e, int v, const Angle& th, bool endpoint, std::array<std::optional<ChartData>, 4>& cache) {
+    void check(int e, int v, const Angle& th, bool endpoint, std::array<std::optional<ChartData>, 4>& cache,
+               std::optional<Shape> forced = std::nullopt) {
         ++stats_->checks;
         const int c = chart(th.q);
         const ChartData& cd = get_chart(e, v, c, cache);
-        if (sign_at(cd.s.D, th.t) == 0) return;
-        const FieldValue sv = value_at(cd.s, th.t);
-        const Shape S = shape_of(sgn(sv), sgn(sv - FieldValue(1)));
+        Shape S;
+        if (forced) {
+            S = *forced;
+        } else {
+            if (sign_at(cd.s.D, th.t) == 0) return;
+            const FieldValue sv = value_at(cd.s, th.t);
+            S = shape_of(sgn(sv), sgn(sv - FieldValue(1)));
+        }
         const Sides& r = cd.sides[static_cast<int>(S)];
         for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
             if (sign_at(f->D, th.t) == 0) return;

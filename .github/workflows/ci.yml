@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           # Ray shooting's package, installed from the pinned sources FetchContent fetched (the
-          # v0.2.0 release has no archive attached; this also tests exactly the pinned version).
+          # workflow builds it from source; this also tests exactly the pinned version).
           cmake -S build/_deps/prs-src -B "$RUNNER_TEMP/prs-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF -DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /usr)"
           cmake --install "$RUNNER_TEMP/prs-build" --prefix "$RUNNER_TEMP/prs-install"

@@ -15,7 +15,7 @@ set(PROJECTMIR_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../ProjectMIR/cpp/src" CACHE PAT
     "Optional: sources of ProjectMIR, an earlier exact solver (not public), for a cross-check in test_algebraic")
 
 if(NOT CHOI_BUILD_TESTS AND NOT TARGET prs::prs AND NOT EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
-    find_package(pedestrian_ray_shooting 0.2 CONFIG QUIET)
+    find_package(pedestrian_ray_shooting 0.2.1 CONFIG QUIET)
 endif()
 if(NOT TARGET prs::prs)
     set(PRS_BUILD_TESTS OFF)
@@ -26,7 +26,7 @@ if(NOT TARGET prs::prs)
         include(FetchContent)
         FetchContent_Declare(prs
             GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git
-            GIT_TAG 6f3314ac3fcd55e7d12f404c9c0df62382c9e034)  # v0.2.0
+            GIT_TAG 8c4e5962b5a4efffa617d3fba3e7f15522e2a6d9)  # v0.2.1
         FetchContent_MakeAvailable(prs)
         set(PRS_SOURCE_DIR "${prs_SOURCE_DIR}")  # its tests/ holds helpers the tests include
         # Match the local checkout path: consumers install ray shooting separately.

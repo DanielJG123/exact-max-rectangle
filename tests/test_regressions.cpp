@@ -265,7 +265,6 @@ int main() {
     // perturbation limit's 16.68 (type C).
     {
         const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
-        const choi::AllowCollinearScope allow;
         std::optional<choi::Rectangle> r, f;
         if (no_throw([&] { r = choi::largest_rectangle_full(P); f = choi::largest(P, nullptr, 2); }, "issue #3 lattice 26"))
             check(r && f && std::abs(r->area.approx() - 16.68) < 1e-9 && r->area == f->area,
@@ -316,7 +315,6 @@ int main() {
         check(best.all().count("D") == 0, "issue #59: an all-rejected type has an entry in the per-type results");
         // On lattice 26 the per-type API reports every type with a nonempty, valid answer.
         const prs::SimplePolygon P(std::vector<prs::Point>{{5, 1}, {2, 2}, {0, 1}, {0, 3}, {-3, 4}, {-4, 1}, {-2, -1}, {0, -2}, {1, -4}, {3, -2}, {3, 0}});
-        const choi::AllowCollinearScope allow;
         std::map<std::string, std::vector<choi::Rectangle>> all;
         std::map<std::string, choi::Rectangle> one;
         if (no_throw([&] { all = choi::largest_rectangles_by_type_all(P); one = choi::largest_rectangles_by_type(P); }, "issue #59 lattice 26")) {
@@ -327,6 +325,85 @@ int main() {
                 check(it->second.area.approx() < 18.6 - 1e-9, "issue #59: lattice 26 reports D's rectangle outside P");
         } else
             check(false, "issue #59: lattice 26 throws");
+    }
+    // Issue #83: double flush-edge B3 optimum ([1, 10] x [1, 10], exact area 81) where both the
+    // top edge (3, 10)-(7, 10) and the right edge (10, 3)-(10, 7) are flush at theta = 0, so
+    // theta = 0 is an endpoint of I for all four top/right contacts while corner_contained(v, 0)
+    // is true. TypeB3::end_of_I must check that endpoint directly (in both general position and
+    // collinear polygons).
+    {
+        const prs::SimplePolygon P(std::vector<prs::Point>{
+            {Q(-1), Q(3)}, {Q(3), Q(-1)}, {Q(105, 10), Q(-1, 2)}, {Q(107, 10), Q(25, 10)},
+            {Q(10), Q(3)}, {Q(10), Q(7)}, {Q(108, 10), Q(75, 10)}, {Q(105, 10), Q(106, 10)},
+            {Q(75, 10), Q(107, 10)}, {Q(7), Q(10)}, {Q(3), Q(10)}, {Q(25, 10), Q(108, 10)},
+            {Q(4, 10), Q(105, 10)},
+        });
+        check(!choi::collinear_triple(P).has_value(), "issue #83 B3 double-flush: expected general position");
+        std::vector<choi::Rectangle> full, fast1, fast2;
+        if (no_throw(
+                [&] {
+                    full = choi::largest_rectangles(P);
+                    fast1 = choi::largest_all(P, nullptr, 1);
+                    fast2 = choi::largest_all(P, nullptr, 2);
+                },
+                "issue #83 B3 double-flush")) {
+            const RealRoot target(Q(81));
+            check(full.size() == 1 && full[0].type == "B3" && full[0].area == target,
+                  "issue #83: unpruned solver missed the B3 double flush-edge optimum of area 81");
+            check(fast1.size() == 1 && fast1[0].type == "B3" && fast1[0].area == target,
+                  "issue #83: pruned 1-thread largest_all missed the B3 double flush-edge optimum of area 81");
+            check(fast2.size() == 1 && fast2[0].type == "B3" && fast2[0].area == target,
+                  "issue #83: pruned 2-thread largest_all missed the B3 double flush-edge optimum of area 81");
+        } else {
+            check(false, "issue #83: B3 double-flush throws");
+        }
+    }
+    // Issue #127: F1 rectangles with a corner pinned at a vertex of el or e2 (reading F12). In
+    // this convex heptagon the largest rectangle has a side along the edge from (11, -12) to
+    // (18, 12) and the opposite corner at the vertex (-5, 18). Its corners are rational and in
+    // the closed polygon, so its area 361152/625 = 577.8432 bounds the optimum from below.
+    // Both solvers returned 538.8966 (type F) before F12. The mirror image swaps the corner
+    // roles. An independent numerical reference (a concave program at each orientation,
+    // maximised over the orientation) also gives 577.8432.
+    {
+        using Q = Rational;
+        const std::vector<prs::Point> ring{{-18, 6}, {-11, -12}, {1, -13}, {11, -12}, {18, 12}, {19, 17}, {-5, 18}};
+        const std::vector<prs::Point> witness{
+            {11, -12}, {Q(111310, 6250), Q(70920, 6250)}, {-5, 18}, {Q(-73810, 6250), Q(-33420, 6250)}};
+        const Q witness_area(361152, 625);
+        // The witness: a rectangle of that area in the closed polygon (convex: corners suffice).
+        bool in = true;
+        for (size_t i = 0; i < ring.size(); ++i) {
+            const prs::Point &a = ring[i], &b = ring[(i + 1) % ring.size()];
+            for (const auto& p : witness) in = in && (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= 0;
+        }
+        const Q ux = witness[1].x - witness[0].x, uy = witness[1].y - witness[0].y;
+        const Q vx = witness[3].x - witness[0].x, vy = witness[3].y - witness[0].y;
+        const bool rect = ux * vx + uy * vy == 0 && witness[0].x + witness[2].x == witness[1].x + witness[3].x &&
+                          witness[0].y + witness[2].y == witness[1].y + witness[3].y;
+        check(in && rect && ux * vy - uy * vx == witness_area,
+              "issue #127: the witness is not a rectangle of area 361152/625 in P");
+        for (bool mirrored : {false, true}) {
+            std::vector<prs::Point> pts;
+            for (const auto& p : ring) pts.emplace_back(mirrored ? Q(-p.x) : Q(p.x), p.y);
+            const prs::SimplePolygon P(pts);
+            const std::string what = std::string("issue #127") + (mirrored ? " (mirrored)" : "");
+            std::optional<choi::Rectangle> full, fast1, fast2;
+            if (no_throw(
+                    [&] {
+                        full = choi::largest_rectangle_full(P);
+                        fast1 = choi::largest(P, nullptr, 1);
+                        fast2 = choi::largest(P, nullptr, 2);
+                    },
+                    what)) {
+                const RealRoot target(witness_area);
+                check(full && full->area == target, what + ": the full solver misses the area-361152/625 rectangle");
+                check(fast1 && fast1->area == target, what + ": pruned 1-thread largest misses the area-361152/625 rectangle");
+                check(fast2 && fast2->area == target, what + ": pruned 2-thread largest misses the area-361152/625 rectangle");
+            } else {
+                check(false, what + " throws");
+            }
+        }
     }
     // Review 4: the angle of a rectangle far from the origin.
     {

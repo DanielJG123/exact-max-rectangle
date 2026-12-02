@@ -9,6 +9,9 @@
 //   the intersections of the line of e1 with those of el and e2, or at the endpoint of e1
 //   closer to it (Section 7, Fig. 10(a)).
 // - F2, Z = {e1, el, er, e2}: also the bottom-right corner on er, which fixes c (Fig. 10(b)).
+// - F1 pinned (reading F12, issue #127): the bottom-left corner at an end of el, or the
+//   top-right at an end of e2, where Gamma's midpoint would put that corner off its edge.
+//   Gamma clamps c to e1 only, so these rectangles and their own local maxima were missed.
 //
 // Events (Section 7): (1) two vertices aligned horizontally (vertical alignments are the
 // same events a quarter turn away); (2) delta-bar(eta-bar(u)) meets p. At each event the
@@ -41,6 +44,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <map>
@@ -237,12 +241,19 @@ inline Frac y_at(const LocalLin& E1, const LocalLin& E2, const Frac& X) {
 }
 }  // namespace fdetail
 
-// A DS of type F in canonical roles. F1: br == -1. shape (F1 only): where c is on e1.
+// A DS of type F in canonical roles. F1: br == -1. shape (F1 only): which constraint fixes
+// c on e1. Mid, EndA and EndB are Gamma's (c at the midpoint of wt, or at the start or end of
+// e1). ElA and ElB pin the bottom-left corner at the start or end of el, E2A and E2B the
+// top-right corner at the start or end of e2 (reading F12, issue #127): there the midpoint
+// would put that corner off its edge, and the area is largest with the corner at the vertex.
 struct FDS {
-    enum Shape { Mid = 0, EndA = 1, EndB = 2, Fixed = 3 };
+    enum Shape { Mid = 0, EndA = 1, EndB = 2, Fixed = 3, ElA = 4, ElB = 5, E2A = 6, E2B = 7 };
     int e1 = -1, e2 = -1, el = -1, er = -1;
     Shape shape = Mid;
     bool f2() const { return er >= 0; }
+    // F1 with the bottom-left (top-right) corner pinned at a vertex of el (e2).
+    bool pinned_left() const { return !f2() && (shape == ElA || shape == ElB); }
+    bool pinned_right() const { return !f2() && (shape == E2A || shape == E2B); }
     bool operator<(const FDS& o) const {
         return std::tie(e1, e2, el, er, shape) < std::tie(o.e1, o.e2, o.el, o.er, o.shape);
     }
@@ -258,10 +269,33 @@ struct FCandidate {
 
 class TypeF {
    public:
-    explicit TypeF(const prs::RayShooter& R)
-        : R_(R), FR_(R), FR_rat_(R), P_(R.polygon()), n_(P_.size()), convex_(P_.strictly_convex()) {}
-    // Tests: also run feasible_by_scan at every feasibility check and count disagreements.
+    explicit TypeF(const prs::RayShooter& R, bool has_collinear = false)
+        : R_(R), FR_(R), FR_rat_(R), walker_arb_(R.mesh()), P_(R.polygon()), n_(P_.size()),
+          convex_(P_.strictly_convex()), has_collinear_(has_collinear) {}
+    // Tests: also run feasible_by_scan at every feasibility check and verify every ArbFilterFT
+    // rejection against the exact FieldValue path, counting disagreements.
     void set_cross_check(bool on) { cross_check_ = on; }
+    // Tests (issue #102): enable ArbFilterFT rejection cross-checking across all TypeF instances
+    // (including those created internally by largest() / largest_rectangle_full()).
+    static std::atomic<bool>& arb_cross_check_flag() {
+        static std::atomic<bool> on{false};
+        return on;
+    }
+    static std::atomic<long>& global_arb_filter_rejections() {
+        static std::atomic<long> count{0};
+        return count;
+    }
+    static std::atomic<long>& global_arb_filter_disagreements() {
+        static std::atomic<long> count{0};
+        return count;
+    }
+    struct ArbCrossCheckScope {
+        bool prev;
+        explicit ArbCrossCheckScope(bool on = true) : prev(arb_cross_check_flag().exchange(on)) {}
+        ~ArbCrossCheckScope() { arb_cross_check_flag().store(prev); }
+        ArbCrossCheckScope(const ArbCrossCheckScope&) = delete;
+        ArbCrossCheckScope& operator=(const ArbCrossCheckScope&) = delete;
+    };
     // Tests: generate the DSs the earlier way (separate vertex tables, alignment polynomials
     // rebuilt per gap), the reference for issue #50's generator.
     void set_reference_generation(bool on) { reference_generation_ = on; }
@@ -335,6 +369,32 @@ class TypeF {
             return qsub(cy, qy_at(Ela, Elb, cx));
         };
         const QFrac zero = qconst(0), one = qconst(1);
+        if (Z.pinned_left() || Z.pinned_right()) {
+            // One corner at a vertex w (reading F12). Bottom-left at w: the left side is
+            // x = w_x, so c is on the line of e1 above w and the top-right on the line of e2
+            // level with c. Top-right at w: c is on the line of e1 level with w and the
+            // bottom-left on the line of el below c.
+            QFrac qL, qB, qR, qT;
+            if (Z.pinned_left()) {
+                const QLocalLin W = Vq(Z.shape == FDS::ElA ? Z.el : P_.next(Z.el), q);
+                qL = qlin(W.X);
+                qB = qlin(W.Y);
+                qT = qreduce(qy_at(A, Bv, qL));
+                qR = qreduce(qx_at(E2a, E2b, qT));
+            } else {
+                const QLocalLin W = Vq(Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2), q);
+                qR = qlin(W.X);
+                qT = qlin(W.Y);
+                qL = qreduce(qx_at(A, Bv, qT));
+                qB = qreduce(qy_at(Ela, Elb, qL));
+            }
+            // c's parameter along e1, (c - A) . d / |d|^2: its denominator is (1 + t^2) |e1|^2,
+            // never 0, whichever way e1 points.
+            const QFrac dd = qadd(qmul(dX, dX), qmul(dY, dY));
+            QFrac qs = qreduce(qdiv(qadd(qmul(qsub(qL, aX), dX), qmul(qsub(qT, aY), dY)), dd));
+            return {qL.to_frac(), qB.to_frac(), qR.to_frac(), qT.to_frac(), qs.to_frac(),
+                    std::move(qL), std::move(qB), std::move(qR), std::move(qT), std::move(qs)};
+        }
         QFrac qs;
         if (!Z.f2()) {
             if (Z.shape == FDS::EndA) qs = zero;
@@ -388,17 +448,81 @@ class TypeF {
         return a;
     }
     Frac area(const FDS& Z, int q) const { return area_q(Z, q).to_frac(); }
+    // A pinned corner depends on its vertex only, not on which edge at the vertex is el (e2):
+    // the bottom-left at the end of edge k is the same rectangle as at the start of edge k + 1.
+    // Each is kept once, at the start of the edge that leaves the vertex, unless that edge is
+    // already in Z (reading F12).
+    FDS canonical(FDS Z) const {
+        if (Z.f2()) return Z;
+        auto free_edge = [&](int e) { return e != Z.e1 && e != Z.e2 && e != Z.el; };
+        if (Z.shape == FDS::ElB && free_edge(P_.next(Z.el))) Z.el = P_.next(Z.el), Z.shape = FDS::ElA;
+        else if (Z.shape == FDS::E2B && free_edge(P_.next(Z.e2))) Z.e2 = P_.next(Z.e2), Z.shape = FDS::E2A;
+        return Z;
+    }
+    // Where a pinned corner at w can be, as arcs of directions of its wedge's first side a:
+    // a = u for the bottom-left (the wedge from u to v), a = -u for the top-right (from -u to
+    // -v). Three closed arcs must meet pairwise (necessary conditions, exact on the vertices'
+    // rational coordinates; touching counts as meeting). False when they do not in chart q,
+    // so that no rectangle of Z is oriented in that chart (reading F12):
+    // - the wedge is in P's angle at w, from the edge leaving w counterclockwise to the edge
+    //   entering it: a from `out` to `back` turned a quarter turn clockwise;
+    // - c, on e1, is reached from w along the wedge's other side (v, bottom-left) or its first
+    //   (-u, top-right): that direction is between those of e1's ends;
+    // - a is in chart q (turned a half turn for the top-right).
+    bool pin_fits(const FDS& Z, int q) const {
+        if (!Z.pinned_left() && !Z.pinned_right()) return true;
+        const int w = Z.shape == FDS::ElA ? Z.el : Z.shape == FDS::ElB ? P_.next(Z.el)
+                    : Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2);
+        using V2 = std::pair<Rational, Rational>;
+        const prs::Point& W = P_.vertex(w);
+        auto from_w = [&](int i) { return V2{P_.vertex(i).x - W.x, P_.vertex(i).y - W.y}; };
+        auto cw = [](const V2& a) { return V2{a.second, -a.first}; };  // a quarter turn clockwise
+        auto cross = [](const V2& a, const V2& b) { return Rational(a.first * b.second - a.second * b.first); };
+        auto dot = [](const V2& a, const V2& b) { return Rational(a.first * b.first + a.second * b.second); };
+        const V2 out = from_w(P_.next(w)), back = from_w(P_.prev(w));
+        // The angle at w is below a quarter turn: no wedge fits at any orientation.
+        if (sgn(cross(out, back)) >= 0 && sgn(dot(out, back)) > 0) return false;
+        // Is p in the counterclockwise arc from a to b (closed)? Angles from a, in [0, 2 pi).
+        auto half = [&](const V2& a, const V2& v) {
+            const int c = sgn(cross(a, v));
+            return c > 0 || (c == 0 && sgn(dot(a, v)) > 0) ? 0 : 1;
+        };
+        auto in_arc = [&](const V2& a, const V2& b, const V2& p) {
+            if (sgn(cross(a, p)) == 0 && sgn(dot(a, p)) > 0) return true;  // p along a
+            const int hb = half(a, b), hp = half(a, p);
+            if (hp != hb) return hp < hb;
+            return sgn(cross(p, b)) >= 0;
+        };
+        using Arc = std::pair<V2, V2>;
+        auto meet = [&](const Arc& x, const Arc& y) { return in_arc(x.first, x.second, y.first) || in_arc(y.first, y.second, x.first); };
+        static const int ax[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+        const int k = ((q + (Z.pinned_right() ? 2 : 0)) % 4 + 4) % 4;
+        const Arc chart{V2{Rational(ax[k][0]), Rational(ax[k][1])}, V2{Rational(ax[(k + 1) % 4][0]), Rational(ax[(k + 1) % 4][1])}};
+        const Arc wedge{out, cw(back)};
+        if (!meet(wedge, chart)) return false;
+        V2 ea = from_w(Z.e1), eb = from_w(P_.next(Z.e1));
+        if (sgn(cross(ea, eb)) == 0) return true;  // w on the line of e1: no short arc
+        if (sgn(cross(ea, eb)) < 0) std::swap(ea, eb);
+        if (Z.pinned_left()) ea = cw(ea), eb = cw(eb);  // v = a turned a quarter turn
+        const Arc to_e1{ea, eb};
+        return meet(to_e1, chart) && meet(to_e1, wedge);
+    }
     // F1: the shape is Gamma's (the midpoint on e1, else the closer endpoint) at (q, t).
+    // A pinned shape (reading F12) is always taken: feasibility alone decides, and a feasible
+    // pinned rectangle is a rectangle in P whichever piece is in force.
     bool active(const FDS& Z, int q, const RealRoot& t) const {
-        if (Z.f2()) return true;
+        if (Z.f2() || Z.pinned_left() || Z.pinned_right()) return true;
         FDS M = Z;
         M.shape = FDS::Mid;
         const Frac& sf = rect(M, q).s;
-        if (sign_at(sf.D, t) == 0) return false;
-        const FieldValue s = value_at(sf, t);
-        if (Z.shape == FDS::Mid) return sgn(s) >= 0 && sgn(s - FieldValue(1)) <= 0;
-        if (Z.shape == FDS::EndA) return sgn(s) < 0;
-        return sgn(s - FieldValue(1)) > 0;
+        const int sd = sign_at(sf.D, t);
+        if (sd == 0) return false;
+        const int sn = sign_at(sf.N, t);
+        const int s_sgn = sn * sd;
+        if (Z.shape == FDS::EndA) return s_sgn < 0;
+        const int s1_sgn = sign_at(sf.N - sf.D, t) * sd;
+        if (Z.shape == FDS::Mid) return s_sgn >= 0 && s1_sgn <= 0;
+        return s1_sgn > 0;
     }
 
     // Gamma_theta(Z) is a rectangle in P with its contacts on their (closed) edges, exactly.
@@ -413,44 +537,137 @@ class TypeF {
     // Corners on their closed edges (O(1)), then the four sides by ray shooting: from the
     // top-left corner (on e1) rightward and downward, from the top-right (on e2) downward,
     // from the bottom-left (on el) rightward. Each must reach the next corner.
+    // For irrational orientations, a 64-bit FLINT Arb filter first tests width/height, closed
+    // edge membership, and speculative MeshWalker<ArbFilterFT> walks to reject clearly
+    // infeasible candidates without exact Q(t*) arithmetic; any ambiguous ball falls back to
+    // the exact FieldValue path below.
     bool feasible_by_rays(const FDS& Z, int q, const RealRoot& t) const {
         ++st().feasibility_checks;
         const Rect& r = rect(Z, q);
-        for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
-            if (sign_at(f->D, t) == 0) return false;
-        const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
-        if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
-        auto loc = [&](int i) {
-            const LocalLin l = V(i, q);
-            return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
-        };
-        auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
-            const auto a = loc(e), b = loc(P_.next(e));
-            return sgn((x - a.first) * (b.first - a.first) + (y - a.second) * (b.second - a.second)) >= 0 &&
-                   sgn((x - b.first) * (a.first - b.first) + (y - b.second) * (a.second - b.second)) >= 0;
-        };
-        if (!on_edge(Z.e1, L, T) || !on_edge(Z.e2, R, T) || !on_edge(Z.el, L, B)) return false;
-        if (Z.f2() && !on_edge(Z.er, R, B)) return false;
-        // World coordinates: invert local_lin (X = x + t y, Y = y - t x after q quarter turns).
-        const FieldValue tf = FieldValue::generator(t), s = FieldValue(1) + tf * tf;
-        auto world = [&](const FieldValue& X, const FieldValue& Y) {
-            FieldValue x = (X - tf * Y) / s, y = (Y + tf * X) / s;
-            for (int k = 0; k < ((q % 4) + 4) % 4; ++k) {
-                FieldValue nx = -y;
-                y = x;
-                x = nx;
+        const bool check_arb = cross_check_ || arb_cross_check_flag().load(std::memory_order_relaxed);
+        bool arb_rejected = false;
+        if (!t.is_rational()) {
+            ArbFilterFT tx;
+            t.enclosure(tx.v, ArbFilterFT::prec);
+            arb_t sd_arb;
+            arb_init(sd_arb);
+            eval_poly_arb(sd_arb, r.s.D, tx.v, ArbFilterFT::prec);
+            const bool sd_ok = !arb_contains_zero(sd_arb);
+            arb_clear(sd_arb);
+            ArbFilterFT L, B, R, T;
+            if (sd_ok && eval_frac_arb(L.v, r.L, tx.v) && eval_frac_arb(B.v, r.B, tx.v) &&
+                eval_frac_arb(R.v, r.R, tx.v) && eval_frac_arb(T.v, r.T, tx.v)) {
+                const ArbFilterFT W = R - L, H = T - B;
+                if (arb_is_nonpositive(W.v) || arb_is_nonpositive(H.v)) {
+                    arb_rejected = true;
+                } else {
+                    auto loc_arb = [&](int i) {
+                        const LocalLin l = V(i, q);
+                        ArbFilterFT lx, ly;
+                        eval_poly_arb(lx.v, l.X, tx.v);
+                        eval_poly_arb(ly.v, l.Y, tx.v);
+                        return std::make_pair(lx, ly);
+                    };
+                    // Returns -1 if strictly outside edge e, +1 if strictly interior, 0 if ambiguous/endpoint.
+                    auto edge_status = [&](int e, const ArbFilterFT& x, const ArbFilterFT& y) {
+                        const auto a = loc_arb(e), b = loc_arb(P_.next(e));
+                        const ArbFilterFT d1 = (x - a.first) * (b.first - a.first) + (y - a.second) * (b.second - a.second);
+                        if (arb_is_negative(d1.v)) return -1;
+                        const ArbFilterFT d2 = (x - b.first) * (a.first - b.first) + (y - b.second) * (a.second - b.second);
+                        if (arb_is_negative(d2.v)) return -1;
+                        if (arb_is_positive(d1.v) && arb_is_positive(d2.v)) return 1;
+                        return 0;
+                    };
+                    const int s_e1 = edge_status(Z.e1, L, T);
+                    const int s_e2 = s_e1 < 0 ? -1 : edge_status(Z.e2, R, T);
+                    const int s_el = s_e2 < 0 ? -1 : edge_status(Z.el, L, B);
+                    if (s_e1 < 0 || s_e2 < 0 || s_el < 0 || (Z.f2() && edge_status(Z.er, R, B) < 0)) {
+                        arb_rejected = true;
+                    } else if (arb_is_positive(W.v) && arb_is_positive(H.v) && (s_e1 > 0 || s_e2 > 0 || s_el > 0)) {
+                        // Speculative Arb MeshWalker rejection on sides whose source is strictly interior to its edge.
+                        const ArbFilterFT denom = ArbFilterFT(1) + tx * tx;
+                        auto world_arb = [&](const ArbFilterFT& X, const ArbFilterFT& Y) {
+                            ArbFilterFT wx = (X - tx * Y) / denom, wy = (Y + tx * X) / denom;
+                            for (int k = 0; k < ((q % 4) + 4) % 4; ++k) {
+                                ArbFilterFT nx = -wy;
+                                wy = wx;
+                                wx = nx;
+                            }
+                            return std::make_pair(wx, wy);
+                        };
+                        const auto TL = world_arb(L, T), TR = world_arb(R, T), BL = world_arb(L, B), BR = world_arb(R, B);
+                        auto side_fails_arb = [&](int e, int status, const std::pair<ArbFilterFT, ArbFilterFT>& a,
+                                                  const std::pair<ArbFilterFT, ArbFilterFT>& b) {
+                            if (status <= 0) return false;
+                            try {
+                                const auto h = walker_arb_.from_edge(R_.mesh().fan[e][0], a.first, a.second,
+                                                                     b.first - a.first, b.second - a.second);
+                                const ArbFilterFT diff = h.t_num - h.t_den;
+                                return arb_is_negative(diff.v) != 0;
+                            } catch (const ArbAmbiguous&) {
+                                return false;
+                            }
+                        };
+                        if (side_fails_arb(Z.e1, s_e1, TL, TR) || side_fails_arb(Z.e1, s_e1, TL, BL) ||
+                            side_fails_arb(Z.e2, s_e2, TR, BR) || side_fails_arb(Z.el, s_el, BL, BR))
+                            arb_rejected = true;
+                    }
+                }
             }
-            return std::make_pair(x, y);
+            if (arb_rejected) {
+                ++st().arb_filter_rejections;
+                if (!check_arb) return false;
+            }
+        }
+        auto exact_feasible = [&]() -> bool {
+            for (const Frac* f : {&r.L, &r.B, &r.R, &r.T, &r.s})
+                if (sign_at(f->D, t) == 0) return false;
+            const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
+            if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
+            auto loc = [&](int i) {
+                const LocalLin l = V(i, q);
+                return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
+            };
+            auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
+                const auto a = loc(e), b = loc(P_.next(e));
+                return sgn((x - a.first) * (b.first - a.first) + (y - a.second) * (b.second - a.second)) >= 0 &&
+                       sgn((x - b.first) * (a.first - b.first) + (y - b.second) * (a.second - b.second)) >= 0;
+            };
+            if (!on_edge(Z.e1, L, T) || !on_edge(Z.e2, R, T) || !on_edge(Z.el, L, B)) return false;
+            if (Z.f2() && !on_edge(Z.er, R, B)) return false;
+            // World coordinates: invert local_lin (X = x + t y, Y = y - t x after q quarter turns).
+            const FieldValue tf = FieldValue::generator(t), s = FieldValue(1) + tf * tf;
+            auto world = [&](const FieldValue& X, const FieldValue& Y) {
+                FieldValue x = (X - tf * Y) / s, y = (Y + tf * X) / s;
+                for (int k = 0; k < ((q % 4) + 4) % 4; ++k) {
+                    FieldValue nx = -y;
+                    y = x;
+                    x = nx;
+                }
+                return std::make_pair(x, y);
+            };
+            const auto TL = world(L, T), TR = world(R, T), BL = world(L, B), BR = world(R, B);
+            auto side = [&](int e, const std::pair<FieldValue, FieldValue>& a, const std::pair<FieldValue, FieldValue>& b) {
+                const auto h = FR_.shoot_from_edge(P_.input_edge(e), a.first, a.second, b.first - a.first, b.second - a.second);
+                if (!arb_rejected) {
+                    ++st().feasibility_shots;
+                    st().feasibility_faces += h.faces_visited;
+                    st().feasibility_max_faces = std::max(st().feasibility_max_faces, h.faces_visited);
+                }
+                return h.reaches(FieldValue(1));
+            };
+            return side(Z.e1, TL, TR) && side(Z.e1, TL, BL) && side(Z.e2, TR, BR) && side(Z.el, BL, BR);
         };
-        const auto TL = world(L, T), TR = world(R, T), BL = world(L, B), BR = world(R, B);
-        auto side = [&](int e, const std::pair<FieldValue, FieldValue>& a, const std::pair<FieldValue, FieldValue>& b) {
-            const auto h = FR_.shoot_from_edge(P_.input_edge(e), a.first, a.second, b.first - a.first, b.second - a.second);
-            ++st().feasibility_shots;
-            st().feasibility_faces += h.faces_visited;
-            st().feasibility_max_faces = std::max(st().feasibility_max_faces, h.faces_visited);
-            return h.reaches(FieldValue(1));
-        };
-        return side(Z.e1, TL, TR) && side(Z.e1, TL, BL) && side(Z.e2, TR, BR) && side(Z.el, BL, BR);
+        const bool ok = exact_feasible();
+        if (arb_rejected) {
+            global_arb_filter_rejections().fetch_add(1, std::memory_order_relaxed);
+            if (ok) {
+                ++st().arb_filter_disagreements;
+                global_arb_filter_disagreements().fetch_add(1, std::memory_order_relaxed);
+            }
+            return false;
+        }
+        return ok;
     }
     // The earlier test: O(n) exact scan in Q(t*). No edge meets the open box, and its
     // centre is inside.
@@ -527,12 +744,15 @@ class TypeF {
                                  qmul(qsub(Y, qlin(l.Y)), qlin(b.Y - a.Y)));
             out.push_back(qreduce(d).N.to_poly());
         };
-        if (Z.shape == FDS::Mid || Z.f2()) {  // c at an end of e1
+        if (Z.shape == FDS::Mid || Z.f2() || Z.pinned_left() || Z.pinned_right()) {  // c at an end of e1
             out.push_back(r.s.N);
             out.push_back((r.qs.N - r.qs.D).to_poly());
         }
-        for (int w : {Z.e2, P_.next(Z.e2)}) at_end(r.qR, r.qT, Z.e2, w);  // top-right at an end of e2
-        for (int w : {Z.el, P_.next(Z.el)}) at_end(r.qL, r.qB, Z.el, w);  // bottom-left at an end of el
+        // A pinned corner is at its vertex at every orientation: no condition for it.
+        if (!Z.pinned_right())
+            for (int w : {Z.e2, P_.next(Z.e2)}) at_end(r.qR, r.qT, Z.e2, w);  // top-right at an end of e2
+        if (!Z.pinned_left())
+            for (int w : {Z.el, P_.next(Z.el)}) at_end(r.qL, r.qB, Z.el, w);  // bottom-left at an end of el
         if (Z.f2())
             for (int w : {Z.er, P_.next(Z.er)}) at_end(r.qR, r.qB, Z.er, w);  // bottom-right at an end of er
         if (!Z.f2()) {
@@ -573,6 +793,7 @@ class TypeF {
             fl = lower_double(*above);
         }
         for (int q = 0; q < 4; ++q) {
+            if (!pin_fits(Z, q)) continue;  // a pinned corner's wedge is outside P at w (F12)
             // Pruned mode: skip the chart if no rectangle of Z oriented in it can beat *above.
             if (above_sq && sgn(FieldValue(charts ? (*charts)[static_cast<size_t>(q)] : chart_bound_sq(Z, q)) - *above_sq) < 0)
                 continue;
@@ -611,7 +832,7 @@ class TypeF {
                 if (fresh) {
                     AtAngle& a = it->second;
                     // equal areas are kept (ties, issue #6)
-                    a.small = above && sign_at(A.D, t) != 0 && value_at(A, t).below(*above);
+                    a.small = above && frac_below(A, t, *above);
                 }
                 return it->second;
             };
@@ -676,7 +897,7 @@ class TypeF {
         // Feasibility at the candidate orientations: checks, ray shots, triangles crossed by
         // those shots (total and largest), and disagreements with feasible_by_scan (cross-check).
         long feasibility_checks = 0, feasibility_shots = 0, feasibility_faces = 0, feasibility_max_faces = 0,
-             scan_disagreements = 0;
+             scan_disagreements = 0, arb_filter_rejections = 0, arb_filter_disagreements = 0;
         double generate_seconds = 0, evaluate_seconds = 0;  // run(): wall time of its two halves
     };
 
@@ -1104,7 +1325,8 @@ class TypeF {
                 const Angle a = foot.at[i];
                 const Angle b = i + 1 < foot.at.size() ? foot.at[i + 1] : foot.at[0].shifted(1);
                 for (int q = a.q; q <= b.q; ++q) {
-                    if (q == b.q && b.t == zero_root && !reference_generation_) continue;  // an empty slice: no t >= 0 is below b
+                    if (q == b.q && b.t == zero_root && !reference_generation_ && !has_collinear_)
+                        continue;  // an empty slice: no t >= 0 is below b
                     const int qq = ((q % 4) + 4) % 4;
                     std::vector<std::pair<RealRoot, int>> fresh;
                     const std::vector<std::pair<RealRoot, int>>* rs;
@@ -1118,11 +1340,20 @@ class TypeF {
                     }
                     for (const auto& [rt, p] : *rs) {
                         const Angle c(q, rt);
-                        if (!(a < c && c < b)) continue;
-                        if (p >= 0) D.cand.push_back({Angle(qq, rt), p});
-                        at.push_back(Angle(qq, rt));
+                        if (a < c && c < b) {
+                            if (p >= 0) D.cand.push_back({Angle(qq, rt), p});
+                            at.push_back(Angle(qq, rt));
+                        } else if (has_collinear_ && p >= 0 && !(c < a) && !(b < c)) {
+                            // On collinear inputs a case-(2) alignment can coincide with a
+                            // horizontal alignment of u (a or b); keep it as a candidate.
+                            D.cand.push_back({Angle(qq, rt), p});
+                        }
                     }
                 }
+            }
+            if (has_collinear_) {
+                std::sort(D.cand.begin(), D.cand.end());
+                D.cand.erase(std::unique(D.cand.begin(), D.cand.end()), D.cand.end());
             }
             D.down.at = full_turn(at);
             D.down.value.reserve(D.down.at.size());
@@ -1202,7 +1433,8 @@ class TypeF {
                 auto& local_found = per_u_found[ui];
                 auto add_f1 = [&](int e1, int e2, int el) {
                     if (e1 < 0 || e2 < 0 || el < 0 || e1 == e2 || e1 == el || e2 == el) return;
-                    for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB}) local_found.insert(FDS{e1, e2, el, -1, s});
+                    for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB, FDS::ElA, FDS::ElB, FDS::E2A, FDS::E2B})
+                        local_found.insert(canonical(FDS{e1, e2, el, -1, s}));
                 };
                 auto add_f2 = [&](int e1, int e2, int el, int er) {
                     if (e1 < 0 || e2 < 0 || el < 0 || er < 0) return;
@@ -1211,9 +1443,16 @@ class TypeF {
                 };
                 auto emit_case1 = [&](const Angle& a, int v) {
                     ++st().case1_candidates;
+                    // The segment uv is in P: the rightward ray from u reaches v on one side
+                    // of the event, or uv is an edge of P (the edge turns horizontal). On
+                    // collinear inputs an intermediate collinear vertex can intercept the
+                    // perturbed rays on both sides, so fall back to an exact ray shot.
                     const bool edge = P_.next(u) == v || P_.next(v) == u;
-                    if (!edge && !incident(right[ui].value_before(a), v) && !incident(right[ui].value_after(a), v))
-                        return;
+                    if (!edge && !incident(right[ui].value_before(a), v) && !incident(right[ui].value_after(a), v)) {
+                        if (!has_collinear_) return;
+                        const prs::Point duv(P_.vertex(v).x - P_.vertex(u).x, P_.vertex(v).y - P_.vertex(u).y);
+                        if (R_.shoot_from_vertex(P_.input_index(u), duv).t < Rational(1)) return;
+                    }
                     ++st().case1_events;
                     if (generation_trace_) per_u_c1[ui].push_back({a, u, v});
                     for (bool after : side_flags)
@@ -1241,7 +1480,38 @@ class TypeF {
                 for (const auto& [a, p] : down_left[ui].cand) {
                     const auto& D = down_left[ui].down;
                     const int before = D.value_before(a), after = D.value_after(a);
-                    if (!incident(before, p) && !incident(after, p)) continue;
+                    if (!incident(before, p) && !incident(after, p)) {
+                        if (!has_collinear_) continue;
+                        auto down_reaches = [&](int e1) {
+                            if (e1 < 0) return false;
+                            const int q = a.quadrant();
+                            const LocalLin E1 = V(e1, q), E2 = V(P_.next(e1), q), U = V(u, q), Vp = V(p, q);
+                            if (sign_at(trim(E2.Y - E1.Y), a.t) == 0) return false;
+                            const FieldValue Uy = value_at(U.Y, a.t), Py = value_at(Vp.Y, a.t);
+                            if (sgn(Uy - Py) <= 0) return false;
+                            const Frac fx_f = fdetail::reduce(fdetail::x_at(E1, E2, fdetail::lin(U.Y)));
+                            if (sign_at(fx_f.D, a.t) == 0) return false;
+                            const FieldValue fx = value_at(fx_f, a.t);
+                            if (sgn(fx - value_at(Vp.X, a.t)) != 0) return false;
+                            const FieldValue e1x = value_at(E1.X, a.t), e1y = value_at(E1.Y, a.t),
+                                             e2x = value_at(E2.X, a.t), e2y = value_at(E2.Y, a.t);
+                            if (sgn((fx - e1x) * (e2x - e1x) + (Uy - e1y) * (e2y - e1y)) < 0 ||
+                                sgn((fx - e2x) * (e1x - e2x) + (Uy - e2y) * (e1y - e2y)) < 0)
+                                return false;
+                            const FieldValue tf = FieldValue::generator(a.t), s = FieldValue(1) + tf * tf;
+                            FieldValue wx = (fx - tf * Uy) / s, wy = (Uy + tf * fx) / s;
+                            for (int k = 0; k < q; ++k) {
+                                FieldValue nx = -wy;
+                                wy = wx;
+                                wx = nx;
+                            }
+                            const prs::Point& pv = P_.vertex(p);
+                            return FR_.shoot_from_edge(P_.input_edge(e1), wx, wy,
+                                                       FieldValue(pv.x) - wx, FieldValue(pv.y) - wy)
+                                .reaches(FieldValue(1));
+                        };
+                        if (!down_reaches(left[ui].value_before(a)) && !down_reaches(left[ui].value_after(a))) continue;
+                    }
                     ++st().case2_events;
                     if (generation_trace_) per_u_c2[ui].push_back({a, u, p});
                     for (bool aft : side_flags) {
@@ -1301,6 +1571,21 @@ class TypeF {
         if (!Z.f2() && Z.shape == FDS::EndA) return {Z.e1, Z.e1};
         if (!Z.f2() && Z.shape == FDS::EndB) return {P_.next(Z.e1), P_.next(Z.e1)};
         return edge_ends(Z.e1);
+    }
+    // Likewise the bottom-left corner of ElA and ElB, and the top-right of E2A and E2B (F12).
+    Ends bottom_left(const FDS& Z) const {
+        if (Z.pinned_left()) {
+            const int w = Z.shape == FDS::ElA ? Z.el : P_.next(Z.el);
+            return {w, w};
+        }
+        return edge_ends(Z.el);
+    }
+    Ends top_right(const FDS& Z) const {
+        if (Z.pinned_right()) {
+            const int w = Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2);
+            return {w, w};
+        }
+        return edge_ends(Z.e2);
     }
     // F2 (issue #52): the corners satisfy TL + BR = TR + BL, each on its closed edge. If the
     // two sums' x ranges, or y ranges, are disjoint (closed intervals; touching is kept), no
@@ -1402,7 +1687,7 @@ class TypeF {
             if (below(b.bound)) b.dropped = Bounded::Diagonal;
             return;
         }
-        const Ends tl = top_left(Z), e2 = edge_ends(Z.e2), el = edge_ends(Z.el);
+        const Ends tl = top_left(Z), e2 = top_right(Z), el = bottom_left(Z);
         Rational w = far_sq(tl, e2, &cache), h = far_sq(tl, el, &cache);
         if (Z.f2()) {
             w = std::min(w, far_sq(Z.el, Z.er, &cache));
@@ -1445,8 +1730,9 @@ class TypeF {
     // (TR - BR).
     Rational chart_bound_sq(const FDS& Z, int q, BoundCache* cache = nullptr, bool diagonal_checked = false) const {
         if (!diagonal_checked && diagonal_sums_disjoint(Z)) return 0;  // no rectangle of Z at all (issue #52)
+        if (!pin_fits(Z, q)) return 0;  // reading F12
         const Ends tl = top_left(Z);
-        Rational w = extent_sq(tl, edge_ends(Z.e2), q, cache), h = extent_sq(edge_ends(Z.el), tl, q + 1, cache);  // TR - TL along u; TL - BL along v
+        Rational w = extent_sq(tl, top_right(Z), q, cache), h = extent_sq(bottom_left(Z), tl, q + 1, cache);  // TR - TL along u; TL - BL along v
         if (Z.f2()) {
             w = std::min(w, extent_sq(edge_ends(Z.el), edge_ends(Z.er), q, cache));      // BR - BL along u
             h = std::min(h, extent_sq(edge_ends(Z.er), edge_ends(Z.e2), q + 1, cache));  // TR - BR along v
@@ -1461,13 +1747,13 @@ class TypeF {
     Rational area_bound_sq(const FDS& Z) const {
         if (diagonal_sums_disjoint(Z)) return 0;  // issue #52
         const Ends tl = top_left(Z);
-        Rational w = far_sq(tl, edge_ends(Z.e2)), h = far_sq(tl, edge_ends(Z.el));
+        Rational w = far_sq(tl, top_right(Z)), h = far_sq(tl, bottom_left(Z));
         if (Z.f2()) {
             w = std::min(w, far_sq(Z.el, Z.er));
             h = std::min(h, far_sq(Z.e2, Z.er));
         }
         Rational bound = w * h;
-        bound = std::min(bound, tri_sq(tl, edge_ends(Z.e2), edge_ends(Z.el)));  // top-left corner between TR and BL
+        bound = std::min(bound, tri_sq(tl, top_right(Z), bottom_left(Z)));  // top-left corner between TR and BL
         if (Z.f2()) {
             bound = std::min(bound, tri_sq(Z.e2, Z.e1, Z.er));  // top-right
             bound = std::min(bound, tri_sq(Z.er, Z.e2, Z.el));  // bottom-right
@@ -1522,6 +1808,7 @@ class TypeF {
         a.shots += b.shots, a.ds += b.ds, a.evaluated += b.evaluated, a.pruned += b.pruned;
         a.feasibility_checks += b.feasibility_checks, a.feasibility_shots += b.feasibility_shots;
         a.feasibility_faces += b.feasibility_faces, a.scan_disagreements += b.scan_disagreements;
+        a.arb_filter_rejections += b.arb_filter_rejections, a.arb_filter_disagreements += b.arb_filter_disagreements;
         a.diagonal_skips += b.diagonal_skips;
         a.feasibility_max_faces = std::max(a.feasibility_max_faces, b.feasibility_max_faces);
     }
@@ -1567,9 +1854,11 @@ class TypeF {
     const prs::RayShooter& R_;
     prs::FieldRayShooter<FieldValue> FR_;
     prs::FieldRayShooter<Rational> FR_rat_;
+    prs::MeshWalker<ArbFilterFT> walker_arb_;
     const prs::SimplePolygon& P_;
     int n_;
     bool convex_;
+    bool has_collinear_ = false;
     mutable Stats stats_;
     bool cross_check_ = false;
     bool reference_generation_ = false;

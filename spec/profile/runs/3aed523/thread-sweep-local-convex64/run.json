@@ -1,0 +1,40 @@
+{
+  "workload_name": "thread-sweep-local-convex64",
+  "source_kind": "general_manifest",
+  "tier": "all",
+  "corpus_schema": "general-corpus-manifest-v1",
+  "corpus_profile": "",
+  "projectmir_revision": null,
+  "in_scope_cases": 1,
+  "reference_cases": 0,
+  "reference_in_scope_cases": 0,
+  "reference_file_cases": 0,
+  "reference_jsonl": "",
+  "verification": {},
+  "solver_rev": "3aed5238628063a8dfb73d2dc490761b0ec39c7a",
+  "ray_rev": "6f3314ac",
+  "build": "Release local, Windows 11 i7-1280P, MSYS2 MinGW-w64 g++ 16.2.0 (-O3), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0",
+  "runner_image": "local",
+  "binary": "build/choi_benchmark.exe",
+  "binary_sha256": "bb22c38e4cbcb3d36da026c24afb346723c3b168ba7b812abccc76c3f00d5ba9",
+  "corpus": "build/general-stress/general_manifest.json",
+  "corpus_sha256": "2448ad727f75c2978d3f223e6b52a62ab8d8a32ee7b1db429e11dcba38c5df28",
+  "machine": "Windows-11-10.0.26200-SP0",
+  "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+  "logical_cpus": 20,
+  "modes": [
+    "1",
+    "2",
+    "4",
+    "8",
+    "12"
+  ],
+  "repeats": 3,
+  "timeout": 180.0,
+  "use_stats": true,
+  "case_count": 1,
+  "cases": [
+    "g2-convex-n64-s0"
+  ],
+  "command_line": "python3 tools/profile_runner.py build/choi_benchmark.exe build/general-stress/general_manifest.json spec/profile/runs/3aed523/thread-sweep-local-convex64 --workload-name thread-sweep-local-convex64 --solver-rev 3aed5238628063a8dfb73d2dc490761b0ec39c7a --ray-rev 6f3314ac --build 'Release local, Windows 11 i7-1280P, MSYS2 MinGW-w64 g++ 16.2.0 (-O3), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0' --modes 1 2 4 8 12 --repeats 3 --timeout 180 --case g2-convex-n64-s0 --progress line --overwrite"
+}

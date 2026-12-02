@@ -11,9 +11,11 @@ paper's authors; any errors are its own. It is built as the paper describes:
 - feasibility checked by ray shooting.
 
 All arithmetic is exact. Orientations and areas are real algebraic numbers (FLINT `qqbar`),
-and every sign is decided exactly. Input polygons are simple, in boundary order, with no
-three vertices collinear (the paper's general position). The paper also covers polygons
-with holes and the maximum-perimeter rectangle; neither is implemented here.
+and every sign is decided exactly. Input polygons are any simple polygons accepted by
+`prs::SimplePolygon`, including polygons with non-consecutive collinear vertices (such as
+rectilinear floor plans, histograms, and oblique collinear walls); consecutive 180-degree
+vertices can be stripped with `choi::without_straight_angles(ring)`. The paper also covers
+polygons with holes and the maximum-perimeter rectangle; neither is implemented here.
 
 **Status: work in progress.** Every type is implemented and tested, and the results
 agree with an independent exact solver on a corpus of test polygons. Performance work is
@@ -66,14 +68,16 @@ Status and limits:
   were tried: exact only with extra conditions, and then slower (spec/03 3.36).
 - No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
   contact conditions exclude them, but that is not proved (spec/03 3.19).
-- Input must be in general position: no three vertices collinear. Every entry point checks
-  this first and throws `choi::GeneralPositionError`, naming a collinear triple
-  (`include/choi/general_position.hpp`). Vertices that only lie on the segment between their
-  neighbours can be removed with `choi::without_straight_angles(ring)`, which leaves the
-  polygon, and so its largest rectangle, unchanged. Other collinear vertices (for example
-  several corners of a floor plan on one wall line) remain guarded by default (opt-in via
-  `choi::AllowCollinearScope` for experiments) while isolated structural-boundary
-  completeness remains open (spec/03 3.27, 3.38, 3.39).
+- Input scope (issues #3, #82, #83; spec/03 3.27, 3.39): every simple polygon accepted by
+  `prs::SimplePolygon` is supported directly by all public entry points in `largest.hpp`,
+  including non-consecutive collinear vertices (such as rectilinear floor plans, rebates,
+  setbacks, and oblique collinear walls). Three consecutive collinear vertices (a 180-degree
+  straight angle) are rejected by `prs::SimplePolygon` and can be stripped with
+  `choi::without_straight_angles(ring)`, which leaves the polygon and its largest rectangle
+  unchanged. `GeneralPositionError` is no longer thrown by any public solver entry point in
+  `largest.hpp`; `choi::collinear_triple(P)` and `choi::require_general_position(P)` remain
+  available in `include/choi/general_position.hpp` for callers that want an explicit
+  general-position check.
 - Output contract for ties and sliding optima (spec/03 3.39): `largest_rectangles` and
   `largest_all` return distinct globally largest rectangles in canonical order, and
   `largest_rectangle` / `largest` return the first in that order. A simple polygon cannot
@@ -139,14 +143,14 @@ Requires **GMP** (with C++ bindings `gmpxx`), **MPFR**, and **FLINT ≥ 3.0**:
 
 \* Ubuntu 22.04 ships FLINT 2.8 and Debian 12 ships FLINT 2.9, which fail `ChoiDependencies.cmake` (FLINT ≥ 3.0 is required). On older Linux releases, build FLINT ≥ 3.0 from source.
 
-You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, matching the
-pinned `v0.2.0` release of
+You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, at least `0.2.1`, matching the
+pinned `v0.2.1` release of
 [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)).
-Extract a release archive or install it to a prefix from the `v0.2.0` tag (on macOS with
+Extract a release archive or install it to a prefix from the `v0.2.1` tag (on macOS with
 Homebrew, pass `-DCMAKE_PREFIX_PATH="$(brew --prefix)"` so CMake finds Homebrew GMP):
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
+git clone --branch v0.2.1 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
 cmake -S prs-src -B prs-build -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
 cmake --install prs-build --prefix /path/to/prs-install
 ```
@@ -272,10 +276,10 @@ emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL rele
 
 ## Building
 
-Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread.
+Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread. Note: `include/choi/algebraic.hpp` uses FLINT's internal Sturm real-root counter `_fmpz_poly_num_real_roots_sturm` (verified on FLINT 3.0.1 through 3.6.0).
 Source builds use `PRS_SOURCE_DIR` (by default `../pedestrian-ray-shooting`) if it
 points to a checkout. Without a checkout, a build with tests disabled can use the
-installed ray-shooting package. Otherwise CMake fetches the pinned v0.2.0 sources
+installed ray-shooting package. Otherwise CMake fetches the pinned v0.2.1 sources
 from GitHub. The tests use fixtures from those sources.
 
 **Windows (MSYS2).** Install MSYS2's mingw64 toolchain and libraries:

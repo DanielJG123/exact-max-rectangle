@@ -22,6 +22,8 @@
 //   reported by another production type (B1, B2, C, D, E), or shown by the pattern reference
 //   not to be a local maximum over P's rectangles (rect_signature.hpp, explain_end).
 #include "b_reference.hpp"
+#include "choi/general_position.hpp"
+#include "choi/largest.hpp"
 #include "choi/mirror.hpp"
 #include "choi/type_b.hpp"
 #include "choi/type_b3.hpp"
@@ -100,18 +102,52 @@ static int active_shape(const bref::Reference& R, const prs::SimplePolygon& P, b
     return static_cast<int>(bref::Shape::Mid);
 }
 
+// Randomized 9-vertex general-position integer lattice polygon with two axis-parallel flush
+// walls meeting the top (y = B) and right (x = B) of the B3 box [10, B] x [10, B], plus a
+// slope -1 bottom-left wall through (10, 10). Exercises TypeB3::end_of_I when
+// corner_contained(v, 0) holds at an endpoint of I for all four top/right contacts (issue #83).
+static std::pair<std::vector<prs::Point>, long long> random_double_flush(unsigned seed) {
+    std::mt19937_64 g(seed);
+    auto pick = [&](int lo, int hi) { return lo + static_cast<int>(g() % static_cast<unsigned long long>(hi - lo + 1)); };
+    for (int attempt = 0; attempt < 128; ++attempt) {
+        const int L = pick(8, 11);
+        const int B = 10 * L + 10;
+        const int ry1 = pick(28, 40);
+        const int ry2 = pick(B - 40, B - 28);
+        const int tx1 = pick(28, 40);
+        const int tx2 = pick(B - 40, B - 28);
+        std::vector<prs::Point> ring{
+            {-10, 30},
+            {30, -10},
+            {B + pick(5, 9), -pick(3, 8)},
+            {B, ry1},
+            {B, ry2},
+            {B + pick(5, 9), B + pick(5, 9)},
+            {tx2, B},
+            {tx1, B},
+            {-pick(3, 8), B + pick(5, 9)},
+        };
+        try {
+            const prs::SimplePolygon P(ring);
+            if (!choi::collinear_triple(P).has_value()) {
+                const long long box_area = static_cast<long long>(10 * L) * static_cast<long long>(10 * L);
+                return {std::move(ring), box_area};
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    throw std::runtime_error("random_double_flush: failed to generate a general-position lattice polygon");
+}
+
 int main(int argc, char** argv) {
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 2;
     const auto t0 = std::chrono::steady_clock::now();
     long rotations = 0, matched = 0, ref_total = 0, ref_required = 0, required = 0, missed = 0, ends_not_found = 0, slid = 0,
          corner_ends = 0, ends_matched = 0, explained = 0;
     choi::TypeB3::Stats stats;
-    for (int s = 0; s < polygons; ++s) {
-        const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : notched(1 + (s / 3) % 2, 200 + s);
-        const std::string where = "polygon " + std::to_string(s);
+    auto test_one = [&](const std::string& where, const prs::SimplePolygon& P0) {
         std::vector<Rect> ours, ref;
         // The original placement (c = TR) on P, and the mirror placement on the mirror image.
-        const prs::SimplePolygon P0(ring);
         const choi::Mirror Mi(P0);
         for (int pass = 0; pass < 2; ++pass) {
             const prs::SimplePolygon& P = pass == 0 ? P0 : Mi.polygon();
@@ -260,6 +296,31 @@ int main(int argc, char** argv) {
                 ++matched;
                 ends_matched += b.endpoint;
             }
+        }
+    };
+    for (int s = 0; s < polygons; ++s) {
+        const auto ring = s % 3 == 1 ? prs_test::star(12, 200 + s, 0.05) : notched(1 + (s / 3) % 2, 200 + s);
+        test_one("polygon " + std::to_string(s), prs::SimplePolygon(ring));
+    }
+    // Issue #83: randomized axis-flush double-contact lattice polygons against B3 reference and
+    // pruned largest_all (1 and 2 threads).
+    for (unsigned seed : {900u, 901u, 902u}) {
+        const auto [ring, min_area] = random_double_flush(seed);
+        const std::string where = "double-flush lattice(" + std::to_string(seed) + ")";
+        const prs::SimplePolygon P(ring);
+        test_one(where, P);
+        const auto full = choi::largest_rectangles(P);
+        const auto fast1 = choi::largest_all(P, nullptr, 1);
+        const auto fast2 = choi::largest_all(P, nullptr, 2);
+        const RealRoot target(Rational(static_cast<long>(min_area)));
+        check(!full.empty() && full.size() == fast1.size() && full.size() == fast2.size(),
+              where + ": largest_rectangles and pruned largest_all disagree on optima count");
+        if (!full.empty() && !fast1.empty() && !fast2.empty()) {
+            check(!(full[0].area < target), where + ": unpruned optimum is below the B3 double-flush box area");
+            check(fast1[0].area == full[0].area && fast1[0].type == full[0].type,
+                  where + ": pruned 1-thread largest_all differs from largest_rectangles");
+            check(fast2[0].area == full[0].area && fast2[0].type == full[0].type,
+                  where + ": pruned 2-thread largest_all differs from largest_rectangles");
         }
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

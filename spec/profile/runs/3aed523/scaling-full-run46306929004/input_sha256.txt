@@ -1,0 +1,1 @@
+4a30123493c9bc629f9b6752d142f7bead2bc93337343a56fb3d867735ee3007  workload-input/scaling_rings.txt
