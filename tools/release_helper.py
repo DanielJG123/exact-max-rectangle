@@ -38,7 +38,11 @@ PRS_PIN_FILE = pathlib.Path("tools/prs-release.sha256")
 
 SEMVER_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$")
 CMAKE_VERSION_RE = re.compile(r"project\s*\(\s*choi_exact\s+VERSION\s+(\d+\.\d+\.\d+)\b")
-PRS_FIND_RE = re.compile(r"find_package\s*\(\s*pedestrian_ray_shooting\s+(\d+\.\d+)\b")
+# The minimum ray-shooting version, in full (0.2.1, not 0.2): with its SameMinorVersion
+# compatibility that accepts 0.2.1 and later 0.2.x and rejects 0.2.0.
+PRS_FIND_RE = re.compile(r"find_package\s*\(\s*pedestrian_ray_shooting\s+(\d+\.\d+(?:\.\d+)?)\b")
+PRS_DEP_RE = re.compile(r"find_dependency\s*\(\s*pedestrian_ray_shooting\s+(\d+\.\d+(?:\.\d+)?)\b")
+PACKAGE_CONFIG_IN = pathlib.PurePosixPath("cmake/choi_exactConfig.cmake.in")
 PRS_TAG_RE = re.compile(r"GIT_TAG\s+([0-9a-f]{40})\s*\)\s*#\s*v(\d+\.\d+\.\d+)")
 CITATION_VERSION_RE = re.compile(r"^version:\s*[\"']?(\d+\.\d+\.\d+)[\"']?\s*$", re.MULTILINE)
 PYPROJECT_VERSION_RE = re.compile(
@@ -68,18 +72,40 @@ def pep440_version(tag: str) -> str:
     return f"{base}{kind}{int(pm.group(2))}"
 
 
-def parse_cmake(root: pathlib.Path) -> tuple[str, str, str, str]:
+def parse_cmake(root: pathlib.Path) -> tuple[str, str, str, str, str]:
+    """(choi_exact version, ray-shooting major.minor, minimum version, pinned SHA, pinned version).
+
+    The minimum must be stated the same way in CMakeLists.txt (find_package) and in the
+    installed package's config (find_dependency), and must equal the pinned release, so the
+    source build, the installed package and the release notes cannot disagree.
+    """
     text = (root / "CMakeLists.txt").read_text(encoding="utf-8")
     m_ver = CMAKE_VERSION_RE.search(text)
     if not m_ver:
         raise SystemExit("error: could not parse choi_exact VERSION from CMakeLists.txt")
-    m_prs_minor = PRS_FIND_RE.search(text)
-    if not m_prs_minor:
-        raise SystemExit("error: could not parse pedestrian_ray_shooting minor version from CMakeLists.txt")
+    m_prs_min = PRS_FIND_RE.search(text)
+    if not m_prs_min:
+        raise SystemExit("error: could not parse the pedestrian_ray_shooting version in CMakeLists.txt's find_package")
     m_prs_tag = PRS_TAG_RE.search(text)
     if not m_prs_tag:
         raise SystemExit("error: could not parse pinned pedestrian-ray-shooting GIT_TAG from CMakeLists.txt")
-    return m_ver.group(1), m_prs_minor.group(1), m_prs_tag.group(1), m_prs_tag.group(2)
+    prs_min, prs_version = m_prs_min.group(1), m_prs_tag.group(2)
+    config_in = root / PACKAGE_CONFIG_IN
+    m_dep = PRS_DEP_RE.search(config_in.read_text(encoding="utf-8")) if config_in.is_file() else None
+    if not m_dep:
+        raise SystemExit(f"error: could not parse the pedestrian_ray_shooting find_dependency in {PACKAGE_CONFIG_IN}")
+    if m_dep.group(1) != prs_min:
+        raise SystemExit(
+            f"error: {PACKAGE_CONFIG_IN} requires pedestrian_ray_shooting {m_dep.group(1)} but "
+            f"CMakeLists.txt's find_package requires {prs_min}; state the same minimum in both"
+        )
+    if prs_min != prs_version:
+        raise SystemExit(
+            f"error: the minimum pedestrian_ray_shooting version ({prs_min}) is not the pinned "
+            f"release (v{prs_version}); require the full pinned version, e.g. {prs_version}"
+        )
+    prs_minor = ".".join(prs_min.split(".")[:2])
+    return m_ver.group(1), prs_minor, prs_min, m_prs_tag.group(1), prs_version
 
 
 def prs_asset_name(version: str) -> str:
@@ -148,7 +174,7 @@ def upstream_digests(text: str, asset: str) -> list[str]:
 
 def cmd_fetch_prs(args: argparse.Namespace) -> int:
     root = pathlib.Path(args.root).resolve()
-    _, _, _, version = parse_cmake(root)
+    _, _, _, _, version = parse_cmake(root)
     asset = prs_asset_name(version)
     base = f"{args.base_url.rstrip('/')}/v{version}"
     dest = pathlib.Path(args.dest).resolve()
@@ -237,7 +263,7 @@ def parse_citation(root: pathlib.Path) -> str:
 
 def cmd_check_metadata(args: argparse.Namespace) -> int:
     root = pathlib.Path(args.root).resolve()
-    cmake_version, prs_minor, prs_git_tag, prs_version = parse_cmake(root)
+    cmake_version, prs_minor, prs_min_version, prs_git_tag, prs_version = parse_cmake(root)
     citation_version = parse_citation(root)
 
     if citation_version != cmake_version:
@@ -287,6 +313,7 @@ def cmd_check_metadata(args: argparse.Namespace) -> int:
         "py_version": py_version,
         "has_python": "true" if has_python else "false",
         "prs_minor": prs_minor,
+        "prs_min_version": prs_min_version,
         "prs_version": prs_version,
         "prs_git_tag": prs_git_tag,
         "prs_tag": f"v{prs_version}",
@@ -363,13 +390,21 @@ def cmd_render_notes(args: argparse.Namespace) -> int:
             sections.append(changelog)
 
     cpp_major_minor = ".".join(args.version.split(".")[:2])
+    prs_min = args.prs_min_version or args.prs_version
+    prs_release = f"https://github.com/DanielJG123/pedestrian-ray-shooting/releases/tag/v{args.prs_version}"
+    if prs_min.endswith(".0") or prs_min.count(".") < 2:
+        prs_req = f"`{args.prs_minor}.x`; the pinned release is [`v{args.prs_version}`]({prs_release})"
+    else:
+        prs_req = (f"**at least `{prs_min}`**, or a later `{args.prs_minor}.x`. The installed package "
+                   f"rejects older releases such as `{args.prs_minor}.0` at configure time. The pinned release "
+                   f"is [`v{args.prs_version}`]({prs_release})")
     sections.append(
         f"""## C++ CMake package (#46)
 
 Download and extract `{cpp_tarball}` (header-only C++17 library, arch-independent CMake package),
-install FLINT 3, MPFR, and GMP/GMPXX for your compiler, and extract a compatible
+install FLINT 3, MPFR, and GMP/GMPXX for your compiler, and extract a
 [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)
-CMake package (`v{args.prs_version}` or compatible `{args.prs_minor}.x`).
+CMake package: {prs_req}.
 
 Add both extracted prefixes to `CMAKE_PREFIX_PATH` and link `choi::choi`:
 
@@ -449,6 +484,8 @@ def main() -> int:
     p_notes.add_argument("--version", required=True)
     p_notes.add_argument("--prs-version", required=True)
     p_notes.add_argument("--prs-minor", required=True)
+    p_notes.add_argument("--prs-min-version", default="",
+                         help="minimum pedestrian_ray_shooting version (check-metadata's prs_min_version; default --prs-version)")
     p_notes.add_argument("--assets-dir", required=True)
     p_notes.add_argument("--output", required=True)
     p_notes.add_argument("--has-python", default="false")

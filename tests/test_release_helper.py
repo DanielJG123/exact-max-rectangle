@@ -16,14 +16,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import release_helper as rh  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 ASSET = f"pedestrian-ray-shooting-{VERSION}.tar.gz"
 CMAKE = (
     "project(choi_exact VERSION 0.1.0 LANGUAGES CXX)\n"
-    "find_package(pedestrian_ray_shooting 0.2 CONFIG QUIET)\n"
+    f"find_package(pedestrian_ray_shooting {VERSION} CONFIG QUIET)\n"
     "FetchContent_Declare(prs GIT_REPOSITORY https://example.invalid/prs.git\n"
     f"    GIT_TAG {'a' * 40})  # v{VERSION}\n"
 )
+CONFIG_IN = f"find_dependency(pedestrian_ray_shooting {VERSION} CONFIG)\n"
 
 
 def make_archive(path: pathlib.Path, version: str = VERSION, extra: str | None = None) -> str:
@@ -49,7 +50,9 @@ class FetchPrsTests(unittest.TestCase):
         self.tmp = pathlib.Path(self._tmp.name)
         self.root = self.tmp / "repo"
         (self.root / "tools").mkdir(parents=True)
+        (self.root / "cmake").mkdir(parents=True)
         (self.root / "CMakeLists.txt").write_text(CMAKE, encoding="utf-8")
+        (self.root / rh.PACKAGE_CONFIG_IN).write_text(CONFIG_IN, encoding="utf-8")
         self.mirror = self.tmp / "mirror"
         (self.mirror / f"v{VERSION}").mkdir(parents=True)
         self.archive = self.mirror / f"v{VERSION}" / ASSET
@@ -73,9 +76,20 @@ class FetchPrsTests(unittest.TestCase):
 
     def test_metadata_resolves_pin_once(self):
         self.pin(self.digest)
-        self.assertEqual(rh.parse_cmake(self.root)[3], VERSION)
+        cmake_ver, prs_minor, prs_min, prs_sha, prs_ver = rh.parse_cmake(self.root)
+        self.assertEqual((cmake_ver, prs_minor, prs_min, prs_sha, prs_ver),
+                         ("0.1.0", "0.2", VERSION, "a" * 40, VERSION))
         self.assertEqual(rh.pinned_prs_sha256(self.root, VERSION), self.digest)
         self.assertEqual(rh.pinned_prs_sha256(self.root, "9.9.9"), "")
+
+    def test_mismatched_installed_package_template_is_refused(self):
+        self.pin(self.digest)
+        (self.root / rh.PACKAGE_CONFIG_IN).write_text(
+            "find_dependency(pedestrian_ray_shooting 0.2.0 CONFIG)\n", encoding="utf-8"
+        )
+        with self.assertRaises(SystemExit) as cm:
+            self.fetch()
+        self.assertIn("choi_exactConfig.cmake.in", str(cm.exception))
 
     def test_pinned_digest_verifies_and_extracts(self):
         self.pin(self.digest)
@@ -173,10 +187,12 @@ class FetchPrsTests(unittest.TestCase):
         self.assertIn("does not declare version", str(cm.exception))
 
     def test_repository_pin_matches_cmakelists(self):
-        # The committed pin file must cover the version CMakeLists.txt pins (or upstream must
-        # publish checksums; fetch-prs reports which). Guard the common mistake early.
-        version = rh.parse_cmake(ROOT)[3]
-        self.assertTrue(rh.pinned_prs_sha256(ROOT, version) or version != VERSION,
+        # The committed pin file must cover the version CMakeLists.txt and choi_exactConfig.cmake.in
+        # agree on (v0.2.1), and parse_cmake must return a consistent 5-tuple on the live checkout.
+        _, prs_minor, prs_min, _, version = rh.parse_cmake(ROOT)
+        self.assertEqual(prs_min, version)
+        self.assertEqual(prs_minor, ".".join(version.split(".")[:2]))
+        self.assertTrue(rh.pinned_prs_sha256(ROOT, version),
                         f"{rh.PRS_PIN_FILE} has no digest for v{version}")
 
 
