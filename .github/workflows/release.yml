@@ -388,35 +388,34 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
-            git
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-gmp
             mingw-w64-ucrt-x86_64-mpfr
             mingw-w64-ucrt-x86_64-flint
-      - name: Install pinned pedestrian-ray-shooting (Windows)
+      - name: Install the pinned pedestrian-ray-shooting release archive (Windows)
+        if: runner.os == 'Windows'
+        id: prs
+        uses: ./.github/actions/fetch-prs
+        with:
+          expect-sha256: ${{ needs.prepare.outputs.prs_sha256 }}
+      - name: Point cibuildwheel at the toolchain and the archive (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
         env:
-          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
+          PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
         run: |
           SYS_PREFIX="$(cygpath -m "$MINGW_PREFIX")"
-          TMP_WIN="$(cygpath -m "$RUNNER_TEMP")"
-          git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$TMP_WIN/prs-src"
-          git -C "$TMP_WIN/prs-src" checkout "$PRS_GIT_TAG"
-          cmake -S "$TMP_WIN/prs-src" -B "$TMP_WIN/prs-build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
-            -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$SYS_PREFIX"
-          cmake --install "$TMP_WIN/prs-build" --prefix "$TMP_WIN/prs-install"
-          echo "CIBW_ENVIRONMENT_WINDOWS=PATH=\"${SYS_PREFIX}/bin;\$PATH\" CC=\"${SYS_PREFIX}/bin/gcc.exe\" CXX=\"${SYS_PREFIX}/bin/g++.exe\" CMAKE_GENERATOR=Ninja CMAKE_PREFIX_PATH=\"${TMP_WIN}/prs-install;${SYS_PREFIX}\" CMAKE_ARGS=\"-DPRS_SOURCE_DIR=/nonexistent\"" >> "$GITHUB_ENV"
+          echo "CIBW_ENVIRONMENT_WINDOWS=PATH=\"${SYS_PREFIX}/bin;\$PATH\" CC=\"${SYS_PREFIX}/bin/gcc.exe\" CXX=\"${SYS_PREFIX}/bin/g++.exe\" CMAKE_GENERATOR=Ninja CMAKE_PREFIX_PATH=\"${PRS_PREFIX};${SYS_PREFIX}\" CMAKE_ARGS=\"-DPRS_SOURCE_DIR=/nonexistent\"" >> "$GITHUB_ENV"
           echo "CIBW_REPAIR_WHEEL_COMMAND_WINDOWS=delvewheel repair --add-path \"${SYS_PREFIX}/bin\" -w {dest_dir} {wheel}" >> "$GITHUB_ENV"
       - name: Build and test wheels with cibuildwheel
         uses: pypa/cibuildwheel@v2.23.3
         env:
           CIBW_OUTPUT_DIR: wheelhouse
-          PRS_GIT_TAG: ${{ needs.prepare.outputs.prs_git_tag }}
-          CIBW_ENVIRONMENT_PASS_LINUX: PRS_GIT_TAG
+          # build_deps_{linux,macos}.sh require the archive digest the prepare job verified.
+          PRS_SHA256: ${{ needs.prepare.outputs.prs_sha256 }}
+          CIBW_ENVIRONMENT_PASS_LINUX: PRS_SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: python-wheels-${{ matrix.os }}

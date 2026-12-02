@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build dynamic GMP (--enable-cxx), MPFR, FLINT 3, and pinned pedestrian-ray-shooting
-# inside a manylinux container so auditwheel bundles the LGPL shared libraries cleanly.
+# Build dynamic GMP (--enable-cxx), MPFR and FLINT 3, and install the pinned
+# pedestrian-ray-shooting release archive, inside a manylinux container so auditwheel
+# bundles the LGPL shared libraries cleanly.
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,12 +14,32 @@ if [ -f "$PREFIX/.done" ]; then
     exit 0
 fi
 
-# Resolve pinned pedestrian-ray-shooting SHA from environment or CMakeLists.txt (single source of truth).
-if [ -z "${PRS_GIT_TAG:-}" ]; then
-    PRS_GIT_TAG="$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' "$PROJECT_DIR/CMakeLists.txt" | awk '{print $2}' | head -n1)"
-fi
-if [ -z "$PRS_GIT_TAG" ]; then
-    echo "ERROR: could not determine pinned pedestrian-ray-shooting GIT_TAG from $PROJECT_DIR/CMakeLists.txt" >&2
+# Pinned pedestrian-ray-shooting: the upstream release archive named by CMakeLists.txt's
+# GIT_TAG comment, verified by tools/release_helper.py fetch-prs against
+# tools/prs-release.sha256, the upstream checksums and, when the release workflow passes
+# it, PRS_SHA256 (#117). It is the same archive the release jobs test and users install.
+fetch_prs() {  # fetch_prs <python> <dest>: prints the extracted prefix
+    local py="$1" dest="$2" out
+    out="$dest.env"
+    rm -f "$out"
+    local args=(fetch-prs --root "$PROJECT_DIR" --dest "$dest" --github-output "$out")
+    if [ -n "${PRS_SHA256:-}" ]; then args+=(--expect-sha256 "$PRS_SHA256"); fi
+    "$py" "$PROJECT_DIR/tools/release_helper.py" "${args[@]}" >&2
+    sed -n 's/^prefix=//p' "$out"
+}
+
+# A Python 3.7+ for the helper: manylinux images ship CPython builds in /opt/python (the
+# system python3 of manylinux_2_28 is 3.6).
+PY=""
+for candidate in /opt/python/cp312-cp312/bin/python /opt/python/cp311-cp311/bin/python \
+                 /opt/python/cp310-cp310/bin/python python3.12 python3.11 python3.10 python3; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 7))'; then
+        PY="$candidate"
+        break
+    fi
+done
+if [ -z "$PY" ]; then
+    echo "ERROR: no Python 3.7+ found for tools/release_helper.py" >&2
     exit 1
 fi
 
@@ -28,9 +49,9 @@ export LD_LIBRARY_PATH="$PREFIX/lib:$PREFIX/lib64:${LD_LIBRARY_PATH:-}"
 
 # Ensure build tools (m4, xz, tar, curl, git, ninja) are available inside manylinux_2_28.
 if command -v dnf >/dev/null 2>&1; then
-    dnf install -y m4 xz tar curl git ninja-build
+    dnf install -y m4 xz tar curl ninja-build
 elif command -v yum >/dev/null 2>&1; then
-    yum install -y m4 xz tar curl git
+    yum install -y m4 xz tar curl
 fi
 
 cd "$WORKDIR"
@@ -76,18 +97,9 @@ if [ ! -f "$PREFIX/include/flint/qqbar.h" ]; then
     cd "$WORKDIR"
 fi
 
-# 4. Pinned pedestrian-ray-shooting (read from CMakeLists.txt / PRS_GIT_TAG)
-if [ ! -d "$WORKDIR/prs-src" ]; then
-    git clone https://github.com/DanielJG123/pedestrian-ray-shooting.git "$WORKDIR/prs-src"
-fi
-git -C "$WORKDIR/prs-src" checkout "$PRS_GIT_TAG"
-cmake -S "$WORKDIR/prs-src" -B "$WORKDIR/prs-build" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DPRS_BUILD_TESTS=OFF \
-    -DPRS_BUILD_TOOLS=OFF \
-    -DCMAKE_INSTALL_LIBDIR=lib \
-    -DCMAKE_PREFIX_PATH="$PREFIX"
-cmake --install "$WORKDIR/prs-build" --prefix "$PREFIX"
+# 4. Pinned pedestrian-ray-shooting release archive (header-only: include/ and lib/cmake/)
+PRS_RELEASE="$(fetch_prs "$PY" "$WORKDIR/prs-release")"
+cp -R "$PRS_RELEASE"/. "$PREFIX"/
 
 touch "$PREFIX/.done"
-echo "Built manylinux dependencies into $PREFIX (pedestrian-ray-shooting $PRS_GIT_TAG)"
+echo "Built manylinux dependencies into $PREFIX (pedestrian-ray-shooting from $PRS_RELEASE)"
