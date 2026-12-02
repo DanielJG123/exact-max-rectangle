@@ -15,7 +15,8 @@ Subcommands:
                       Archive a local ``profile_runner.py`` output directory instead, under
                       ``spec/profile/runs/<solver-short>/<NAME>/``.
   check               Fail when a document in spec/ cites a GitHub Actions run ID that has no
-                      archived bundle (and is not listed in spec/profile/unarchived_runs.txt).
+                      complete archived bundle (and is not listed in spec/profile/unarchived_runs.txt),
+                      or links an archived bundle under spec/profile/runs/ that is missing or incomplete.
 
 Paths under a user's home directory (``C:\\Users\\<name>``, ``/home/<name>``, ``/Users/<name>``)
 are replaced by ``<home>`` in archived text files, since the repository is public; hosted
@@ -31,6 +32,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import posixpath
 import re
 import shutil
 import subprocess
@@ -56,6 +58,10 @@ EXCLUDED_FILES = {"perf.data", "perf.data.old"}
 RUN_LINE_RE = re.compile(r"\bruns?\b", re.IGNORECASE)
 RUN_ID_RE = re.compile(r"(?<![0-9A-Za-z.])(\d{10,12})(?![0-9A-Za-z])")
 RUN_URL_RE = re.compile(r"actions/runs/(\d{6,})")
+MD_LINK_RE = re.compile(r"\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[^)]*)?\)")
+RUNS_PATH_RE = re.compile(
+    r"\bspec/profile/runs/([0-9a-f]{7,40})/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:/([^\s`'\"\)\],;<>]*))?"
+)
 ARCHIVED_DIR_RE = re.compile(r"-run(\d{6,})$")
 # One portable directory name: no separators, no leading dot or dash.
 BUNDLE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -318,19 +324,57 @@ def cited_runs(root: pathlib.Path) -> dict[str, list[str]]:
     return cites
 
 
-def archived_runs(root: pathlib.Path) -> tuple[set[str], dict[str, list[str]]]:
-    """(run IDs with a complete bundle, {run ID: missing files} for incomplete bundles)."""
+def cited_bundles(root: pathlib.Path) -> dict[tuple[pathlib.PurePosixPath, pathlib.PurePosixPath], list[str]]:
+    """Map (bundle_rel, target_rel) -> ["path:line", ...] for archive paths linked under spec/."""
+    runs_parts = RUNS_DIR.parts
+    cites: dict[tuple[pathlib.PurePosixPath, pathlib.PurePosixPath], list[str]] = {}
+    for md in sorted((root / "spec").rglob("*.md")):
+        md_rel = md.relative_to(root)
+        if RUNS_DIR.as_posix() in md_rel.as_posix():
+            continue  # archived reports cite their own run
+        md_dir = md_rel.parent.as_posix()
+        for no, line in enumerate(md.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            loc = f"{md_rel.as_posix()}:{no}"
+            candidates: list[tuple[str, bool]] = []
+            for raw_target in MD_LINK_RE.findall(line):
+                target = raw_target.split("#", 1)[0].split("?", 1)[0]
+                if not target or "://" in target or target.startswith("/"):
+                    continue
+                candidates.append((posixpath.normpath(posixpath.join(md_dir, target)), True))
+            for m in RUNS_PATH_RE.finditer(line):
+                solver, bundle, sub = m.group(1), m.group(2), (m.group(3) or "").rstrip(".,;:")
+                path_str = f"{RUNS_DIR.as_posix()}/{solver}/{bundle}" + (f"/{sub}" if sub else "")
+                candidates.append((posixpath.normpath(path_str), False))
+            seen_on_line: set[tuple[pathlib.PurePosixPath, pathlib.PurePosixPath]] = set()
+            for norm, is_md_link in candidates:
+                parts = pathlib.PurePosixPath(norm).parts
+                if ".." in parts or len(parts) < len(runs_parts) + 2 or parts[:len(runs_parts)] != runs_parts:
+                    continue
+                if any("<" in p or ">" in p for p in parts):
+                    continue
+                solver, bundle = parts[len(runs_parts)], parts[len(runs_parts) + 1]
+                if not is_md_link and not (re.fullmatch(r"[0-9a-f]{7,40}", solver) and BUNDLE_NAME_RE.fullmatch(bundle)):
+                    continue
+                key = (pathlib.PurePosixPath(*parts[:len(runs_parts) + 2]), pathlib.PurePosixPath(*parts))
+                if key not in seen_on_line:
+                    seen_on_line.add(key)
+                    cites.setdefault(key, []).append(loc)
+    return cites
+
+
+def archived_runs(root: pathlib.Path) -> tuple[set[str], dict[str, dict[str, list[str]]]]:
+    """(run IDs with >=1 complete bundle, {run ID: {rel_bundle: missing files}} for incomplete bundles)."""
     runs = root / RUNS_DIR
     found: set[str] = set()
-    incomplete: dict[str, list[str]] = {}
+    incomplete: dict[str, dict[str, list[str]]] = {}
     if runs.is_dir():
-        for d in runs.glob("*/*"):
+        for d in sorted(runs.glob("*/*")):
             m = ARCHIVED_DIR_RE.search(d.name)
             if not (d.is_dir() and m):
                 continue
             missing = missing_evidence(d)
             if missing:
-                incomplete[m.group(1)] = missing
+                incomplete.setdefault(m.group(1), {})[d.relative_to(root).as_posix()] = missing
             else:
                 found.add(m.group(1))
     return found, incomplete
@@ -352,18 +396,51 @@ def cmd_check(args: argparse.Namespace) -> int:
     root = pathlib.Path(args.root).resolve()
     cites = cited_runs(root)
     complete, incomplete = archived_runs(root)
-    have = complete | allowlisted(root)
+    allow = allowlisted(root)
+    have = complete | allow
     missing = {rid: where for rid, where in cites.items() if rid not in have}
-    for rid, where in sorted(missing.items()):
+    incomplete_cited = {rid: where for rid, where in cites.items() if rid not in allow and rid in incomplete}
+    run_errors = 0
+    reported_incomplete: set[str] = set()
+    for rid in sorted(set(missing) | set(incomplete_cited)):
+        where = cites[rid]
         if rid in incomplete:
-            print(f"error: run {rid} is cited at {', '.join(where)} but its bundle lacks "
-                  f"{', '.join(incomplete[rid])} (re-archive it: python3 tools/profile_archive.py archive {rid} --force)")
+            for rel, files in sorted(incomplete[rid].items()):
+                reported_incomplete.add(rel)
+                run_errors += 1
+                print(f"error: run {rid} is cited at {', '.join(where)} but its bundle {rel} lacks "
+                      f"{', '.join(files)} (re-archive it: python3 tools/profile_archive.py archive {rid} --force)")
+        elif rid in missing:
+            run_errors += 1
+            print(f"error: run {rid} is cited at {', '.join(where)} but has no bundle under "
+                  f"{RUNS_DIR.as_posix()}/<solver-short>/<workload>-run{rid}/ "
+                  f"(archive it: python3 tools/profile_archive.py archive {rid})")
+
+    linked = cited_bundles(root)
+    bad_links = 0
+    for (bundle_rel, target_rel), where in sorted(linked.items()):
+        bundle_str = bundle_rel.as_posix()
+        bundle_dir = root / bundle_rel
+        if not bundle_dir.is_dir():
+            bad_links += 1
+            print(f"error: linked archive bundle {bundle_str} cited at {', '.join(where)} does not exist")
             continue
-        print(f"error: run {rid} is cited at {', '.join(where)} but has no bundle under "
-              f"{RUNS_DIR.as_posix()}/<solver-short>/<workload>-run{rid}/ "
-              f"(archive it: python3 tools/profile_archive.py archive {rid})")
-    print(f"{len(cites)} cited run(s), {len(cites) - len(missing)} archived or allow-listed, {len(missing)} missing")
-    return 1 if missing else 0
+        lack = missing_evidence(bundle_dir)
+        if lack:
+            bad_links += 1
+            if bundle_str not in reported_incomplete:
+                print(f"error: linked archive bundle {bundle_str} cited at {', '.join(where)} lacks {', '.join(lack)}")
+            continue
+        if target_rel != bundle_rel and not (root / target_rel).exists():
+            bad_links += 1
+            print(f"error: linked archive target {target_rel.as_posix()} cited at {', '.join(where)} does not exist")
+
+    bad_runs = len(set(missing) | set(incomplete_cited))
+    summary = f"{len(cites)} cited run(s), {len(cites) - bad_runs} archived or allow-listed, {bad_runs} missing"
+    if linked:
+        summary += f"; {len(linked)} linked bundle(s), {len(linked) - bad_links} complete, {bad_links} broken"
+    print(summary)
+    return 1 if (run_errors or bad_links) else 0
 
 
 def main(argv: list[str] | None = None) -> int:

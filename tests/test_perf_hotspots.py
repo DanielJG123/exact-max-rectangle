@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -127,6 +128,52 @@ class ArchiveMatrixRunTests(unittest.TestCase):
         self.assertEqual(pa.missing_evidence(d), ["hotspots.md"])
         ph.render(d, 25)
         self.assertEqual(pa.missing_evidence(d), [])
+
+    def test_check_requires_every_linked_matrix_output_to_exist_and_be_complete(self):
+        _, raw = pa.find_bundle(self.dl, "46600305189")
+        for r in raw:
+            ph.render(r, 25)
+        with redirect_stdout(io.StringIO()):
+            dests = pa.archive_raw_dirs(raw, self.repo, "46600305189", True, False)
+        hotspots = self.repo / "spec/profile/hotspots.md"
+        hotspots.parent.mkdir(parents=True, exist_ok=True)
+        hotspots.write_text(
+            "Hosted run [46600305189](https://github.com/o/r/actions/runs/46600305189).\n"
+            "| `star` | [`runs/3aed523/perf-star-n32-s1-t1-run46600305189/hotspots.md`]"
+            "(runs/3aed523/perf-star-n32-s1-t1-run46600305189/hotspots.md)"
+            " | [`runs/50785c8/perf-star-n32-s1-t1-run46600305189/hotspots.md`]"
+            "(runs/50785c8/perf-star-n32-s1-t1-run46600305189/hotspots.md) |\n"
+            "| `convex` | [`runs/3aed523/perf-g2-convex-n128-s0-t1-run46600305189/hotspots.md`]"
+            "(runs/3aed523/perf-g2-convex-n128-s0-t1-run46600305189/hotspots.md)"
+            " | [`runs/50785c8/perf-g2-convex-n128-s0-t1-run46600305189/hotspots.md`]"
+            "(runs/50785c8/perf-g2-convex-n128-s0-t1-run46600305189/hotspots.md) |\n",
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 0)
+        self.assertIn("4 linked bundle(s), 4 complete, 0 broken", out.getvalue())
+
+        # Removing one required evidence file from one matrix output must fail even while 3 are complete.
+        victim_file = dests[0] / "perf-children.txt"
+        saved = victim_file.read_text(encoding="utf-8")
+        victim_file.unlink()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        self.assertIn("perf-children.txt", out.getvalue())
+        victim_file.write_text(saved, encoding="utf-8")
+
+        # Removing three of the four matrix directories must fail and report all three broken links.
+        for d in dests[1:]:
+            shutil.rmtree(d)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        text = out.getvalue()
+        self.assertIn("4 linked bundle(s), 1 complete, 3 broken", text)
+        for d in dests[1:]:
+            self.assertIn(d.name, text)
 
 
 if __name__ == "__main__":
