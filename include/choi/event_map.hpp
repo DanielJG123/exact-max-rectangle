@@ -322,42 +322,44 @@ class EventMap {
 
     void build_L() {
         L_.assign(n_, {});
-        parallel_for(static_cast<size_t>(n_), threads_, [&](size_t pi, int) {
-            const int p = static_cast<int>(pi);
-            if (!P_.is_reflex(p)) return;
+        std::vector<std::pair<int, int>> work;
+        for (int p = 0; p < n_; ++p) {
+            if (!P_.is_reflex(p)) continue;
             L_[p].assign(n_, {});
+            for (int e = 0; e < n_; ++e) work.emplace_back(p, e);
+        }
+        parallel_for(work.size(), threads_, [&](size_t idx, int) {
+            const auto [p, e] = work[idx];
             const prs::Point& Pp = P_.vertex(p);
-            for (int e = 0; e < n_; ++e) {
-                auto& lists = L_[p][e];
-                for (int t = 0; t < n_; ++t) {
-                    if (t == p) continue;
-                    const prs::Point& Pt = P_.vertex(t);
-                    if (!edge_box_meets_disk(e, Pp, Pt)) continue;
-                    const Rational tpx = Pt.x - Pp.x, tpy = Pt.y - Pp.y;
-                    for (int q = 0; q < 4; ++q) {
-                        // t lower-left of p needs (dx + dy*t < 0) and (dy - dx*t < 0) for some
-                        // t >= 0, which is impossible whenever dy >= 0.
-                        if (rot_vec(tpx, tpy, q).second >= 0) continue;
-                        const LocalLin LP = local_lin(Pp, q), LT = local_lin(Pt, q);
-                        const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
-                        for (bool left : {true, false}) {
-                            const Poly poly = left ? corner_on_line(frac(LT.X), frac(LP.Y), E1, E2)
-                                                   : corner_on_line(frac(LP.X), frac(LT.Y), E1, E2);
-                            for (const Angle& th : fast_quad_roots(poly, q)) {
-                                const LocalValue Pv = local_at(Pp, th), Tv = local_at(Pt, th);
-                                if (!(sgn(Tv.x - Pv.x) < 0 && sgn(Tv.y - Pv.y) < 0)) continue;  // t lower-left of p
-                                const LocalValue c = left ? LocalValue{Tv.x, Pv.y} : LocalValue{Pv.x, Tv.y};
-                                if (!on_closed_segment(local_at(P_.vertex(e), th),
-                                                       local_at(P_.vertex(P_.next(e)), th), c))
-                                    continue;
-                                lists[left ? 0 : 1].push_back({th, t, left});
-                            }
+            auto& lists = L_[p][e];
+            for (int t = 0; t < n_; ++t) {
+                if (t == p) continue;
+                const prs::Point& Pt = P_.vertex(t);
+                if (!edge_box_meets_disk(e, Pp, Pt)) continue;
+                const Rational tpx = Pt.x - Pp.x, tpy = Pt.y - Pp.y;
+                for (int q = 0; q < 4; ++q) {
+                    // t lower-left of p needs (dx + dy*t < 0) and (dy - dx*t < 0) for some
+                    // t >= 0, which is impossible whenever dy >= 0.
+                    if (rot_vec(tpx, tpy, q).second >= 0) continue;
+                    const LocalLin LP = local_lin(Pp, q), LT = local_lin(Pt, q);
+                    const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
+                    for (bool left : {true, false}) {
+                        const Poly poly = left ? corner_on_line(frac(LT.X), frac(LP.Y), E1, E2)
+                                               : corner_on_line(frac(LP.X), frac(LT.Y), E1, E2);
+                        for (const Angle& th : fast_quad_roots(poly, q)) {
+                            const LocalValue Pv = local_at(Pp, th), Tv = local_at(Pt, th);
+                            if (!(sgn(Tv.x - Pv.x) < 0 && sgn(Tv.y - Pv.y) < 0)) continue;  // t lower-left of p
+                            const LocalValue c = left ? LocalValue{Tv.x, Pv.y} : LocalValue{Pv.x, Tv.y};
+                            if (!on_closed_segment(local_at(P_.vertex(e), th),
+                                                   local_at(P_.vertex(P_.next(e)), th), c))
+                                continue;
+                            lists[left ? 0 : 1].push_back({th, t, left});
                         }
                     }
                 }
-                sort_by_angle(lists[0]);
-                sort_by_angle(lists[1]);
             }
+            sort_by_angle(lists[0]);
+            sort_by_angle(lists[1]);
         });
     }
 

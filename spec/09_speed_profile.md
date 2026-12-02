@@ -251,12 +251,15 @@ following SHA-256 provenance digests:
   - Of the 38 ProjectMIR reference entries, 4 were collinear scope rejections (at `ac5aab2`,
     prior to issue #83). Of the **34 in-scope reference cases**, **33 matched ProjectMIR's
     recorded area to relative error `≤ 1e-12`**, and 1 (`S8-valtr16-000`, type `F`) differed
-    by `8.93e-6` relative (`43.647953` here vs `43.648343` in ProjectMIR). *Correction (#127):*
-    this was first attributed to ProjectMIR overshooting the boundary. That is wrong. A
-    rectangle of area ≈ `43.648343` is strictly inside the polygon (checked exactly), so this
-    solver's answer is not the maximum on this case, in both search modes. The cause is open in
-    #127. Agreement between the full and pruned modes (`CHECK same`) is not evidence of
-    maximality, since both share the candidate generation.
+    by `8.93e-6` relative (`43.647953` here vs `43.648343` in ProjectMIR).
+  - **Correction (issue #127, fixed in #131):** that difference was a miss by this solver, not
+    an overshoot by ProjectMIR. A strictly interior rectangle of area above `43.6483427` exists,
+    so `43.647953` was not the maximum in either search mode (full-vs-pruned agreement
+    `CHECK same` is not evidence of maximality, since both share candidate generation). Type F
+    built its F1 rectangles only with the middle corner at the midpoint or at an end of e1. It
+    missed the rectangles whose bottom-left (top-right) corner is pinned at a vertex of el (e2)
+    over a range of orientations (spec/06, reading F12). With F12 (#131, `5004e91`), both modes
+    return `43.648342843845228` on this case.
 - **Observed practical size & scope limits (at `v0.1.0`):**
   - **Input scope:** at `v0.1.0`, any collinear vertex triple raises `GeneralPositionError`
     (6/55 core cases rejected; addressed by issue #83).
@@ -280,9 +283,10 @@ core cases are in scope, including the six the baseline excluded: `G3-01-rebate-
 `G3-02-setbacks-same-line`, `S7-orth12-000`, `S12-orthL18-000`,
 `R11-office-neck20-as-drawn` and `R11-office-bays28-as-drawn`.
 
-- **Revisions and build:** solver `6b288a5` (main after #98/#99); pedestrian-ray-shooting
-  `6f3314ac` (`v0.2.0`, the pin on main); corpus assembler `corpus-issue-11` `3eacd65`; the
-  same Windows i7-1280P and MSYS2 g++ 16.2.0 `-O3` toolchain as the baseline.
+- **Revisions and build:** solver `6b288a5` (main after #98/#99, before #131);
+  pedestrian-ray-shooting `6f3314ac` (`v0.2.0`, the pin at `6b288a5`); corpus assembler
+  `corpus-issue-11` `3eacd65`; the same Windows i7-1280P and MSYS2 g++ 16.2.0 `-O3` toolchain as
+  the baseline.
 - **Provenance:** private bundle `exact-max-rectangle-issue-10/run-2026-12-01-issue128/`.
   - `choi_benchmark.exe`: `3684ead8a7790f95bca5b977b27199e9b02aa96117013f87f46b6e584acb34ba`
   - `corpus-core/corpus.json` (the same input as the baseline):
@@ -304,8 +308,11 @@ core cases are in scope, including the six the baseline excluded: `G3-01-rebate-
 
   The two as-drawn office plans have no reference: `R11-office-neck20-as-drawn` gives 216.32
   (B3) and `R11-office-bays28-as-drawn` 330.72 (C).
-- **`S8-valtr16-000` still returns 43.647953** in both modes, below the strictly feasible
-  ≈ 43.648343 (#127). The 37/38 count includes this known miss.
+- **Historical `S8-valtr16-000` miss at `6b288a5` (subsequently fixed in #131):** at `6b288a5`,
+  `S8-valtr16-000` still returned `43.647953` in both modes, below the strictly feasible
+  ≈ `43.648343` (#127); the historical **37/38** match count above records this pre-#131 result.
+  With #131 (`5004e91`, reading F12) on `main`, both modes return `43.648342843845228` on
+  `S8-valtr16-000`, matching ProjectMIR.
 - **Check time:** median 12.4 s per case for full plus pruned; the slowest is
   `S11-spiky12-000` at 156.8 s.
 
