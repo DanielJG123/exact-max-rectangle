@@ -84,6 +84,38 @@ jobs:
             exit 1
           fi
 
+  # Realistic corpus smoke check (issue #132): the 12-case smoke profile of the committed
+  # #11 corpus (tests/corpus/realistic), solved by choi_benchmark --check. Each case must
+  # give exact full/pruned agreement and exactly valid optima, and must match the recorded
+  # ProjectMIR area where one exists. The other profiles run in the Profile workflow.
+  realistic-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build
+      - name: Build choi_benchmark
+        # One large template-heavy translation unit (about 3 GB to compile): one job.
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON
+          cmake --build build --target choi_benchmark -j 1
+      - name: Assemble the smoke profile from the committed corpus
+        run: python3 tools/realistic_corpus.py --committed --profile smoke --output "$RUNNER_TEMP/realistic"
+      - name: Exact check
+        run: |
+          python3 tools/profile_runner.py build/choi_benchmark "$RUNNER_TEMP/realistic/corpus.json" \
+            "$RUNNER_TEMP/realistic-out" --solver-rev "$(git rev-parse HEAD)" --ray-rev pinned \
+            --build "Release, ubuntu-latest" --check-only --expect-profile smoke --require-projectmir \
+            --progress line --timeout 300
+      - name: Upload check results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: realistic-smoke-check
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/realistic-out/check-results.csv
+
   # Windows smoke (issue #78): the MinGW toolchain and its runtime DLLs stay first on PATH
   # because every step runs in the MSYS2 UCRT64 shell. A small representative subset of the
   # quick tests is built at -j1 (each translation unit is large and template-heavy);

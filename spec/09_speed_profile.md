@@ -28,7 +28,7 @@ Reported wall times are medians across repeats, with min/max spread retained in 
 | Hosted `scaling-full` (run `46306929004`) | GitHub Actions `ubuntu-24.04` (`20261122.23.1`), 4 vCPU x86_64, g++ 13.3.0 (`-O3`), FLINT 3.0.1, GMP 6.3.0, MPFR 4.2.1 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 300s) | `spec/profile/runs/3aed523/scaling-full-run46306929004/`, `scaling_full_summary.csv`, `scaling_full_per_type.csv`, `scaling_full_exponents.csv` |
 | Hosted `general-stress` (run `46306926496`, 6h cap partial) | GitHub Actions `ubuntu-24.04` (`20261122.23.1`), 4 vCPU x86_64, g++ 13.3.0 (`-O3`), FLINT 3.0.1, GMP 6.3.0, MPFR 4.2.1 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `1, 4` × 3 (timeout 300s) | `spec/profile/runs/3aed523/general-stress-run46306926496/`, `general_stress_summary.csv` |
 | Local thread sweep & assembly counters | Windows 11, Intel Core i7-1280P (14 cores / 20 logical CPUs), 15.7 GB RAM, MSYS2 MinGW-w64 g++ 16.2.0 (`-O3`), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0 | `3aed5238` | `6f3314ac` (`v0.2.0`) | `1, 2, 4, 8, 12` × 3 interleaved (`--stats`); `experiment_assembly` `n=8..20` (`incremental`) | `spec/profile/runs/3aed523/thread-sweep-local-star24/`, `thread-sweep-local-convex64/`, `thread_scaling_local.csv`, `assembly_scaling_local.csv` |
-| Local dissertation realistic corpus (#11) | Same local Windows 11 / i7-1280P machine, MSYS2 g++ 16.2.0 (`-O3`), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0; private assembler branch `corpus-issue-11` (`3eacd65`) | `ac5aab2` (identical `include/` to `3aed5238`) | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 120s) | Summary & private bundle SHA-256 digests in §9.7 (raw inputs kept private) |
+| Local dissertation realistic corpus (#11) | Same local Windows 11 / i7-1280P machine, MSYS2 g++ 16.2.0 (`-O3`), GMP 6.3.0, MPFR 4.2.2, FLINT 3.6.0; assembler branch `corpus-issue-11` (`3eacd65`, published by #132) | `ac5aab2` (identical `include/` to `3aed5238`) | `6f3314ac` (`v0.2.0`) | `full, 1, 4` × 3 (timeout 120s) | Summary & SHA-256 digests in §9.7; inputs public in `tests/corpus/realistic/` (#132); per-case repeats in the private bundle |
 
 **Archiving policy:**
 - **Runs cited by a spec:** commit the raw output bundle (raw `repeats.jsonl`, `summary.csv`, `report.md`, `run.json`, environment log, and input hashes) under `spec/profile/runs/<solver-sha>/` in the same PR so evidence survives GitHub Actions' 90-day artifact expiry.
@@ -212,6 +212,12 @@ Measured on `star(n, s=0)` for `n ∈ {8, 12, 16, 20}` (deterministic across mac
      construction even when no reflex vertices exist (convex polygons).
 
 ## 9.7 Dissertation realistic corpus & office-style workload report (#11)
+
+**Inputs published (#132).** The corpus is now in [`tests/corpus/realistic/`](../tests/corpus/realistic/README.md).
+All its polygons are synthetic. Its `corpus.json` is byte-identical to the `corpus-all` input below.
+`tools/realistic_corpus.py --committed` reproduces the `corpus-smoke` and `corpus-core` digests too.
+The text below is the record as written when the inputs were private. The per-case repeats and
+reports remain in the local bundles it names.
 
 Measured locally on the 59-case realistic corpus against solver commit `ac5aab2` (same
 `include/` solver sources as `v0.1.0` `3aed5238`; pre-release workflow commits) and the
@@ -417,11 +423,14 @@ python3 tools/profile_runner.py build/choi_benchmark build/general-stress/genera
   --build "Release local" --modes 1 2 4 8 12 --repeats 3 --timeout 180 --case g2-convex-n64-s0
 ```
 
-The §9.7 rerun (#128) used the private #11 corpus. `--scope-policy current` is the default;
-pass `--scope-policy general-position` to reproduce the baseline's counts.
+The §9.7 rerun (#128) used the #11 corpus, now public in `tests/corpus/realistic/` (#132).
+`--scope-policy current` is the default; pass `--scope-policy general-position` to reproduce
+the baseline's counts. `--committed --profile core` reproduces the archived `corpus-core`
+input byte for byte. The `all` profile is the committed `corpus.json` itself.
 
 ```sh
-CORPUS=exact-max-rectangle-issue-10/run-2026-11-29/corpus-core/corpus.json
+python3 tools/realistic_corpus.py --committed --profile core --output build/realistic-core
+CORPUS=build/realistic-core/corpus.json
 OUT=exact-max-rectangle-issue-10/run-2026-12-01-issue128
 python3 tools/profile_runner.py build/choi_benchmark "$CORPUS" "$OUT/core-check" --check-only \
   --check-output "$OUT/core-check/check-native.csv" --solver-rev 6b288a5 --ray-rev 6f3314ac \
@@ -430,7 +439,7 @@ python3 tools/profile_runner.py build/choi_benchmark "$CORPUS" "$OUT/core-run" \
   --workload-name realistic-core --solver-rev 6b288a5 --ray-rev 6f3314ac --build "Release local" \
   --modes full 1 4 --repeats 3 --timeout 120 --expect-profile core
 python3 tools/profile_runner.py build/choi_benchmark \
-  exact-max-rectangle-issue-10/run-2026-11-29/corpus-all/corpus.json "$OUT/stress-run" \
+  tests/corpus/realistic/corpus.json "$OUT/stress-run" \
   --workload-name realistic-stress --tier stress --solver-rev 6b288a5 --ray-rev 6f3314ac \
   --build "Release local" --modes full 1 4 --repeats 3 --timeout 120
 ```

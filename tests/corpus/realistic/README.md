@@ -1,95 +1,116 @@
 # Realistic rectangle corpus
 
-This corpus supports the ProjectMIR dissertation’s office-fitout use case and
-[exact-max-rectangle issue #11](https://github.com/DanielJG123/exact-max-rectangle/issues/11).
-The unit of input is a simple host-region boundary for fitting a rectangular
-space. The office cases use the features described in the dissertation’s
-practitioner response Q4. These include orthogonal sides, L-shapes, tapers,
-setbacks, rebates and re-entrant corners. Several fixtures sit around the
-practitioner’s roughly 20-vertex size. Q5 motivates measuring latency per
-region. The corpus uses synthetic polygons and mathematical controls.
+This corpus supports the office-fitout use case of the ProjectMIR dissertation and
+[issue #11](https://github.com/DanielJG123/exact-max-rectangle/issues/11). It is published
+here by [issue #132](https://github.com/DanielJG123/exact-max-rectangle/issues/132).
+
+The unit of input is a simple host-region boundary for fitting a rectangular space. The
+office cases use the features described in the dissertation's practitioner response
+(question 4):
+
+- orthogonal sides;
+- L-shapes;
+- tapers;
+- setbacks;
+- rebates;
+- re-entrant corners.
+
+Several fixtures are around the practitioner's typical size of about 20 vertices.
+Question 5 motivates measuring latency per region.
+
+**Every polygon is synthetic.** The office regions were designed from that description.
+The others are seeded generated polygons, ProjectMIR test fixtures, and synthetic parcel,
+CAD-style and traced-style outlines. No input comes from a real site or client drawing.
+
+## Files
+
+| File | Content |
+| --- | --- |
+| `corpus.json` | All 59 cases (`realistic-corpus-v1`): vertices, cohort, tier, description, provenance and shape properties |
+| `projectmir_reference.jsonl` | ProjectMIR's recorded exact areas for the 38 cases it solved |
+| `../realistic_manifest.json` | Assembly manifest: the ProjectMIR imports, the 18 fixtures added for #11 and the smoke list |
+| `../../../tools/realistic_corpus.py` | Assembler and validator |
+
+`corpus.json` is the archived input of the section 9.7 runs, byte for byte. Its SHA-256,
+`e217e8cc341db6fc94c4da17f9780a725fb2aca5c73c16a0591e061aee6864e0`, is the `corpus-all`
+digest published in [spec/09 section 9.7](../../../spec/09_speed_profile.md).
+The smoke and core profiles derived from it also reproduce their published digests
+(`4a274e42…` and `b7d5606c…`). `tests/test_realistic_corpus.py` checks all three.
 
 ## Coverage
 
-The manifest imports all 27 main dissertation rings and 14 supplementary
-cases from a pinned ProjectMIR revision. The supplementary selection includes
-an ellipse control, orthogonal cases up to 20 vertices, oblique convex cases
-and concave examples. The 18 new fixtures are stored as explicit coordinates.
-They extend the office cases with narrow connections, stepped wings and
-larger facades. They also cover parcel-style outlines, a slender roadside
-strip, a chamfered CAD outline, a large drawing offset, coordinate-scale
-variants and synthetic digitised contours.
-
-| Profile | Cases | Vertex range | In general position | In-scope cases with a recorded ProjectMIR area |
+| Profile | Cases | Vertex range | In scope (current policy) | With a ProjectMIR area |
 | --- | ---: | ---: | ---: | ---: |
-| `smoke` | 12 | 4–20 | 10 | 5 |
-| `core` | 55 | 3–28 | 49 | 34 |
-| `all` | 59 | 3–60 | 53 | 34 |
-| `all --new-only` | 18 | 6–60 | 16 | 0 |
+| `smoke` | 12 | 4–20 | 12 | 6 |
+| `core` | 55 | 3–28 | 55 | 38 |
+| `stress` | 4 | 32–60 | 4 | 0 |
+| `all` | 59 | 3–60 | 59 | 38 |
 
-The full corpus has 35 office cases, 15 non-office cases and 9 controls.
-The stress tier adds one 36-vertex office layout and the 32-, 48- and
-60-vertex contours. Paired variants share geometry. Treat them as linked
-observations. The as-drawn office rings and their near-orthogonal variants
-have separate IDs, with the offsets documented in the manifest. Imported
-coordinates and vertex order are preserved, including collinear triples.
+**Composition.** The full corpus has 35 office cases, 15 non-office cases and 9 controls.
 
-## Assemble and run
+**Stress tier.** It has one 36-vertex office layout and the 32-, 48- and 60-vertex contours.
 
-From this repository, using Python 3.8 or later and a ProjectMIR Git checkout
-containing the revision recorded in the manifest:
+**Paired variants.** Some cases share geometry, so treat them as linked observations. The
+as-drawn office rings and their near-orthogonal variants have separate IDs. The manifest
+documents the offsets.
 
-```sh
-python tools/realistic_corpus.py --projectmir ../ProjectMIR --profile smoke --output build/realistic
-```
+**Collinear inputs.** Imported coordinates and vertex order are preserved, including
+collinear triples. Six cases have non-consecutive collinear vertices. They were out of
+scope before #98, which is why the archived baseline reports 49 of 55 core cases. Under
+the current scope policy (#128) all 59 are in scope. Use `profile_runner.py
+--scope-policy general-position` to reproduce the archived counts.
 
-Use the full path to ProjectMIR if the checkout is elsewhere. Choose `core`
-for the main workload or `all` to include the stress cases.
-Use `--case <id>` repeatedly for specific cases. Use `--new-only` in place of
-`--projectmir` to assemble the new fixtures from this repository alone. The
-assembler reads ProjectMIR’s committed input and result files and records
-their SHA-256 hashes. It validates simplicity and checks collinearity with
-integer predicates on the exact values of the binary64 inputs.
+## Use
 
-The output includes `corpus.json`, the complete `rings.txt`, the general-
-position subset `rings_in_scope.txt`, `projectmir_reference.jsonl`, and a
-per-case `inventory.csv` with scope, shape size and reference availability.
-The reference export uses recorded solved runs of ProjectMIR’s exact method.
-The source status is retained for imported inputs, including timeouts.
-
-With a configured Release build, use these commands in a POSIX shell such as
-MSYS2 Bash. Use the default mode for `experiment_largest` so it emits the
-per-type values needed by the comparison script.
+Select a profile from the committed corpus. Python 3.8 or later; no other checkout is
+needed.
 
 ```sh
-cmake --build build --target test_largest experiment_largest choi_benchmark -j1
-build/test_largest build/realistic/rings.txt
-build/experiment_largest build/realistic/rings_in_scope.txt > build/realistic/ours.txt
-python tools/compare_projectmir_results.py compare build/realistic/ours.txt \
-    build/realistic/corpus.json build/realistic/projectmir_reference.jsonl
+python tools/realistic_corpus.py --committed --profile smoke --output build/realistic
 ```
 
-`test_largest` checks the returned corners and containment approximately and
-compares the public solvers exactly. The ProjectMIR comparison checks the
-recorded area where available. Together these give geometric and independent
-solver evidence with different limits. Keep the scope rejections in the run
-record to show how unmodified office inputs are handled.
+`--profile` takes `smoke`, `core` or `all`. Use `--case <id>` repeatedly for specific
+cases. The output directory contains:
 
-For per-region latency, run sequentially on an idle machine and record the
-solver and ray-shooting revisions, compiler, machine and repeat count. These
-commands report type, area, corners and the minimum solver time of three
-repeats. Use `rings.txt` to include rejection diagnostics, or
-`rings_in_scope.txt` for the accepted input workload.
+- `corpus.json`;
+- `projectmir_reference.jsonl`;
+- `rings.txt` in POLYGON/RING form;
+- `rings_in_scope.txt`, the general-position subset of the historical policy;
+- `inventory.csv`.
+
+**Exact check.** This runs `choi_benchmark --check` per case. It requires exact
+full/pruned agreement, exactly valid optima, and a match with the recorded ProjectMIR
+area within a relative tolerance of 1e-12. It is what CI runs on the smoke profile.
 
 ```sh
-python tools/benchmark.py run build/choi_benchmark build/realistic/rings.txt --threads 1 --repeats 3 > build/realistic/threads-1.csv
-python tools/benchmark.py run build/choi_benchmark build/realistic/rings.txt --threads 4 --repeats 3 > build/realistic/threads-4.csv
+python tools/profile_runner.py build/choi_benchmark build/realistic/corpus.json build/realistic-out \
+    --solver-rev "$(git rev-parse HEAD)" --ray-rev <prs commit> --build "Release" \
+    --check-only --expect-profile smoke --require-projectmir
 ```
 
-## Input preflight
+**Timing.** For per-region latency, use the Profile workflow's `realistic` workload, which
+takes any tier. Locally, run `profile_runner.py` without `--check-only` on an idle
+machine. Record the solver and ray-shooting revisions, the compiler, the machine and the
+repeat count.
 
-All 59 exported rings passed `prs::SimplePolygon` construction at rectangle
-commit `f3a9852` with ray shooting `fd86323`. The current solver’s
-`require_general_position` accepted 53 and raised `GeneralPositionError`
-on the other six, matching the assembler. This is input validation. Solver
-agreement and timings are separate measurements.
+## Provenance
+
+**What was imported.** The manifest imports two sets from ProjectMIR revision
+`17e41a64b56bb6778bcc1dd00d76435f94dd42e8`, with their recorded results:
+
+- all 27 main dissertation rings;
+- 14 supplementary cases.
+
+The supplementary cases are an ellipse control, orthogonal cases up to 20 vertices,
+oblique convex cases and concave examples.
+
+**The squashed revision.** That revision was later squashed out of ProjectMIR's public
+history, so `--projectmir` can no longer rebuild the corpus from the public repository.
+`corpus.json` records the SHA-256 of every ProjectMIR file it read
+(`projectmir_file_sha256`), and the dissertation record keeps those files.
+
+**The added fixtures.** The 18 fixtures added for #11 are stored as explicit coordinates
+in the manifest. `--new-only` assembles them alone.
+
+**Validation.** The assembler validates simplicity with integer predicates on the exact
+values of the binary64 inputs. It records collinearity the same way.

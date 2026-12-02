@@ -1,7 +1,15 @@
 """Assemble and validate issue #11's realistic polygon corpus.
 
-Use --projectmir to read the frozen dissertation inputs and recorded reference results
-from Git objects. With --new-only, the original fixtures in this repository work alone.
+Three sources, one of which is required:
+
+- --committed: the assembled corpus committed in tests/corpus/realistic (all 59 cases and
+  the recorded ProjectMIR reference areas). Selects a profile from it without any external
+  checkout; this is what CI and the profile workflow use.
+- --projectmir: read the frozen dissertation inputs and recorded reference results from
+  Git objects of a ProjectMIR checkout that contains the manifest's revision. That revision
+  has since been squashed out of the public ProjectMIR history; the committed corpus records
+  the SHA-256 of every file it read (tests/corpus/realistic/README.md).
+- --new-only: the fixtures stored in this repository's manifest alone.
 """
 import argparse
 import csv
@@ -15,6 +23,7 @@ import subprocess
 
 
 MANIFEST = Path(__file__).resolve().parents[1] / "tests/corpus/realistic_manifest.json"
+COMMITTED = Path(__file__).resolve().parents[1] / "tests/corpus/realistic"
 ID = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -115,6 +124,21 @@ def read_projectmir(repo, manifest):
     return cases, references, digests
 
 
+def read_committed(directory):
+    """Cases, references, revision and source digests of a committed full corpus."""
+    corpus = json.loads((directory / "corpus.json").read_text(encoding="utf-8"))
+    if corpus.get("schema") != "realistic-corpus-v1":
+        raise ValueError(f"{directory / 'corpus.json'}: expected schema realistic-corpus-v1")
+    cases = corpus["cases"]
+    for case in cases:
+        case.pop("properties", None)  # recomputed by validate_cases, in the same key order
+    references = []
+    for line in (directory / "projectmir_reference.jsonl").read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            references.append(json.loads(line))
+    return cases, references, corpus["projectmir_revision"], corpus["projectmir_file_sha256"]
+
+
 def validate_cases(cases):
     known = set()
     for case in cases:
@@ -171,6 +195,8 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--projectmir", type=Path, help="ProjectMIR Git checkout with the recorded revision")
     source.add_argument("--new-only", action="store_true", help="assemble only this repository's fixtures")
+    source.add_argument("--committed", nargs="?", type=Path, const=COMMITTED, default=None, metavar="DIR",
+                        help="select from the committed full corpus (default: tests/corpus/realistic)")
     parser.add_argument("--profile", choices=("smoke", "core", "all"), default="core")
     parser.add_argument("--case", action="append", help="select a case ID in place of --profile, repeatable")
     parser.add_argument("--output", type=Path, required=True)
@@ -178,11 +204,16 @@ def main():
 
     try:
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-        if args.projectmir:
+        revision = None
+        if args.committed:
+            cases, references, revision, digests = read_committed(args.committed)
+        elif args.projectmir:
             imported, references, digests = read_projectmir(args.projectmir, manifest)
+            cases = imported + manifest["cases"]
+            revision = manifest["projectmir_revision"]
         else:
-            imported, references, digests = [], [], {}
-        cases = imported + manifest["cases"]
+            references, digests = [], {}
+            cases = list(manifest["cases"])
         known = validate_cases(cases)
         if args.case:
             selected = set(args.case)
@@ -200,7 +231,6 @@ def main():
         if not cases:
             raise ValueError("the selected profile has no cases")
         references = [row for row in references if row["case"] in selected]
-        revision = manifest["projectmir_revision"] if args.projectmir else None
         write_outputs(args.output, cases, references, revision, digests)
     except (OSError, ValueError, KeyError) as exc:
         parser.exit(2, f"realistic_corpus: {exc}\n")

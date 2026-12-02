@@ -11,10 +11,12 @@ name: Profile
 #   is preserved in report.md/run.json and fails the job after artifacts are uploaded.
 # - Automated releases run only the public general-smoke baseline on the released tag;
 #   larger stress/scaling and dissertation runs remain strictly manual.
-# - Public general-purpose, scaling, and standalone realistic-new-only workloads run
-#   on hosted CI. Full dissertation-preassembled runs require cleared inputs with
-#   validated profile/size/ProjectMIR reference coverage (every branch of a public
-#   repository is public; run private dissertation data locally or in a private repo).
+# - Public general-purpose, scaling and realistic workloads run on hosted CI. The
+#   realistic workload (#132) reads the full #11 corpus committed in
+#   tests/corpus/realistic (synthetic inputs, public), with ProjectMIR reference areas.
+#   realistic-new-only and dissertation-preassembled remain for archived corpus refs;
+#   dissertation-preassembled still requires cleared inputs (every branch of a public
+#   repository is public).
 on:
   release:
     types: [published]
@@ -73,6 +75,7 @@ on:
           - general-all
           - scaling-smoke
           - scaling-full
+          - realistic
           - realistic-new-only
           - dissertation-preassembled
       modes:
@@ -116,7 +119,7 @@ on:
         default: ''
         type: string
       corpus_tier:
-        description: 'Profile tier for realistic-new-only or dissertation-preassembled'
+        description: 'Profile tier for realistic, realistic-new-only or dissertation-preassembled'
         required: false
         default: 'smoke'
         type: choice
@@ -331,6 +334,23 @@ jobs:
                 python3 tooling/tools/benchmark.py rings --family "$fam" --sizes 8 12 16 24 32 --seeds 3 >> workload-input/scaling_rings.txt
               done
               INPUT_FILE="workload-input/scaling_rings.txt"
+              ;;
+            realistic)
+              # The full #11 corpus committed in this repository (#132), with ProjectMIR
+              # reference areas; the derived profiles match the section 9.7 digests.
+              PROFILE="$CORPUS_TIER"
+              if [ "$PROFILE" = "stress" ]; then
+                PROFILE="all"
+              fi
+              python3 tooling/tools/realistic_corpus.py --committed --profile "$PROFILE" --output workload-input
+              INPUT_FILE="workload-input/corpus.json"
+              CHECK_KIND="corpus"
+              WORKLOAD_LABEL="realistic-${CORPUS_TIER}"
+              if [ "$CORPUS_TIER" = "stress" ]; then
+                EXTRA_VALIDATOR_ARGS="--tier stress --expect-profile stress --require-projectmir"
+              else
+                EXTRA_VALIDATOR_ARGS="--expect-profile $CORPUS_TIER --require-projectmir"
+              fi
               ;;
             realistic-new-only)
               # Explicitly standalone non-ProjectMIR subset from #11 (0 ProjectMIR references).
