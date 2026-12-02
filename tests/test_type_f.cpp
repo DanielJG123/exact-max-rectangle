@@ -160,7 +160,8 @@ static Brute brute(const choi::TypeF& F, const prs::RayShooter& R, const std::st
         for (int b = 0; b < n; ++b)
             for (int c = 0; c < n; ++c) {
                 if (a == b || a == c || b == c) continue;
-                for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB}) all.push_back(FDS{a, b, c, -1, s});
+                for (auto s : {FDS::Mid, FDS::EndA, FDS::EndB, FDS::ElA, FDS::ElB, FDS::E2A, FDS::E2B})
+                    if (F.canonical(FDS{a, b, c, -1, s}) == FDS{a, b, c, -1, s}) all.push_back(FDS{a, b, c, -1, s});
                 for (int d = 0; d < n; ++d)
                     if (d != a && d != b && d != c) all.push_back(FDS{a, b, c, d, FDS::Fixed});
             }
@@ -323,6 +324,7 @@ int main(int argc, char** argv) {
     const auto t0 = std::chrono::steady_clock::now();
     long mcs = 0, bcs = 0, ds = 0, feasible_ds = 0, events1 = 0, events2 = 0, cand2 = 0, shots = 0, found_ds = 0;
     long fchecks = 0, fshots = 0, ffaces = 0, fmax = 0, all_checks = 0, disagreements = 0;
+    long arb_rejections = 0, arb_disagreements = 0;
     long trace_chart_boundary_events = 0, trace_coincident_events = 0;
     auto compare_with_reference = [&](const prs::RayShooter& R, const std::string& name,
                                       const choi::TypeF& F, const std::vector<choi::FCandidate>& got,
@@ -449,8 +451,12 @@ int main(int argc, char** argv) {
         const Brute B = brute(F, R, name);
         all_checks += F.stats().feasibility_checks;
         disagreements += F.stats().scan_disagreements;
+        arb_rejections += F.stats().arb_filter_rejections;
+        arb_disagreements += F.stats().arb_filter_disagreements;
         check(F.stats().scan_disagreements == 0, name + ": " + std::to_string(F.stats().scan_disagreements) +
                                                      " feasibility checks differ between ray shooting and the scan");
+        check(F.stats().arb_filter_disagreements == 0, name + ": " + std::to_string(F.stats().arb_filter_disagreements) +
+                                                           " ArbFilterFT rejections disagreed with exact feasibility");
         ds += B.ds;
         feasible_ds += B.feasible_ds;
         std::vector<Key> gmc, gbc;
@@ -554,9 +560,15 @@ int main(int argc, char** argv) {
         const prs::RayShooter R(chart_coinc);
         check(!choi::collinear_triple(R.polygon()).has_value(), "chart-boundary/coincident fixture: not in general position");
         choi::TypeF F(R);
+        F.set_cross_check(true);
         choi::TypeF::GenerationTrace trace_opt;
         F.set_generation_trace(&trace_opt);
         const auto got = F.run();
+        arb_rejections += F.stats().arb_filter_rejections;
+        arb_disagreements += F.stats().arb_filter_disagreements;
+        check(F.stats().scan_disagreements == 0, "chart-boundary/coincident fixture: feasibility scan disagreements");
+        check(F.stats().arb_filter_disagreements == 0,
+              "chart-boundary/coincident fixture: ArbFilterFT rejections disagreed with exact feasibility");
         const long boundary_before = trace_chart_boundary_events;
         const long coincident_before = trace_coincident_events;
         compare_with_reference(R, "chart-boundary/coincident fixture", F, got, std::move(trace_opt));
@@ -582,7 +594,11 @@ int main(int argc, char** argv) {
             choi::TypeF::GenerationTrace trace_opt;
             F.set_generation_trace(&trace_opt);
             const auto got = F.run();
+            arb_rejections += F.stats().arb_filter_rejections;
+            arb_disagreements += F.stats().arb_filter_disagreements;
             check(F.stats().scan_disagreements == 0, cname + ": feasibility scan disagreements");
+            check(F.stats().arb_filter_disagreements == 0,
+                  cname + ": ArbFilterFT rejections disagreed with exact feasibility");
             compare_with_reference(R, cname, F, got, std::move(trace_opt));
         }
     }
@@ -593,7 +609,9 @@ int main(int argc, char** argv) {
               << " ray shots; " << secs << " s\n";
     std::cout << "feasibility in run(): " << fchecks << " checks, " << fshots << " shots, " << ffaces
               << " triangles crossed (" << (fshots ? double(ffaces) / double(fshots) : 0.0) << " per shot, at most " << fmax
-              << "); cross-checked against the scan at " << all_checks << " checks, " << disagreements << " disagreements\n";
+              << "); cross-checked against the scan at " << all_checks << " checks, " << disagreements
+              << " disagreements; Arb filter cross-checked at " << arb_rejections << " rejections, " << arb_disagreements
+              << " disagreements\n";
     std::cout << "F2 DSs skipped by their diagonal sums (issue #52): " << diagonal_skips << " in evaluate(), "
               << staged_diagonal << " in staging\n";
     std::cout << "staged bounds (issue #49): " << staged_pruned << " of " << staged_total

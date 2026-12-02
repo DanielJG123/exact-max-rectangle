@@ -9,6 +9,7 @@
 #include "event_angle.hpp"
 #endif
 
+#include <cmath>
 #include <iostream>
 #include <random>
 #include <string>
@@ -56,6 +57,14 @@ int main() {
     }
     for (size_t k = 0; k < polys.size(); ++k) {
         const auto& p = polys[k];
+        const auto ref = RealRoot::real_roots_reference(p.c);
+        check(p.roots == ref, "real_roots matches real_roots_reference on random poly " + std::to_string(k));
+        const auto nn = RealRoot::nonneg_real_roots(p.c);
+        std::vector<RealRoot> expected_nn;
+        const RealRoot zero(Rational(0));
+        for (const auto& r : ref)
+            if (r >= zero) expected_nn.push_back(r);
+        check(nn == expected_nn, "nonneg_real_roots matches {r >= 0} on random poly " + std::to_string(k));
         for (size_t i = 0; i < p.roots.size(); ++i) {
             check(sgn(FieldValue::polynomial(p.c, p.roots[i])) == 0, "root of its polynomial");
             if (i + 1 < p.roots.size()) check(p.roots[i] < p.roots[i + 1], "roots strictly increasing");
@@ -64,6 +73,166 @@ int main() {
             bool half = false;
             for (const auto& r : p.roots) half = half || (r.is_rational() && r.rational_value() == Rational(1, 2));
             check(half, "rational root 1/2 found exactly");
+        }
+    }
+    // Issue #102 differential tests for real_roots / nonneg_real_roots against real_roots_reference:
+    // repeated factors, zero roots with multiplicity, negative-only / zero-only / no-real roots,
+    // products of irreducible cubics and quartics, reducible quadratics with square discriminants,
+    // and large coefficients.
+    {
+        auto poly_mul = [](const std::vector<Rational>& a, const std::vector<Rational>& b) {
+            std::vector<Rational> out(a.size() + b.size() - 1, Rational(0));
+            for (size_t i = 0; i < a.size(); ++i)
+                for (size_t j = 0; j < b.size(); ++j) out[i + j] += a[i] * b[j];
+            return out;
+        };
+        auto poly_pow = [&](const std::vector<Rational>& base, int exp) {
+            std::vector<Rational> out{Rational(1)};
+            for (int i = 0; i < exp; ++i) out = poly_mul(out, base);
+            return out;
+        };
+        const RealRoot zero(Rational(0));
+        auto check_root_diff = [&](const std::string& label, const std::vector<Rational>& c) {
+            const auto got = RealRoot::real_roots(c);
+            const auto ref = RealRoot::real_roots_reference(c);
+            check(got == ref, label + ": real_roots differs from real_roots_reference");
+            const auto nn = RealRoot::nonneg_real_roots(c);
+            std::vector<RealRoot> expected_nn;
+            for (const auto& r : ref)
+                if (r >= zero) expected_nn.push_back(r);
+            check(nn == expected_nn, label + ": nonneg_real_roots differs from {r in real_roots : r >= 0}");
+        };
+        // 1. Repeated factors: (x - 1)^2 (x^2 - 2)^3, (x + 3)^3 (2x - 1)^2, (x^2 + 1)^2 (x - 5)^3.
+        check_root_diff("repeated (x-1)^2(x^2-2)^3", poly_mul(poly_pow({-1, 1}, 2), poly_pow({-2, 0, 1}, 3)));
+        check_root_diff("repeated (x+3)^3(2x-1)^2", poly_mul(poly_pow({3, 1}, 3), poly_pow({-1, 2}, 2)));
+        check_root_diff("repeated (x^2+1)^2(x-5)^3", poly_mul(poly_pow({1, 0, 1}, 2), poly_pow({-5, 1}, 3)));
+        // 2. Root at 0 with multiplicity (including zero-only and negative+zero-only).
+        check_root_diff("zero x", {0, 1});
+        check_root_diff("zero x^3", {0, 0, 0, 1});
+        check_root_diff("zero x^4(x^2+1)", poly_mul({0, 0, 0, 0, 1}, {1, 0, 1}));
+        check_root_diff("zero+neg x^2(x+2)^2(x+5)", poly_mul(poly_mul({0, 0, 1}, poly_pow({2, 1}, 2)), {5, 1}));
+        check_root_diff("zero+mixed x^2(x-2)(x+5)^2", poly_mul(poly_mul({0, 0, 1}, {-2, 1}), poly_pow({5, 1}, 2)));
+        // 3. Negative-only and no-real-root polynomials.
+        check_root_diff("neg-only (x+1)(x+3)^2(x^2+4x+5)",
+                        poly_mul(poly_mul({1, 1}, poly_pow({3, 1}, 2)), {5, 4, 1}));
+        check_root_diff("neg-only cubic x^3+3x^2+4x+2", {2, 4, 3, 1});
+        check_root_diff("no-real x^4+x^2+1", {1, 0, 1, 0, 1});
+        check_root_diff("no-real (x^2+1)(x^2+2x+5)", poly_mul({1, 0, 1}, {5, 2, 1}));
+        // 4. Products of irreducible cubics and quartics with 0, 1, or 3 real roots.
+        check_root_diff("cubics (x^3-2)(x^3-3x-1)", poly_mul({-2, 0, 0, 1}, {-1, -3, 0, 1}));
+        check_root_diff("quartics (x^4+x^2+1)(x^4-5x^2+2)", poly_mul({1, 0, 1, 0, 1}, {2, 0, -5, 0, 1}));
+        check_root_diff("cubic*quartic*cubic",
+                        poly_mul(poly_mul({1, -3, 0, 1}, {1, 0, -4, 0, 1}), {2, 0, 0, 1}));
+        // 5. Reducible quadratics with square discriminants (positive, negative, mixed, double).
+        check_root_diff("quad square disc 6x^2-5x+1", {1, -5, 6});
+        check_root_diff("quad square disc 12x^2+7x+1", {1, 7, 12});
+        check_root_diff("quad square disc 6x^2+x-2", {-2, 1, 6});
+        check_root_diff("quad double root 4x^2-12x+9", {9, -12, 4});
+        check_root_diff("quad double neg root 9x^2+6x+1", {1, 6, 9});
+        // 6. Large coefficients (10^15..10^24 scale).
+        const mpz_class big12("1000000000000");
+        const mpz_class big20("100000000000000000000");
+        check_root_diff("large coeff scaled",
+                        poly_mul({-Rational(2) * Rational(big20), Rational(0), Rational(big20)},
+                                 {-Rational(big12), Rational(1)}));
+        check_root_diff("large coeff rational+irrational",
+                        poly_mul(poly_mul({Rational(-3), Rational(big12)}, {Rational(7), Rational(big12)}),
+                                 {-Rational(big20) - 1, Rational(0), Rational(1)}));
+        // 7. 80 randomized structured products of 2-3 factors with multiplicities and optional x^k.
+        for (int k = 0; k < 80; ++k) {
+            std::vector<Rational> p{Rational(1)};
+            const int nfac = 2 + static_cast<int>(g() % 2);
+            for (int f = 0; f < nfac; ++f) {
+                const int fd = 1 + static_cast<int>(g() % 4);
+                std::vector<Rational> fac(static_cast<size_t>(fd + 1));
+                for (int i = 0; i <= fd; ++i) fac[static_cast<size_t>(i)] = Rational(coef(g), static_cast<int>(1 + g() % 2));
+                if (fac.back() == 0) fac.back() = 1;
+                const int mult = (k % 3 == 0 && f == 0) ? 2 : 1;
+                p = poly_mul(p, poly_pow(fac, mult));
+            }
+            if (k % 5 == 0) p = poly_mul(p, poly_pow({0, 1}, 1 + static_cast<int>(g() % 2)));
+            check_root_diff("structured random " + std::to_string(k), p);
+        }
+    }
+    // Issue #102 exact-versus-ball sign, compare_filtered, and poly_sign differential tests:
+    // build random expression trees in Q(r) with +, -, *, /, including exact cancellations to 0
+    // where ball_ straddles 0 and must fall back to exact evaluation.
+    {
+        auto exact_sgn_no_ball = [](const FieldValue& v) { return qqbar_sgn_re(v.to_root().raw()); };
+        auto exact_cmp_no_ball = [](const FieldValue& v, const RealRoot& b) {
+            return qqbar_cmp_re(v.to_root().raw(), b.raw());
+        };
+        struct GenSpec {
+            std::string name;
+            std::vector<Rational> minpoly;
+        };
+        const std::vector<GenSpec> gens{
+            {"rational 3/5", {-Rational(3, 5), Rational(1)}},
+            {"sqrt(2)", {-2, 0, 1}},
+            {"cbrt(2)", {-2, 0, 0, 1}},
+            {"cubic x^3-3x-1", {-1, -3, 0, 1}},
+            {"quartic x^4-5x^2+2", {2, 0, -5, 0, 1}},
+        };
+        for (const auto& gs : gens) {
+            for (const RealRoot& r : RealRoot::real_roots(gs.minpoly)) {
+                const FieldValue x = FieldValue::generator(r);
+                auto random_expr = [&](auto&& self, int depth) -> FieldValue {
+                    if (depth <= 0) {
+                        const int kind = static_cast<int>(g() % 3);
+                        if (kind == 0) return x;
+                        if (kind == 1) return FieldValue(Rational(coef(g), static_cast<int>(1 + g() % 5)));
+                        return FieldValue(Rational(coef(g), 3)) + FieldValue(Rational(coef(g), 2)) * x;
+                    }
+                    const FieldValue a = self(self, depth - 1);
+                    const FieldValue b = self(self, depth - 1);
+                    switch (g() % 4) {
+                        case 0: return a + b;
+                        case 1: return a - b;
+                        case 2: return a * b;
+                        default: return exact_sgn_no_ball(b) != 0 ? (a / b) : (a + b);
+                    }
+                };
+                auto verify_value = [&](const std::string& tag, const FieldValue& v) {
+                    const int es = exact_sgn_no_ball(v);
+                    check(sgn(v) == es, gs.name + " " + tag + ": sgn differs from ball-free qqbar sign");
+                    const RealRoot vr = v.to_root();
+                    check(v.compare_filtered(vr) == 0, gs.name + " " + tag + ": compare_filtered(to_root) != 0");
+                    const RealRoot lo(Rational(static_cast<long>(std::floor(vr.approx() * 1000.0)) - 1, 1000));
+                    const RealRoot hi(Rational(static_cast<long>(std::ceil(vr.approx() * 1000.0)) + 1, 1000));
+                    check(v.compare_filtered(lo) == exact_cmp_no_ball(v, lo),
+                          gs.name + " " + tag + ": compare_filtered(lo) mismatch");
+                    check(v.compare_filtered(hi) == exact_cmp_no_ball(v, hi),
+                          gs.name + " " + tag + ": compare_filtered(hi) mismatch");
+                };
+                for (int trial = 0; trial < 25; ++trial) {
+                    const FieldValue a = random_expr(random_expr, 3);
+                    const FieldValue b = random_expr(random_expr, 2);
+                    verify_value("expr", a);
+                    // Deliberate exact cancellations to 0 after widened ball operations.
+                    verify_value("a-a", a - a);
+                    if (exact_sgn_no_ball(b) != 0) verify_value("(a*b)/b-a", (a * b) / b - a);
+                    verify_value("diff-of-squares", (a + b) * (a - b) - (a * a - b * b));
+                    // Minimal polynomial evaluated at r is identically 0, multiplied by random expr.
+                    const FieldValue mp = FieldValue::polynomial(gs.minpoly, r);
+                    verify_value("minpoly", mp);
+                    verify_value("a*minpoly", a * mp);
+                }
+                // FieldValue::poly_sign vs sgn(FieldValue::polynomial(c, r)): random polynomials and
+                // exact multiples of r's minimal polynomial (where exact sign is 0).
+                for (int trial = 0; trial < 30; ++trial) {
+                    const int d = 1 + static_cast<int>(g() % 5);
+                    std::vector<Rational> c(static_cast<size_t>(d + 1));
+                    for (int i = 0; i <= d; ++i) c[static_cast<size_t>(i)] = Rational(coef(g), static_cast<int>(1 + g() % 3));
+                    check(FieldValue::poly_sign(c, r) == sgn(FieldValue::polynomial(c, r)),
+                          gs.name + ": poly_sign differs from sgn(polynomial)");
+                    // Exact multiple of minpoly: c * minpoly vanishes at r.
+                    std::vector<Rational> prod(c.size() + gs.minpoly.size() - 1, Rational(0));
+                    for (size_t i = 0; i < c.size(); ++i)
+                        for (size_t j = 0; j < gs.minpoly.size(); ++j) prod[i + j] += c[i] * gs.minpoly[j];
+                    check(FieldValue::poly_sign(prod, r) == 0,
+                          gs.name + ": poly_sign nonzero on exact multiple of minimal polynomial");
+                }
+            }
         }
     }
     // Field arithmetic: (a + b r)(c + d r) evaluated two ways; distributivity; sign of r^2 - r*r.

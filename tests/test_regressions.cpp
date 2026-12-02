@@ -358,6 +358,53 @@ int main() {
             check(false, "issue #83: B3 double-flush throws");
         }
     }
+    // Issue #127: F1 rectangles with a corner pinned at a vertex of el or e2 (reading F12). In
+    // this convex heptagon the largest rectangle has a side along the edge from (11, -12) to
+    // (18, 12) and the opposite corner at the vertex (-5, 18). Its corners are rational and in
+    // the closed polygon, so its area 361152/625 = 577.8432 bounds the optimum from below.
+    // Both solvers returned 538.8966 (type F) before F12. The mirror image swaps the corner
+    // roles. An independent numerical reference (a concave program at each orientation,
+    // maximised over the orientation) also gives 577.8432.
+    {
+        using Q = Rational;
+        const std::vector<prs::Point> ring{{-18, 6}, {-11, -12}, {1, -13}, {11, -12}, {18, 12}, {19, 17}, {-5, 18}};
+        const std::vector<prs::Point> witness{
+            {11, -12}, {Q(111310, 6250), Q(70920, 6250)}, {-5, 18}, {Q(-73810, 6250), Q(-33420, 6250)}};
+        const Q witness_area(361152, 625);
+        // The witness: a rectangle of that area in the closed polygon (convex: corners suffice).
+        bool in = true;
+        for (size_t i = 0; i < ring.size(); ++i) {
+            const prs::Point &a = ring[i], &b = ring[(i + 1) % ring.size()];
+            for (const auto& p : witness) in = in && (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= 0;
+        }
+        const Q ux = witness[1].x - witness[0].x, uy = witness[1].y - witness[0].y;
+        const Q vx = witness[3].x - witness[0].x, vy = witness[3].y - witness[0].y;
+        const bool rect = ux * vx + uy * vy == 0 && witness[0].x + witness[2].x == witness[1].x + witness[3].x &&
+                          witness[0].y + witness[2].y == witness[1].y + witness[3].y;
+        check(in && rect && ux * vy - uy * vx == witness_area,
+              "issue #127: the witness is not a rectangle of area 361152/625 in P");
+        for (bool mirrored : {false, true}) {
+            std::vector<prs::Point> pts;
+            for (const auto& p : ring) pts.emplace_back(mirrored ? Q(-p.x) : Q(p.x), p.y);
+            const prs::SimplePolygon P(pts);
+            const std::string what = std::string("issue #127") + (mirrored ? " (mirrored)" : "");
+            std::optional<choi::Rectangle> full, fast1, fast2;
+            if (no_throw(
+                    [&] {
+                        full = choi::largest_rectangle_full(P);
+                        fast1 = choi::largest(P, nullptr, 1);
+                        fast2 = choi::largest(P, nullptr, 2);
+                    },
+                    what)) {
+                const RealRoot target(witness_area);
+                check(full && full->area == target, what + ": the full solver misses the area-361152/625 rectangle");
+                check(fast1 && fast1->area == target, what + ": pruned 1-thread largest misses the area-361152/625 rectangle");
+                check(fast2 && fast2->area == target, what + ": pruned 2-thread largest misses the area-361152/625 rectangle");
+            } else {
+                check(false, what + " throws");
+            }
+        }
+    }
     // Review 4: the angle of a rectangle far from the origin.
     {
         choi::Rectangle r;
