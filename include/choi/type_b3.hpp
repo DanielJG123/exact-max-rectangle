@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -52,16 +53,16 @@ class TypeB3 {
         long pairs = 0, theta_z = 0, searches = 0, checks = 0, shots = 0, faces = 0, max_faces = 0;
     };
 
+    class Top;
+
     // `recompute` is accepted for interface compatibility with the sweep solvers: this
     // procedure keeps no state between orientations, so there is one mode.
     TypeB3(const EventMap& M, int u, bool /*recompute*/ = false, SweepStats* sweep_stats = nullptr,
            Stats* stats = nullptr)
-        : M_(M), P_(M.polygon()), u_(u), FR_(M.ray_shooter()), stats_(stats ? stats : &own_) {
-        const auto I = DoubleStaircase::tangent_range(P_, u);
-        if (!I) throw std::invalid_argument("choi: empty tangent interval");
-        I_ = *I;
+        : M_(M), P_(M.polygon()), u_(u), stats_(stats ? stats : &own_) {
+        own_top_ = std::make_unique<Top>(M, u);
+        top_ = own_top_.get();
         init_bounds();
-        top_ends_ = alignments(u, true);
         for (int v = 0; v < P_.size(); ++v) {
             if (v == u || !P_.is_reflex(v) || !M.sees_vertex(u, v)) continue;
             run_for_v(v);
@@ -69,29 +70,11 @@ class TypeB3 {
         finish(sweep_stats);
     }
 
-    // Precompute u's horizontal alignments in I once so per-(u, v) parallel tasks share them.
-    static std::vector<std::pair<Angle, int>> precompute_top_ends(const EventMap& M, int u,
-                                                                  const std::pair<Angle, Angle>& I) {
-        const prs::SimplePolygon& P = M.polygon();
-        std::vector<std::pair<Angle, int>> out;
-        for (int w = 0; w < P.size(); ++w) {
-            if (w == u || !M.sees_vertex(u, w)) continue;
-            for (int qq = I.first.q; qq <= I.second.q; ++qq) {
-                const int c = chart(qq);
-                const LocalLin X = local_lin(P.vertex(u), c), W = local_lin(P.vertex(w), c);
-                for (const Angle& a : roots_in_quadrant(W.Y - X.Y, c)) {
-                    const Angle at(qq, a.t);
-                    if (I.first < at && at < I.second) out.emplace_back(at, w);
-                }
-            }
-        }
-        return out;
-    }
-
-    // Single right-contact vertex v for top vertex u (finer task granularity for largest_all()).
-    TypeB3(const EventMap& M, int u, int v, const std::pair<Angle, Angle>& I,
-           const std::vector<std::pair<Angle, int>>& top_ends)
-        : M_(M), P_(M.polygon()), u_(u), I_(I), top_ends_(top_ends), FR_(M.ray_shooter()), stats_(&own_) {
+    // One right-contact vertex v for top vertex u, sharing u's setup `top` (built once per u
+    // and read-only, so tasks on several threads may share it). Gives largest_all() finer
+    // tasks (issue #105).
+    TypeB3(const EventMap& M, int u, int v, const Top& top)
+        : M_(M), P_(M.polygon()), u_(u), top_(&top), stats_(&own_) {
         if (v != u && P_.is_reflex(v) && M.sees_vertex(u, v)) {
             init_bounds();
             run_for_v(v);
@@ -195,17 +178,35 @@ class TypeB3 {
         return std::nextafter(p, std::numeric_limits<double>::infinity());
     }
 
+   public:
+    // The setup that depends only on (M, u): the tangent interval I, u's horizontal alignments
+    // in I, double bounds on the vectors from u to every vertex, and the exact ray shooter.
+    // Immutable once built: the ray shooter's queries are const and keep their state per call.
+    class Top {
+       public:
+        Top(const EventMap& M, int u) : FR(M.ray_shooter()) {
+            const auto J = DoubleStaircase::tangent_range(M.polygon(), u);
+            if (!J) throw std::invalid_argument("choi: empty tangent interval");
+            I = *J;
+            top_ends = alignments_in(M, I, u, true);
+            const prs::SimplePolygon& P = M.polygon();
+            const prs::Point& U = P.vertex(u);
+            u_bounds.resize(static_cast<size_t>(P.size()));
+            for (int i = 0; i < P.size(); ++i) u_bounds[static_cast<size_t>(i)] = vec_bound(P.vertex(i), U);
+        }
+        std::pair<Angle, Angle> I;
+        std::vector<std::pair<Angle, int>> top_ends;  // step 4: u's horizontal alignments in I
+        std::vector<VecBound> u_bounds;
+        prs::FieldRayShooter<FieldValue> FR;
+    };
+
+   private:
     void init_bounds() {
         const RealRoot* floor = area_floor();
         if (!floor) return;
         floor_lb_ = lower_double(*floor);
         floor_sq_lb_ = lower_sq_double(*floor);
         has_floor_bound_ = std::isfinite(floor_sq_lb_) && floor_sq_lb_ > 0.0;
-        if (!has_floor_bound_) return;
-        const int n = P_.size();
-        u_bounds_.resize(static_cast<size_t>(n));
-        const prs::Point& U = P_.vertex(u_);
-        for (int i = 0; i < n; ++i) u_bounds_[static_cast<size_t>(i)] = vec_bound(P_.vertex(i), U);
     }
 
     void run_for_v(int v) {
@@ -221,8 +222,8 @@ class TypeB3 {
         for (int e = 0; e < P_.size(); ++e) {
             if (has_floor_bound_) {
                 const int e2 = P_.next(e);
-                const double u_d2 = std::max(u_bounds_[static_cast<size_t>(e)].d2_ub,
-                                             u_bounds_[static_cast<size_t>(e2)].d2_ub);
+                const double u_d2 = std::max(top_->u_bounds[static_cast<size_t>(e)].d2_ub,
+                                             top_->u_bounds[static_cast<size_t>(e2)].d2_ub);
                 const double v_d2 = std::max(v_bounds[static_cast<size_t>(e)].d2_ub,
                                              v_bounds[static_cast<size_t>(e2)].d2_ub);
                 const double prod_ub = mul_up(u_d2, v_d2);
@@ -319,20 +320,25 @@ class TypeB3 {
     // Orientations in I (as absolute charts) at which a vertex w seen from x is aligned with x:
     // horizontally (on the top side's line through x = u) or vertically (on the right side's
     // line through x = v).
-    std::vector<std::pair<Angle, int>> alignments(int x, bool horizontal) const {
+    static std::vector<std::pair<Angle, int>> alignments_in(const EventMap& M, const std::pair<Angle, Angle>& I,
+                                                             int x, bool horizontal) {
+        const prs::SimplePolygon& P = M.polygon();
         std::vector<std::pair<Angle, int>> out;
-        for (int w = 0; w < P_.size(); ++w) {
-            if (w == x || !M_.sees_vertex(x, w)) continue;
-            for (int qq = I_.first.q; qq <= I_.second.q; ++qq) {
+        for (int w = 0; w < P.size(); ++w) {
+            if (w == x || !M.sees_vertex(x, w)) continue;
+            for (int qq = I.first.q; qq <= I.second.q; ++qq) {
                 const int c = chart(qq);
-                const LocalLin X = local_lin(P_.vertex(x), c), W = local_lin(P_.vertex(w), c);
+                const LocalLin X = local_lin(P.vertex(x), c), W = local_lin(P.vertex(w), c);
                 for (const Angle& a : roots_in_quadrant(horizontal ? W.Y - X.Y : W.X - X.X, c)) {
                     const Angle at(qq, a.t);
-                    if (I_.first < at && at < I_.second) out.emplace_back(at, w);
+                    if (I.first < at && at < I.second) out.emplace_back(at, w);
                 }
             }
         }
         return out;
+    }
+    std::vector<std::pair<Angle, int>> alignments(int x, bool horizontal) const {
+        return alignments_in(M_, top_->I, x, horizontal);
     }
 
     // Step 4 for the pair (e, v): ends where another vertex w reaches the top side (top) or the
@@ -397,13 +403,13 @@ class TypeB3 {
         for (const auto& c : M_.C(v, u_))
             for (int k = -1; k <= 2; ++k) {
                 const Angle a(c.th.q - 2 + 4 * k, c.th.t);
-                if (I_.first < a && a < I_.second) at.push_back(a);
+                if (top_->I.first < a && a < top_->I.second) at.push_back(a);
             }
         std::sort(at.begin(), at.end());
         at.erase(std::unique(at.begin(), at.end()), at.end());
         std::vector<CornerEvent> out;
         for (size_t i = 0; i < at.size(); ++i) {
-            const Angle lo = i > 0 ? at[i - 1] : I_.first, hi = i + 1 < at.size() ? at[i + 1] : I_.second;
+            const Angle lo = i > 0 ? at[i - 1] : top_->I.first, hi = i + 1 < at.size() ? at[i + 1] : top_->I.second;
             out.push_back({at[i], corner_contained(v, angle_between(lo, at[i])), corner_contained(v, angle_between(at[i], hi))});
         }
         return out;
@@ -413,18 +419,18 @@ class TypeB3 {
                   const std::vector<CornerEvent>& corners, const std::vector<VecBound>* v_bounds) {
         ++stats_->pairs;
         std::array<std::optional<ChartData>, 4> cache;
-        for (int qq = I_.first.q; qq <= I_.second.q; ++qq) {
+        for (int qq = top_->I.first.q; qq <= top_->I.second.q; ++qq) {
             const int c = chart(qq);
-            const bool first = qq == I_.first.q, last = qq == I_.second.q;
-            const RealRoot lo = first ? I_.first.t : RealRoot(Rational(0));
-            if (last && !(lo < I_.second.t)) continue;
+            const bool first = qq == top_->I.first.q, last = qq == top_->I.second.q;
+            const RealRoot lo = first ? top_->I.first.t : RealRoot(Rational(0));
+            if (last && !(lo < top_->I.second.t)) continue;
             // O(1) chart-level geometric bound before polynomial construction (pruned mode).
             if (has_floor_bound_ && v_bounds) {
                 const int e2 = P_.next(e);
                 const double w2_ub = std::max(chart_proj_x_sq_ub((*v_bounds)[static_cast<size_t>(e)], c),
                                               chart_proj_x_sq_ub((*v_bounds)[static_cast<size_t>(e2)], c));
-                const double h2_ub = std::max(chart_proj_y_sq_ub(u_bounds_[static_cast<size_t>(e)], c),
-                                              chart_proj_y_sq_ub(u_bounds_[static_cast<size_t>(e2)], c));
+                const double h2_ub = std::max(chart_proj_y_sq_ub(top_->u_bounds[static_cast<size_t>(e)], c),
+                                              chart_proj_y_sq_ub(top_->u_bounds[static_cast<size_t>(e2)], c));
                 const double prod_ub = mul_up(w2_ub, h2_ub);
                 if (std::isfinite(prod_ub) && prod_ub < floor_sq_lb_) continue;
             }
@@ -436,7 +442,7 @@ class TypeB3 {
             if (const RealRoot* floor = area_floor()) {
                 Rational lo_q = rational_below(lo);
                 if (lo_q < 0) lo_q = 0;
-                const std::optional<Rational> hi_q = last ? std::optional<Rational>(rational_above(I_.second.t)) : std::nullopt;
+                const std::optional<Rational> hi_q = last ? std::optional<Rational>(rational_above(top_->I.second.t)) : std::nullopt;
                 const double fl = has_floor_bound_ ? floor_lb_ : lower_double(*floor);
                 bool below = true;
                 for (int k = 0; k < 3 && below; ++k) {
@@ -453,7 +459,7 @@ class TypeB3 {
                 if (cd.g[k].size() < 2) continue;
                 for (const auto& x : RealRoot::real_roots(cd.g[k])) {
                     if (first ? !(x > lo) : !(x >= lo)) continue;  // the open interval I
-                    if (last && !(x < I_.second.t)) continue;
+                    if (last && !(x < top_->I.second.t)) continue;
                     if (sign_at(s.D, x) == 0) continue;  // p or q undefined: no rectangle
                     const Shape before = shape_of(frac_sign_before(s, x), frac_sign_before(s1, x));
                     const Shape after = shape_of(sign_after(s, x), sign_after(s1, x));
@@ -489,7 +495,7 @@ class TypeB3 {
                 candidate(e, v, th, cache);
             };
             if (first) end_of_I(lo, true);
-            if (last) end_of_I(I_.second.t, false);
+            if (last) end_of_I(top_->I.second.t, false);
             // Every corner end (issue #45): where the corner's containment changes and the area
             // falls into the side where the corner is contained, the end is a candidate, even
             // when a local minimum lies between it and the nearest theta_Z (the paper takes the
@@ -503,7 +509,7 @@ class TypeB3 {
                                             : b_detail::sign_before(cd.g[static_cast<int>(k)], ce.th.t) >= 0;
                 if (falls) check(e, v, ce.th, true, cache, k);
             }
-            for (const auto& [a, w] : top_ends_)
+            for (const auto& [a, w] : top_->top_ends)
                 if (a.q == qq) contact_end(e, v, a, w, true, cd, cache);
             for (const auto& [a, w] : right_ends)
                 if (a.q == qq) contact_end(e, v, a, w, false, cd, cache);
@@ -528,7 +534,7 @@ class TypeB3 {
         const Angle next = it == list.end() ? back(list.front().th, 1) : back(it->th, 0);
         const Angle prev = it == list.begin() ? back(list.back().th, -1) : back(std::prev(it)->th, 0);
         for (const Angle& a : {prev, next})
-            if (I_.first < a && a < I_.second) check(e, v, a, true, cache);
+            if (top_->I.first < a && a < top_->I.second) check(e, v, a, true, cache);
     }
 
     // The FieldValues of a local point and of a vertex at th, and world coordinates.
@@ -554,13 +560,13 @@ class TypeB3 {
     };
     bool reaches_from_vertex(int w, const std::pair<FieldValue, FieldValue>& a,
                              const std::pair<FieldValue, FieldValue>& b) const {
-        const auto h = FR_.shoot_from_vertex(w, b.first - a.first, b.second - a.second);
+        const auto h = top_->FR.shoot_from_vertex(w, b.first - a.first, b.second - a.second);
         count_shot(h.faces_visited);
         return h.reaches(FieldValue(1));
     }
     bool reaches_from_edge(int e, const std::pair<FieldValue, FieldValue>& a,
                            const std::pair<FieldValue, FieldValue>& b) const {
-        const auto h = FR_.shoot_from_edge(e, a.first, a.second, b.first - a.first, b.second - a.second);
+        const auto h = top_->FR.shoot_from_edge(e, a.first, a.second, b.first - a.first, b.second - a.second);
         count_shot(h.faces_visited);
         return h.reaches(FieldValue(1));
     }
@@ -624,13 +630,11 @@ class TypeB3 {
     const EventMap& M_;
     const prs::SimplePolygon& P_;
     int u_;
-    std::pair<Angle, Angle> I_;
-    std::vector<std::pair<Angle, int>> top_ends_;  // step 4: u's horizontal alignments in I
+    std::unique_ptr<Top> own_top_;  // set by the per-u constructor only
+    const Top* top_ = nullptr;
     bool has_floor_bound_ = false;
     double floor_lb_ = 0.0;
     double floor_sq_lb_ = 0.0;
-    std::vector<VecBound> u_bounds_;
-    prs::FieldRayShooter<FieldValue> FR_;
     Stats own_;
     Stats* stats_;
     std::vector<LocalMaxB3> out_;

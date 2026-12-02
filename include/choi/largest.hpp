@@ -32,6 +32,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -482,10 +483,9 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     // per visible reflex right-contact v when threads > 1 (finer granularity reduces
     // multi-thread tail latency and refreshes incumbent between right contacts, issue #105).
     enum class Kind { Shared, B3 };
-    struct B3Top {
+    struct B3Top {  // u's setup, built once and shared by its per-(u, v) B3 tasks
         int pass, u;
-        std::pair<Angle, Angle> I;
-        std::vector<std::pair<Angle, int>> top_ends;
+        std::unique_ptr<TypeB3::Top> top;
     };
     struct Task {
         int pass, u;
@@ -501,9 +501,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             const prs::SimplePolygon& Q = *passes[pass];
             const EventMap& M = *maps[pass];
             for (int u = 0; u < Q.size(); ++u) {
-                if (!Q.is_reflex(u)) continue;
-                const auto I = DoubleStaircase::tangent_range(Q, u);
-                if (!I) continue;
+                if (!Q.is_reflex(u) || !DoubleStaircase::tangent_range(Q, u)) continue;
                 // Shared rotation cost scales with visible vertices and event count around u;
                 // pass 0 also runs B1, D, and E so weight it higher than mirror pass 1.
                 const size_t vis_cnt = M.met_leftward(u).size() + M.met_downward(u).size();
@@ -513,7 +511,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
                     tasks.push_back({pass, u, Kind::B3, -1, 0, vis_cnt});
                 } else {
                     const size_t top_idx = b3_tops.size();
-                    b3_tops.push_back({pass, u, *I, {}});
+                    b3_tops.push_back({pass, u, nullptr});
                     for (int v = 0; v < Q.size(); ++v) {
                         if (v == u || !Q.is_reflex(v) || !M.sees_vertex(u, v)) continue;
                         const size_t b3_cost = M.met_downward(v).size() + M.C(v, u).size() + 1u;
@@ -526,7 +524,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     if (threads > 1 && !b3_tops.empty()) {
         parallel_for(b3_tops.size(), threads, [&](size_t bi, int) {
             B3Top& bt = b3_tops[bi];
-            bt.top_ends = TypeB3::precompute_top_ends(*maps[bt.pass], bt.u, bt.I);
+            bt.top = std::make_unique<TypeB3::Top>(*maps[bt.pass], bt.u);
         });
     }
     struct View {  // a worker's copy of the running best, published as its area floor
@@ -616,7 +614,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             case Kind::B3: {
                 if (task.v >= 0) {
                     const B3Top& bt = b3_tops[task.b3_top];
-                    const TypeB3 b3(M, task.u, task.v, bt.I, bt.top_ends);
+                    const TypeB3 b3(M, task.u, task.v, *bt.top);
                     offer_all("B3", b3.maxima());
                 } else {
                     const TypeB3 b3(M, task.u);
