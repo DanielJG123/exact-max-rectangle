@@ -615,20 +615,35 @@ def test_real_value_between_adjacent_binary64_numbers():
     assert unit.exact.area < d_w
 
 
-def test_mpmath_real_is_not_silently_truncated():
+def test_mpmath_real_is_exact_or_rejected():
+    """An mpmath real is converted exactly or rejected, never rounded to binary64.
+
+    mpmath 1.4 gives ``mpf`` an exact ``as_integer_ratio()``, so its value is kept exactly;
+    earlier versions lack it, so the value cannot be recovered and the input is rejected.
+    The synthetic Real types in test_real_value_between_adjacent_binary64_numbers cover
+    both paths whatever mpmath version is installed.
+    """
     mpmath = pytest.importorskip("mpmath")
+    unit = emr.largest_rectangle([(0, 0), (1, 0), (1, 1), (0, 1)])
+    assert unit is not None
     with mpmath.workprec(100):
-        w = 1 + mpmath.mpf(2) ** -60
+        w = 1 + mpmath.mpf(2) ** -60  # strictly between two adjacent binary64 values
         huge = mpmath.mpf("1e400")  # finite in mpmath, overflows binary64
-        unit = emr.largest_rectangle([(0, 0), (1, 0), (1, 1), (0, 1)])
-        assert unit is not None
-        with pytest.raises(TypeError):
-            emr.largest_rectangle([(0, 0), (w, 0), (w, 1), (0, 1)])
-        assert not (unit.exact.area == w)
-        with pytest.raises(TypeError):
-            _ = unit.exact.area < w
-        with pytest.raises(TypeError):
-            _ = unit.exact.area < huge
+        if callable(getattr(w, "as_integer_ratio", None)):
+            r = emr.largest_rectangle([(0, 0), (w, 0), (w, 1), (0, 1)])
+            assert r is not None
+            assert r.exact.area.as_fraction() == 1 + Fraction(1, 2**60)
+            assert unit.exact.area < w
+            assert not (unit.exact.area == w)
+            assert unit.exact.area < huge
+        else:
+            with pytest.raises(TypeError):
+                emr.largest_rectangle([(0, 0), (w, 0), (w, 1), (0, 1)])
+            assert not (unit.exact.area == w)
+            with pytest.raises(TypeError):
+                _ = unit.exact.area < w
+            with pytest.raises(TypeError):
+                _ = unit.exact.area < huge
 
 
 def test_numpy_array_inputs():
