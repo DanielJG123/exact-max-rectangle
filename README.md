@@ -214,6 +214,80 @@ To install the package from a source checkout, configure with
 To produce the release archive from that configuration, run
 `cpack --config build/CPackConfig.cmake -B dist`.
 
+## Python package
+
+Prebuilt wheels (`.whl`) and source distributions (`.tar.gz`) will be published on
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) and on
+[PyPI](https://pypi.org/project/exact-max-rectangle/) starting with the next release
+after `v0.1.0` (`v0.1.0` contains the C++ package only). Once published:
+
+```sh
+pip install exact-max-rectangle
+```
+
+Until that release is published (or on platforms without a prebuilt wheel), install from a
+source checkout with `pip install .` (requires system FLINT ≥ 3.0, MPFR, GMP/GMPXX,
+CMake ≥ 3.18, and a C++17 compiler).
+
+Prebuilt wheels (Python 3.9–3.13) bundle FLINT 3, MPFR, and GMP dynamically so no C++
+toolchain or math library installation is required on supported platforms:
+
+| Platform | Prebuilt wheel | Notes |
+| --- | --- | --- |
+| **Linux** `x86_64` | `manylinux_2_28_x86_64` | Bundles FLINT 3.1.2, MPFR 4.2.1, GMP 6.3.0 |
+| **Windows** `AMD64` | `win_amd64` | Bundles FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0, OpenBLAS, and MinGW-w64 runtime DLLs |
+| **macOS** Apple Silicon (`arm64`) | `macosx_<runner>_arm64` (`macos-latest`, currently macOS 26+) | Built against Homebrew bottles (FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0). Older macOS versions and Intel (`x86_64`) Macs build from the source distribution. |
+
+On platforms without a prebuilt wheel, `pip install exact-max-rectangle-<version>.tar.gz`
+builds from source against system FLINT ≥ 3.0, MPFR, GMP/GMPXX, CMake ≥ 3.18, and a C++17
+compiler (with `pedestrian_ray_shooting` installed on `CMAKE_PREFIX_PATH` or fetched via
+CMake `FetchContent`).
+
+### Example
+
+```python
+from fractions import Fraction
+import exact_max_rectangle as emr
+
+r = emr.largest_rectangle([(0, 0), (4, 0), (4, 3), (1, 3)])  # vertices in boundary order
+r.type       # "A", "B1", ..., "F"
+r.area       # float approximation (9.0)
+r.corners    # four (x, y) float pairs, counterclockwise
+r.angle      # direction of the first side, radians in [0, pi/2)
+
+# Exact algebraic values (never silently rounded):
+r.exact.area                     # ExactNumber backed by FLINT qqbar (hashable & comparable with int/Fraction/float)
+r.exact.area.minimal_polynomial  # primitive integer coefficients (c_0, ..., c_d), c_d > 0
+r.exact.area.isolating_interval(bits=64)  # exact (Fraction, Fraction) isolating bounds
+r.exact.area.decimal(digits=50)  # Arb midpoint decimal string (scientific notation for extreme scales; use isolating_interval() for certified bounds)
+r.exact.corners                  # four (ExactNumber, ExactNumber) pairs, counterclockwise
+
+emr.largest_rectangles(poly)            # every tied largest rectangle, in canonical order
+emr.largest_by_type(poly)               # largest rectangle of each type present
+emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL released)
+```
+
+- **Exactness of inputs & comparisons:** coordinates may be any `numbers.Integral` (such as
+  `int`, `numpy.int32`, `numpy.int64`), `numbers.Rational` (`fractions.Fraction`),
+  `decimal.Decimal`, or `float` / `numbers.Real` (`numpy.float32`, `numpy.float64`). Every
+  finite IEEE-754 float is converted **exactly** to its dyadic rational (`Fraction(x)`), with
+  zero rounding. For decimal values such as `0.1`, pass `Fraction(1, 10)` or `Decimal("0.1")`
+  if you mean the exact tenth rather than the binary float `3602879701896397 / 2**55`.
+  `ExactNumber` supports exact comparisons with `int`, `Fraction`, `Decimal`, and `float`
+  (via `Fraction(x)`), and implements `__hash__` consistent with `__eq__`.
+- **Orientation, collinearity & errors:** both counterclockwise and clockwise simple polygons
+  are accepted (clockwise rings are normalized automatically), including polygons with
+  non-consecutive collinear vertices (such as axis-aligned U-notches and architectural
+  footprints). Invalid inputs — non-simple or zero-area polygons, fewer than 3 vertices,
+  consecutive collinear (straight-angle) vertices, and non-finite coordinates — raise
+  `ValueError` with the C++ library's diagnostic message.
+- **LGPL & third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
+  and GMP (LGPL-3.0-or-later), statically link `nanobind` (BSD-3-Clause), and bundle
+  OpenBLAS (BSD-3-Clause) and MinGW-w64 runtime DLLs on Windows. Full copies of
+  `LGPL-3.0.txt`, `GPL-3.0.txt`, `LICENSE-OpenBLAS.txt`, `LICENSE-nanobind.txt`, bundled
+  version inventories, and relinking instructions are shipped inside every wheel in
+  `exact_max_rectangle/licenses/` and `.dist-info/licenses/`.
+
 ### Releasing
 
 `.github/workflows/release.yml` automates versioned releases (issues #46 and #48):
