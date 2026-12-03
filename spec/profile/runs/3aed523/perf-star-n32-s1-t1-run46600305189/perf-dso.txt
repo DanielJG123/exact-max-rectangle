@@ -1,0 +1,276 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 53K of event 'cpu/cycles/P'
+# Event count (approx.): 201174935065
+#
+# Overhead  Shared Object       
+# ........  ....................
+#
+    51.31%  libgmp.so.10.5.0    
+            |          
+            |--5.03%--__gmpn_gcd_11
+            |          |          
+            |           --4.45%--__gmpz_gcd
+            |                     |          
+            |                     |--2.80%--__gmpq_mul
+            |                     |          |          
+            |                     |          |--1.76%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          |          |          
+            |                     |          |           --1.59%--choi::TypeB3::midpoint(int, int, int) const
+            |                     |          |                     |          
+            |                     |          |                     |--0.89%--choi::TypeB3::sides(int, int, int, choi::TypeB3::Shape) const
+            |                     |          |                     |          |          
+            |                     |          |                     |           --0.56%--choi::TypeB3::contact_end(int, int, choi::Angle const&, int, bool, std::array<std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >, 3ul> const&)
+            |                     |          |                     |                     choi::TypeB3::run_pair(int, int, std::vector<std::pair<choi::Angle, int>, std::allocator<std::pair<choi::Angle, int> > > const&, std::vector<choi::TypeB3::CornerEvent, std::allocator<choi::TypeB3::CornerEvent> > const&)
+            |                     |          |                     |                     choi::TypeB3::TypeB3(choi::EventMap const&, int, bool, choi::SweepStats*, choi::TypeB3::Stats*)
+            |                     |          |                     |                     choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#1}::operator()(unsigned long, int) const
+            |                     |          |                     |                     void choi::parallel_for<choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#3}>(unsigned long, int, choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#3}&&)
+            |                     |          |                     |                     choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                     |          |                     |                     main
+            |                     |          |                     |                     0x7fc5ef62a1ca
+            |                     |          |                     |                     __libc_start_main
+            |                     |          |                     |                     _start
+            |                     |          |                     |          
+            |                     |          |                      --0.51%--choi::TypeB3::contact_end(int, int, choi::Angle const&, int, bool, std::array<std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >, 3ul> const&)
+            |                     |          |                                choi::TypeB3::run_pair(int, int, std::vector<std::pair<choi::Angle, int>, std::allocator<std::pair<choi::Angle, int> > > const&, std::vector<choi::TypeB3::CornerEvent, std::allocator<choi::TypeB3::CornerEvent> > const&)
+            |                     |          |                                choi::TypeB3::TypeB3(choi::EventMap const&, int, bool, choi::SweepStats*, choi::TypeB3::Stats*)
+            |                     |          |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#1}::operator()(unsigned long, int) const
+            |                     |          |                                void choi::parallel_for<choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#3}>(unsigned long, int, choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)::{lambda(unsigned long, int)#3}&&)
+            |                     |          |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                     |          |                                main
+            |                     |          |                                0x7fc5ef62a1ca
+            |                     |          |                                __libc_start_main
+            |                     |          |                                _start
+            |                     |          |          
+            |                     |           --0.87%--choi::FieldValue::polynomial(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+            |                     |          
+            |                      --1.33%--fmpz_gcd
+            |                                |          
+            |                                 --0.79%--_fmpq_canonicalise
+            |          
+            |--4.21%--__gmpn_hgcd2
+            |          |          
+            |           --4.16%--__gmpn_gcd
+            |                     __gmpz_gcd
+            |                     |          
+            |                     |--2.07%--fmpz_gcd3
+            |                     |          |          
+            |                     |          |--1.20%--_fmpz_vec_content_chained
+            |                     |          |          |          
+            |                     |          |           --0.78%--_fmpq_poly_scalar_div_fmpz
+            |                     |          |                     |          
+            |                     |          |                      --0.54%--_fmpq_poly_rem
+            |                     |          |                                fmpq_poly_rem
+            |                     |          |                                fmpq_poly_rem
+            |                     |          |          
+            |                     |           --0.87%--_fmpz_vec_content
+            |                     |                     |          
+            |                     |                      --0.75%--_fmpq_poly_gcd
+            |                     |                                fmpq_poly_gcd
+            |                     |                                |          
+            |                     |                                 --0.72%--choi::reduced(choi::Frac const&)
+            |                     |                                           |          
+            |                     |                                            --0.53%--choi::TypeB3::midpoint(int, int, int) const
+            |                     |          
+            |                      --1.85%--fmpz_gcd
+            |                                |          
+            |                                 --0.70%--_fmpz_poly_content
+            |                                           |          
+            |                                            --0.53%--_fmpz_poly_primitive_part
+            |          
+            |--3.24%--__gmpz_gcd
+            |          |          
+            |          |--1.04%--0x7fc5f0940ed5
+            |          |          
+            |          |--0.70%--fmpz_gcd
+            |          |          
+            |          |--0.61%--0x7fc5f0940fe3
+            |          |          
+            |           --0.59%--__gmpq_mul
+            |          
+            |--3.06%--__gmpz_mul
+            |          |          
+            |          |--1.01%--__gmpq_mul
+            |          |          |          
+            |          |           --0.92%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          
+            |           --0.58%--0x7fc5f09410c8
+            |          
+            |--2.40%--__gmpn_copyi
+            |          
+            |--2.22%--__gmpn_modexact_1_odd
+            |          |          
+            |           --2.04%--__gmpz_gcd
+            |                     |          
+            |                     |--1.15%--0x7fc5f0940ed5
+            |                     |          |          
+            |                     |           --0.81%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          
+            |                      --0.85%--__gmpq_mul
+            |                                |          
+            |                                 --0.67%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--2.11%--__gmpn_mul_1
+            |          
+            |--1.54%--__gmpz_init_set
+            |          |          
+            |           --0.64%--std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::vector(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--1.54%--__gmpn_divrem_1
+            |          
+            |--1.52%--__gmpn_gcd
+            |          |          
+            |           --1.44%--__gmpz_gcd
+            |                     |          
+            |                      --0.59%--fmpz_gcd
+            |          
+            |--1.40%--__gmpz_add
+            |          |          
+            |          |--0.74%--0x7fc5f09410b6
+            |          |          
+            |           --0.51%--0x7fc5f0940fd5
+            |          
+            |--1.36%--__gmpn_gcd_1
+            |          |          
+            |           --1.01%--__gmpz_gcd
+            |                     |          
+            |                      --0.64%--__gmpq_mul
+            |                                |          
+            |                                 --0.53%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--1.27%--__gmpn_divexact_1
+            |          |          
+            |           --0.97%--__gmpz_divexact
+            |          
+            |--1.27%--__gmp_default_allocate
+            |          
+            |--1.15%--__gmpn_invert_limb
+            |          
+            |--1.11%--__gmpq_mul
+            |          |          
+            |           --0.98%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--1.06%--__gmpn_mul_basecase
+            |          
+            |--1.01%--__gmpn_gcd_22
+            |          __gmpz_gcd
+            |          |          
+            |           --0.83%--fmpz_gcd
+            |          
+            |--0.99%--__gmpz_realloc
+            |          
+            |--0.98%--__gmpz_divexact_gcd
+            |          |          
+            |           --0.52%--__gmpq_mul
+            |          
+            |--0.93%--__gmpz_set
+            |          
+            |--0.90%--__gmpn_rshift
+            |          
+            |--0.83%--__gmpq_clear
+            |          
+            |--0.74%--__gmpz_cmp
+            |          |          
+            |           --0.68%--choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+             --0.63%--__gmpz_divexact
+
+    22.05%  libc.so.6           
+            |          
+            |--6.78%--malloc
+            |          |          
+            |          |--5.36%--__gmp_default_allocate
+            |          |          |          
+            |          |          |--3.49%--__gmpz_init_set
+            |          |          |          |          
+            |          |          |          |--1.67%--std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::vector(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |          |          |          
+            |          |          |          |           --0.78%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |          |          
+            |          |          |           --0.68%--std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::vector(unsigned long, __gmp_expr<__mpq_struct [1], __mpq_struct [1]> const&, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > const&)
+            |          |          |                     |          
+            |          |          |                      --0.68%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |          
+            |          |          |--1.18%--__gmpq_init
+            |          |          |          |          
+            |          |          |           --0.77%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |          
+            |          |           --0.67%--__gmpz_realloc
+            |          |          
+            |           --1.05%--operator new(unsigned long)
+            |                     |          
+            |                      --0.57%--std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::vector(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          
+            |--3.09%--cfree
+            |          |          
+            |          |--1.10%--__gmpq_clear
+            |          |          |          
+            |          |           --0.61%--std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::~vector()
+            |          |          
+            |           --0.51%--std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > >::~vector()
+            |          
+            |--0.89%--realloc
+            |          |          
+            |           --0.79%--__gmp_default_reallocate
+            |                     |          
+            |                      --0.79%--__gmpz_realloc
+            |          
+            |--0.65%--0x7fc5ef6ab2a2
+            |          |          
+            |           --0.62%--cfree
+            |          
+            |--0.63%--0x7fc5ef6ab2bc
+            |          |          
+            |           --0.61%--cfree
+            |          
+            |--0.56%--0x7fc5ef6ab281
+            |          |          
+            |           --0.53%--cfree
+            |          
+            |--0.51%--0x7fc5ef6ab230
+            |          
+             --0.50%--0x7fc5ef6ab244
+
+    20.05%  libflint.so.18.0.1  
+            |          
+            |--1.67%--_fmpz_clear_mpz
+            |          
+            |--1.54%--_arf_add_mpn
+            |          |          
+            |           --0.52%--arf_add
+            |          
+            |--1.45%--_arf_set_round_mpn
+            |          |          
+            |           --0.81%--_arf_add_mpn
+            |          
+            |--0.73%--_fmpz_new_mpz
+            |          |          
+            |           --0.57%--_fmpz_promote
+            |          
+            |--0.59%--n_gcdinv
+            |          
+             --0.57%--__tls_get_addr@plt
+
+     4.48%  choi_benchmark      
+            |          
+             --0.55%--choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+
+     1.26%  ld-linux-x86-64.so.2
+            |          
+             --1.26%--__tls_get_addr
+                       |          
+                        --0.72%--_fmpz_promote
+
+     0.45%  [kernel.kallsyms]   
+     0.34%  libstdc++.so.6.0.33 
+     0.05%  libmpfr.so.6.2.1    
+     0.01%  libm.so.6           
+     0.00%  [ena]               
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

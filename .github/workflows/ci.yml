@@ -7,6 +7,21 @@ on:
   workflow_dispatch:
 
 jobs:
+  profile-archive:
+    # Issue #116: every GitHub Actions run cited in spec/ must have a committed bundle under
+    # spec/profile/runs/ (artifacts expire after 90 days). Seconds, no build needed.
+    name: Cited profiling runs are archived
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check cited runs and test the archive tool
+        run: |
+          python3 tools/profile_archive.py check
+          python3 tests/test_profile_archive.py
+
   test:
     strategy:
       fail-fast: false
@@ -152,3 +167,31 @@ jobs:
             -DCMAKE_PREFIX_PATH="$ROOT/choi-relocated;$ROOT/prs-install;$prefix"
           cmake --build choi-consumer -j1
           ctest --test-dir choi-consumer --no-tests=error --output-on-failure
+
+  # Python extension build & pytest on every PR (issue #48), so C++ header changes in
+  # include/choi/** cannot silently break the nanobind bindings before release tagging.
+  python-tests:
+    name: Python bindings (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build cmake
+      # The same verified release archive the wheels and users install (#117).
+      - name: Install the pinned pedestrian-ray-shooting release archive
+        id: prs
+        uses: ./.github/actions/fetch-prs
+      - name: Build extension and run pytest
+        env:
+          PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
+        run: |
+          # numpy and mpmath let the array and non-binary64 real tests run instead of skipping.
+          python -m pip install --upgrade pip pytest numpy mpmath
+          CMAKE_PREFIX_PATH="$PRS_PREFIX" \
+          CMAKE_ARGS="-DPRS_SOURCE_DIR=/nonexistent" \
+            python -m pip install .
+          pytest -v tests/python
