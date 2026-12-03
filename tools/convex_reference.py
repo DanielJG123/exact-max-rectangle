@@ -194,6 +194,7 @@ def main():
     c.add_argument("--tolerance", type=float, default=1e-6)
     a = ap.parse_args()
     if a.cmd == "generate":
+        sys.stdout.reconfigure(newline="\n")  # LF on every platform, so the file is byte-identical
         generate(a.seed, a.count, a.coord_range, a.points, sys.stdout)
         return 0
     if a.cmd == "reference":
