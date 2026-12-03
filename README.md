@@ -281,6 +281,21 @@ emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL rele
   footprints). Invalid inputs — non-simple or zero-area polygons, fewer than 3 vertices,
   consecutive collinear (straight-angle) vertices, and non-finite coordinates — raise
   `ValueError` with the C++ library's diagnostic message.
+- **GeoJSON / Shapely / GeoPandas interoperability:** `largest_rectangle`,
+  `largest_rectangles`, and `largest_by_type` accept any object exposing a GeoJSON Polygon
+  `__geo_interface__` (such as `shapely.Polygon` without holes), and `Rectangle` exposes
+  `__geo_interface__` and `Rectangle.to_shapely()` without adding hard runtime dependencies.
+  These exports use float64 corners in the input coordinate system and raise `ValueError`
+  if rounding produces non-finite coordinates or an invalid polygon. Use `r.exact` for
+  exact coordinates. Reproject geographic exports to longitude and latitude before writing
+  GeoJSON, as shown in the GeoPandas example.
+- **Runnable Python examples & plots:** see [`examples/python/`](examples/python/) for
+  end-to-end scripts covering basics and exact algebraic numbers, Matplotlib plotting,
+  Shapely (`MultiPolygon`, hole rejection, collinear cleanup), GeoPandas/GeoJSON (with UTM
+  metric projection), and NumPy `(n, 2)` arrays (`pip install "exact-max-rectangle[examples]"`).
+
+![Largest inscribed rectangle in a skewed hexagon](examples/python/figures/largest_rectangle.png)
+
 - **LGPL & third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
   and GMP (LGPL-3.0-or-later), statically link `nanobind` (BSD-3-Clause), and bundle
   OpenBLAS (BSD-3-Clause) and MinGW-w64 runtime DLLs on Windows. Full copies of

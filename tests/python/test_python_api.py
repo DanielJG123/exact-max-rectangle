@@ -696,3 +696,91 @@ def test_general_corpus_smoke_matches_cpp():
         if expected_exact is not None:
             assert r.exact.area == expected_exact, name
             assert r.exact.area.as_fraction() == expected_exact, name
+
+
+def test_geo_interface_input_and_output_pure_python():
+    import json
+
+    class GeoObj:
+        def __init__(self, geo: dict):
+            self.__geo_interface__ = geo
+
+    # Closed CCW ring via __geo_interface__ Polygon (and Feature wrapper)
+    l_ring = ((0, 0), (5, 0), (5, 2), (2, 2), (2, 4), (0, 4), (0, 0))
+    r_poly = emr.largest_rectangle(GeoObj({"type": "Polygon", "coordinates": (l_ring,)}))
+    r_feat = emr.largest_rectangle(
+        GeoObj({"type": "Feature", "geometry": {"type": "Polygon", "coordinates": (l_ring,)}})
+    )
+    assert r_poly is not None and r_feat is not None
+    assert r_poly.exact.area == r_feat.exact.area == 10
+
+    # Output __geo_interface__ is a closed, JSON-serializable GeoJSON Polygon
+    geo_out = r_poly.__geo_interface__
+    assert geo_out["type"] == "Polygon"
+    ring_out = geo_out["coordinates"][0]
+    assert len(ring_out) == 5
+    assert ring_out[0] == ring_out[-1]
+    assert json.loads(json.dumps(geo_out, allow_nan=False))["type"] == "Polygon"
+
+    # Polygons with holes (#87) and non-Polygon geometries raise clear ValueErrors
+    hole = ((1, 1), (1, 2), (2, 2), (2, 1), (1, 1))
+    with pytest.raises(ValueError, match="hole"):
+        emr.largest_rectangle(GeoObj({"type": "Polygon", "coordinates": (l_ring, hole)}))
+    with pytest.raises(ValueError, match="MultiPolygon"):
+        emr.largest_rectangle(GeoObj({"type": "MultiPolygon", "coordinates": ((l_ring,),)}))
+    with pytest.raises(ValueError, match="Polygon"):
+        emr.largest_rectangle(GeoObj({"type": "Point", "coordinates": (0, 0)}))
+
+
+@pytest.mark.parametrize(
+    ("origin", "side", "diagnostic"),
+    [(0, 10**400, "not finite"), (2**60, 1, "do not form a valid polygon")],
+    ids=["overflow", "collapsed"],
+)
+def test_rectangle_export_rejects_unrepresentable_geometry(origin, side, diagnostic):
+    end = origin + side
+    rect = emr.largest_rectangle([(origin, origin), (end, origin), (end, end), (origin, end)])
+    assert rect is not None
+    assert rect.exact.area.as_fraction() == side**2
+    with pytest.raises(ValueError, match=diagnostic):
+        _ = rect.__geo_interface__
+
+
+@pytest.mark.parametrize("origin, side", [(0, 10**400), (2**60, 1)], ids=["overflow", "collapsed"])
+def test_to_shapely_rejects_unrepresentable_geometry(origin, side):
+    pytest.importorskip("shapely")
+    end = origin + side
+    rect = emr.largest_rectangle([(origin, origin), (end, origin), (end, end), (origin, end)])
+    assert rect is not None
+    with pytest.raises(ValueError, match="float64"):
+        rect.to_shapely()
+
+
+def test_shapely_geo_interface_and_to_shapely_roundtrip(monkeypatch):
+    # Verify helpful ImportError when shapely is unavailable.
+    import builtins
+
+    r_base = emr.largest_rectangle([(0, 0), (4, 0), (4, 3), (0, 3)])
+    assert r_base is not None
+    real_import = builtins.__import__
+
+    def block_shapely(name, *args, **kwargs):
+        if name == "shapely" or name.startswith("shapely."):
+            raise ImportError("blocked for test")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", block_shapely)
+    with pytest.raises(ImportError, match="shapely"):
+        r_base.to_shapely()
+    monkeypatch.undo()
+
+    shapely_geom = pytest.importorskip("shapely.geometry")
+    poly = shapely_geom.Polygon([(0, 0), (4, 0), (4, 3), (1, 3)])
+    r = emr.largest_rectangle(poly)
+    assert r is not None
+    assert r.exact.area == 9
+    rect_s = r.to_shapely()
+    rect_g = shapely_geom.shape(r)
+    assert rect_s.equals(rect_g)
+    assert rect_s.within(poly)
+    assert rect_s.area == pytest.approx(9.0, rel=1e-12)
