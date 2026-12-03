@@ -2,7 +2,7 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
-find_dependency(pedestrian_ray_shooting 0.2 CONFIG)
+find_dependency(pedestrian_ray_shooting 0.2.1 CONFIG)
 
 include("${CMAKE_CURRENT_LIST_DIR}/ChoiDependencies.cmake")
 if(NOT TARGET choi::dependencies)

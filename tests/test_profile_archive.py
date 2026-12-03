@@ -162,6 +162,25 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(pa.missing_evidence(dest), [])
         self.assertEqual([p.name for p in dest.parent.iterdir()], [dest.name])
 
+    def test_empty_evidence_cannot_replace_or_satisfy_an_archive(self):
+        run_id = "46304636234"
+        src = make_run_dir(self.tmp / "complete")
+        name = f"general-smoke-run{run_id}"
+        with redirect_stdout(io.StringIO()):
+            dest = pa.archive_dir(src, self.repo, name, None, True, False)
+        original = {name: (dest / name).read_bytes() for name in pa.EXPECTED_FILES}
+        (src / "repeats.jsonl").write_bytes(b"")
+        with self.assertRaisesRegex(SystemExit, "lacks repeats.jsonl"):
+            pa.archive_dir(src, self.repo, name, None, True, True)
+        self.assertEqual({name: (dest / name).read_bytes() for name in original}, original)
+
+        (dest / "repeats.jsonl").write_bytes(b"")
+        (self.repo / "spec/09.md").write_text(f"Hosted run `{run_id}`.\n", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        self.assertIn("lacks repeats.jsonl", out.getvalue())
+
     def test_incomplete_run_is_not_archived_or_counted(self):
         partial = self.tmp / "partial"
         partial.mkdir()
@@ -302,6 +321,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 [sys.executable, str(ROOT / "tools/release_helper.py"), "render-notes",
                  "--tag", "v0.2.0", "--version", "0.2.0", "--prs-version", "0.2.1", "--prs-minor", "0.2",
                  "--assets-dir", str(tmpd / "assets"), "--output", str(out),
+                 "--prs-sha256", "a" * 64,
                  "--profile-bundle", "profile-general-smoke-0.2.0.tar.gz", "--repo", "owner/repo"],
                 check=True, capture_output=True,
             )
@@ -310,6 +330,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn(f"[`profile-general-smoke-0.2.0.tar.gz`]({base})", notes)
         self.assertIn(f"[`profile-general-smoke-0.2.0.tar.gz.sha256`]({base}.sha256)", notes)
         self.assertIn(f"curl -fLO {base}.sha256", notes)
+        self.assertIn("a" * 64 + "  pedestrian-ray-shooting-0.2.1.tar.gz", notes)
 
 
 if __name__ == "__main__":

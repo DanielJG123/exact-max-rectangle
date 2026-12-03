@@ -97,7 +97,43 @@ inline Frac frac(const Poly& p) { return {p, Poly{Rational(1)}}; }
 inline FieldValue value_at(const Poly& p, const RealRoot& t) { return FieldValue::polynomial(p, t); }
 inline FieldValue value_at(const Frac& f, const RealRoot& t) { return value_at(f.N, t) / value_at(f.D, t); }
 
-inline int sign_at(const Poly& p, const RealRoot& t) { return p.empty() ? 0 : sgn(value_at(p, t)); }
+inline int sign_at(const Poly& p, const RealRoot& t) { return p.empty() ? 0 : FieldValue::poly_sign(p, t); }
+// Arb-filtered evaluation of f(x) = f.N(x) / f.D(x); returns false if f.D(x)'s ball contains 0.
+inline bool eval_frac_arb(arb_t out, const Frac& f, const arb_t x, slong prec = 64) {
+    arb_t n, d;
+    arb_init(n);
+    arb_init(d);
+    eval_poly_arb(d, f.D, x, prec);
+    bool ok = !arb_contains_zero(d);
+    if (ok) {
+        eval_poly_arb(n, f.N, x, prec);
+        arb_div(out, n, d, prec);
+    }
+    arb_clear(n);
+    arb_clear(d);
+    return ok;
+}
+// Arb-filtered check of whether f(t) is defined and strictly below `bound` (exact fallback on overlap).
+inline bool frac_below(const Frac& f, const RealRoot& t, const RealRoot& bound) {
+    if (!t.is_rational()) {
+        arb_t x, val, b;
+        arb_init(x);
+        arb_init(val);
+        arb_init(b);
+        t.enclosure(x, 64);
+        int decided = 0;
+        if (eval_frac_arb(val, f, x, 64)) {
+            bound.enclosure(b, 64);
+            if (arb_lt(val, b)) decided = 1;
+            else if (arb_ge(val, b)) decided = -1;
+        }
+        arb_clear(x);
+        arb_clear(val);
+        arb_clear(b);
+        if (decided != 0) return decided > 0;
+    }
+    return sign_at(f.D, t) != 0 && value_at(f, t).below(bound);
+}
 // Sign of p on (t*, t* + epsilon): the sign of its first nonzero derivative at t*.
 inline int sign_after(Poly p, const RealRoot& t) {
     while (!p.empty()) {
@@ -133,8 +169,7 @@ inline std::vector<Angle> roots_in_quadrant(const Poly& p0, int q, bool* degener
         return out;
     }
     if (p.size() < 2) return out;
-    for (auto& r : RealRoot::real_roots(p))
-        if (r >= RealRoot(Rational(0))) out.emplace_back(q, r);
+    for (auto& r : RealRoot::nonneg_real_roots(p)) out.emplace_back(q, std::move(r));
     return out;
 }
 

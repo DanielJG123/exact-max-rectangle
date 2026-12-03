@@ -65,9 +65,12 @@ class TypeC {
     // The shared run's maxima for C, after the paper's containment check.
     std::vector<LocalMaxF> accept(const EventMap& M, const std::vector<LocalMaxF>& ms) const {
         const RectangleContainment C(M.ray_shooter());
+        const RealRoot* floor = area_floor();
         std::vector<LocalMaxF> out;
-        for (const auto& m : ms)
+        for (const auto& m : ms) {
+            if (floor && m.area < *floor) continue;  // strict: ties survive
             if (contained(C, M.ray_shooter(), m, nullptr)) out.push_back(m);
+        }
         return out;
     }
     const std::vector<LocalMaxF>& maxima() const { return out_; }
