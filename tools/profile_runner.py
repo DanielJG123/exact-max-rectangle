@@ -84,6 +84,55 @@ def ring_text(case: dict[str, Any]) -> str:
     return f"POLYGON {case['id']}\nRING {coords}\n"
 
 
+# Which inputs the solver under test is expected to accept (#128).
+# - "current": since #98 the public entry points accept every polygon prs::SimplePolygon
+#   accepts, including non-consecutive collinear vertices. Only genuine input rejections are
+#   out of scope: straight-angle vertices (three consecutive collinear vertices, rejected
+#   by the polygon class), manifest cases marked scope == "rejected", and cases with an
+#   expected diagnostic.
+# - "general-position": the rule before #98 (v0.1.0): any collinear triple is rejected with
+#   GeneralPositionError. Manifests recorded under it (in_scope_expected / in_scope) and the
+#   archived #11 counts in spec/09 §9.7 reproduce with this policy.
+SCOPE_POLICIES = ("current", "general-position")
+
+
+def expected_in_scope(case: dict[str, Any], policy: str) -> bool:
+    if policy not in SCOPE_POLICIES:
+        raise ValueError(f"unknown scope policy {policy!r} (expected one of {SCOPE_POLICIES})")
+    props = case.get("properties") or {}
+    if case.get("scope") == "rejected" or case.get("expected_diagnostic"):
+        return False
+    if int(props.get("straight_vertices", 0) or 0) > 0:
+        return False
+    if policy == "general-position":
+        if int(props.get("collinear_triples", 0) or 0) > 0:
+            return False
+        return bool(props.get("in_scope_expected", props.get("in_scope", True)))
+    return True
+
+
+def is_expected_rejection(case: dict[str, Any], message: str) -> bool:
+    """Whether a solver error for this case is the input rejection its scope predicts.
+
+    An in-scope case that errors is never an expected rejection: under the current policy a
+    GeneralPositionError for a valid polygon with non-consecutive collinear vertices is a
+    regression. Out-of-scope cases must fail with a matching message.
+    """
+    if not message:
+        return False
+    msg = message.lower()
+    expected_diag = (case.get("expected_diagnostic") or "").lower()
+    if expected_diag:
+        return expected_diag in msg
+    if case.get("in_scope", True):
+        return False
+    if case.get("scope_policy") == "general-position":
+        props = case.get("properties") or {}
+        if props.get("collinear_triples", 0) > 0 or int(props.get("straight_vertices", 0) or 0) > 0:
+            return "collinear" in msg or "straight" in msg
+    return any(word in msg for word in ("collinear", "straight", "degenerate", "simple"))
+
+
 EXPECTED_DISSERTATION_COUNTS = {
     "smoke": 12,
     "core": 55,
@@ -93,9 +142,27 @@ EXPECTED_DISSERTATION_COUNTS = {
 
 
 def load_cases(
-    input_path: Path, tier: str | None = None, include_rejected: bool = False
+    input_path: Path, tier: str | None = None, include_rejected: bool = False, scope_policy: str = "current"
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
-    """Load cases from a JSON manifest/corpus or plain POLYGON/RING text file."""
+    """Load cases from a JSON manifest/corpus or plain POLYGON/RING text file.
+
+    Each case gets "in_scope" (whether the solver should accept it under scope_policy) and
+    "scope_policy"; the corpus metadata counts in-scope cases under the same policy.
+    """
+    if scope_policy not in SCOPE_POLICIES:
+        raise ValueError(f"unknown scope policy {scope_policy!r} (expected one of {SCOPE_POLICIES})")
+    cases, source_kind, corpus_meta = _load_cases(input_path, tier, include_rejected)
+    for c in cases:
+        c["scope_policy"] = scope_policy
+        c["in_scope"] = expected_in_scope(c, scope_policy)
+    corpus_meta["in_scope_cases"] = sum(c["in_scope"] for c in cases)
+    corpus_meta["scope_policy"] = scope_policy
+    return cases, source_kind, corpus_meta
+
+
+def _load_cases(
+    input_path: Path, tier: str | None, include_rejected: bool
+) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
     text = input_path.read_text(encoding="utf-8")
     if input_path.suffix.lower() == ".json":
         payload = json.loads(text)
@@ -127,11 +194,6 @@ def load_cases(
                     "expected_diagnostic": c.get("expected_diagnostic") or c.get("expected_error") or "",
                 }
             )
-        corpus_meta["in_scope_cases"] = sum(
-            1
-            for c in cases
-            if c["properties"].get("in_scope_expected", c["properties"].get("in_scope", c["properties"].get("collinear_triples", 0) == 0))
-        )
         return cases, source_kind, corpus_meta
 
     # Plain POLYGON / RING file
@@ -164,7 +226,6 @@ def load_cases(
         "profile": tier or "",
         "projectmir_revision": None,
         "raw_case_count": len(cases),
-        "in_scope_cases": len(cases),
     }
     return cases, "rings_txt", corpus_meta
 
@@ -203,11 +264,7 @@ def validate_corpus_profile(
     """Validate corpus profile, size, and ProjectMIR reference coverage."""
     case_ids = {c["id"] for c in cases}
     ref_covered = sorted(case_ids & set(references))
-    in_scope_ids = {
-        c["id"]
-        for c in cases
-        if c["properties"].get("in_scope_expected", c["properties"].get("in_scope", c["properties"].get("collinear_triples", 0) == 0))
-    }
+    in_scope_ids = {c["id"] for c in cases if c.get("in_scope", expected_in_scope(c, "current"))}
     ref_in_scope = sorted(in_scope_ids & set(references))
 
     if require_projectmir:
@@ -328,12 +385,7 @@ def run_check_only(
                 elif err_rows and not check_rows:
                     msgs = [(r.get("message") or "").strip() for r in err_rows]
                     msg = msgs[0] if len(err_rows) == 1 and len(parsed) == 1 else ""
-                    expected_collinear = (case.get("properties") or {}).get("collinear_triples", 0) > 0
-                    expected_diag = (case.get("expected_diagnostic") or "").lower()
-                    is_scope = bool(msg) and (
-                        (expected_collinear and "collinear" in msg.lower())
-                        or (bool(expected_diag) and expected_diag in msg.lower())
-                    )
+                    is_scope = is_expected_rejection(case, msg)
                     row["status"] = "scope_rejection" if is_scope else "error"
                     row["diagnostic"] = "; ".join(m for m in msgs if m) or "empty error diagnostic"
                     if not is_scope:
@@ -360,7 +412,14 @@ def run_check_only(
                     if ref:
                         ref_ok = area_ok and math.isclose(area, ref["area"], rel_tol=1e-12, abs_tol=0.0)
                         row["ref_match"] = "yes" if ref_ok else "NO"
-                    if agree and valid and oracle_ok and count_ok and area_ok and ref_ok:
+                    if not case.get("in_scope", True):
+                        row["status"] = "mismatch"
+                        row["diagnostic"] = (
+                            f"unexpected acceptance: out of scope under "
+                            f"{case.get('scope_policy', 'current')!r} policy"
+                        )
+                        failures += 1
+                    elif agree and valid and oracle_ok and count_ok and area_ok and ref_ok:
                         row["status"] = "ok"
                     else:
                         row["status"] = "mismatch"
@@ -505,7 +564,11 @@ class ProgressReporter:
         elif status == "scope_rejection":
             detail = "scope_rejection"
         else:
-            detail = f"ERROR (exit={record.get('exit_code')})"
+            diags = record.get("diagnostics") or []
+            if diags:
+                detail = f"ERROR ({diags[0]})"
+            else:
+                detail = f"ERROR (exit={record.get('exit_code')})"
 
         counts_str = (
             f"ok={self.counts['solved']} rej={self.counts['scope_rejection']} "
@@ -632,12 +695,7 @@ def run_one(
     errors = [(row.get("area", "") or "").strip() for row in rows if row.get("part") == "error"]
     if errors:
         msg = errors[0] if len(errors) == 1 and len(rows) == 1 else ""
-        expected_collinear = (case.get("properties") or {}).get("collinear_triples", 0) > 0
-        expected_diag = (case.get("expected_diagnostic") or "").lower()
-        is_scope = bool(msg) and (
-            (expected_collinear and "collinear" in msg.lower())
-            or (bool(expected_diag) and expected_diag in msg.lower())
-        )
+        is_scope = is_expected_rejection(case, msg)
         return dict(record, status=("scope_rejection" if is_scope else "error"), diagnostics=errors)
 
     target_part = "total" if mode == "full" else "largest"
@@ -658,6 +716,20 @@ def run_one(
 
     if not (all(map(math.isfinite, [seconds, area] + corners)) and seconds >= 0 and area > 0 and rect_type):
         return dict(record, status="error")
+
+    if not case.get("in_scope", True):
+        policy = case.get("scope_policy", "current")
+        return dict(
+            record,
+            status="error",
+            n=n_verts,
+            reflex=reflex,
+            seconds=seconds,
+            area=area,
+            type=rect_type,
+            corners=corners,
+            diagnostics=[f"unexpected acceptance: out of scope under {policy!r} policy"],
+        )
 
     stages: dict[str, float] = {}
     counters: dict[str, int] = {}
@@ -995,7 +1067,7 @@ def write_summary_artifacts(
         f"| Machine / CPU | `{metadata.get('machine', '')}` / `{metadata.get('cpu', '')}` |",
         f"| Logical CPUs | `{metadata.get('logical_cpus', '')}` |",
         f"| Modes (interleaved) | `{', '.join(modes)}` × `{metadata.get('repeats', '')}` repeats (timeout `{metadata.get('timeout', '')}s`) |",
-        f"| Corpus profile / size | `{metadata.get('corpus_profile', '') or metadata.get('tier', 'all')}` ({metadata.get('case_count', 0)} cases, {metadata.get('in_scope_cases', 0)} in general-position scope, {metadata.get('reference_cases', 0)} with ProjectMIR reference areas) |",
+        f"| Corpus profile / size | `{metadata.get('corpus_profile', '') or metadata.get('tier', 'all')}` ({metadata.get('case_count', 0)} cases, {metadata.get('in_scope_cases', 0)} in scope under the `{metadata.get('scope_policy', 'current')}` input policy, {metadata.get('reference_cases', 0)} with ProjectMIR reference areas) |",
         f"| ProjectMIR revision | `{metadata.get('projectmir_revision') or 'none'}` |",
         f"| Input SHA-256 | `{metadata.get('corpus_sha256', '')}` |",
         f"| Binary SHA-256 | `{metadata.get('binary_sha256', '')}` |",
@@ -1209,6 +1281,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runner-image", default=os.environ.get("ImageOS", "local"), help="runner image label/version")
     parser.add_argument("--tier", default=None, help="optional manifest tier filter (smoke, stress, all)")
     parser.add_argument("--include-rejected", action="store_true", help="include scope=='rejected' manifest cases")
+    parser.add_argument("--scope-policy", choices=SCOPE_POLICIES, default="current",
+                        help="inputs the solver is expected to accept: 'current' (collinear vertices supported "
+                             "since #98) or 'general-position' (the pre-#98 rule, to reproduce archived runs)")
     parser.add_argument("--modes", nargs="+", default=["full", "1", "4"], help="modes to interleave ('full' or thread count)")
     parser.add_argument("--repeats", type=int, default=3, help="interleaved repeats per case/mode (default: 3)")
     parser.add_argument("--timeout", type=float, default=120.0, help="timeout in seconds per invocation")
@@ -1240,7 +1315,8 @@ def main(argv: list[str] | None = None) -> int:
 
     binary = args.binary.resolve(strict=True)
     input_path = args.input.resolve(strict=True)
-    cases, source_kind, corpus_meta = load_cases(input_path, tier=args.tier, include_rejected=args.include_rejected)
+    cases, source_kind, corpus_meta = load_cases(input_path, tier=args.tier, include_rejected=args.include_rejected,
+                                                 scope_policy=args.scope_policy)
 
     known = {c["id"] for c in cases}
     if len(known) != len(cases):
@@ -1302,6 +1378,7 @@ def main(argv: list[str] | None = None) -> int:
         "corpus_schema": profile_summary["schema"],
         "corpus_profile": profile_summary["profile"],
         "projectmir_revision": profile_summary["projectmir_revision"],
+        "scope_policy": args.scope_policy,
         "in_scope_cases": profile_summary["in_scope_cases"],
         "reference_cases": profile_summary["reference_cases"],
         "reference_in_scope_cases": profile_summary["reference_in_scope_cases"],

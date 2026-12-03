@@ -462,7 +462,7 @@ size-scaling exponents (issue #10), run **Actions → Profile → Run workflow**
 manual). It streams a live progress bar with ETA and heartbeats, publishes a Markdown
 summary, and uploads raw repeats and CSVs as artifacts. See
 [docs/profiling-workflow.md](docs/profiling-workflow.md) for inputs, local reproduction via
-`tools/profile_runner.py`, and private dissertation corpus guidance.
+`tools/profile_runner.py`, and the realistic corpus (`tests/corpus/realistic/`).
 
 ## Deviations from the paper
 

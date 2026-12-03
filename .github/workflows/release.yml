@@ -496,6 +496,8 @@ jobs:
             --py-version "$PY_VERSION" \
             --assets-dir release-assets \
             --changelog changelog.md \
+            --profile-bundle "profile-general-smoke-${VERSION}.tar.gz" \
+            --repo "$GITHUB_REPOSITORY" \
             --prs-sha256 "$PRS_SHA256" \
             --output release-notes.md
           cat release-notes.md
@@ -587,8 +589,11 @@ jobs:
       needs.publish-github-release.result == 'success' &&
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/tags/v')
+    # contents: write is the ceiling for the called workflow: its profiling job still runs
+    # with contents: read, and only its attach job (which never replaces an existing asset)
+    # writes, attaching profile-general-smoke-<version>.tar.gz + .sha256 to the release (#116).
     permissions:
-      contents: read
+      contents: write
     uses: ./.github/workflows/profile.yml
     with:
       solver_ref: ${{ needs.prepare.outputs.tag }}
@@ -598,6 +603,7 @@ jobs:
       timeout_seconds: '120'
       run_checks: true
       include_assembly_counters: true
+      release_tag: ${{ needs.prepare.outputs.tag }}
 
   publish-pypi:
     name: Publish Python packages to PyPI (#48)

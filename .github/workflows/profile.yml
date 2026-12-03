@@ -7,14 +7,23 @@ name: Profile
 # - Builds before timing, runs one benchmark process at a time, interleaves modes
 #   across repeats, streams a live progress bar with ETA and 15s heartbeats, and
 #   always uploads raw repeats, summaries, logs, and Markdown report as artifacts.
+# - Every run is also packed into one profile-<workload>-<solver-short>-run<id>.tar.gz
+#   with a .sha256 (#116), so a cited run can be committed under spec/profile/runs/
+#   with tools/profile_archive.py before the 90-day artifact expiry.
+# - Release runs (release.yml's workflow_call with release_tag, or release published)
+#   attach that bundle to the release as profile-<workload>-<version>.tar.gz + .sha256
+#   in a separate upload job, the only job with contents: write; an existing asset of
+#   that name is never replaced (#116, #120).
 # - A single exact-check timeout never skips independent timing; check failure status
 #   is preserved in report.md/run.json and fails the job after artifacts are uploaded.
 # - Automated releases run only the public general-smoke baseline on the released tag;
 #   larger stress/scaling and dissertation runs remain strictly manual.
-# - Public general-purpose, scaling, and standalone realistic-new-only workloads run
-#   on hosted CI. Full dissertation-preassembled runs require cleared inputs with
-#   validated profile/size/ProjectMIR reference coverage (every branch of a public
-#   repository is public; run private dissertation data locally or in a private repo).
+# - Public general-purpose, scaling and realistic workloads run on hosted CI. The
+#   realistic workload (#132) reads the full #11 corpus committed in
+#   tests/corpus/realistic (synthetic inputs, public), with ProjectMIR reference areas.
+#   realistic-new-only and dissertation-preassembled remain for archived corpus refs;
+#   dissertation-preassembled still requires cleared inputs (every branch of a public
+#   repository is public).
 on:
   release:
     types: [published]
@@ -55,6 +64,11 @@ on:
         required: false
         default: true
         type: boolean
+      release_tag:
+        description: 'Release tag to attach the packed profile bundle to (empty: do not attach)'
+        required: false
+        default: ''
+        type: string
   workflow_dispatch:
     inputs:
       solver_ref:
@@ -73,6 +87,7 @@ on:
           - general-all
           - scaling-smoke
           - scaling-full
+          - realistic
           - realistic-new-only
           - dissertation-preassembled
       modes:
@@ -116,7 +131,7 @@ on:
         default: ''
         type: string
       corpus_tier:
-        description: 'Profile tier for realistic-new-only or dissertation-preassembled'
+        description: 'Profile tier for realistic, realistic-new-only or dissertation-preassembled'
         required: false
         default: 'smoke'
         type: choice
@@ -130,6 +145,14 @@ on:
         required: false
         default: false
         type: boolean
+      scope_policy:
+        description: 'Expected input scope policy (use general-position for pre-#98 solver_ref runs)'
+        required: false
+        default: 'current'
+        type: choice
+        options:
+          - current
+          - general-position
 
 permissions:
   contents: read
@@ -139,6 +162,11 @@ jobs:
     name: Profile (${{ inputs.workload || 'general-smoke' }}, modes=${{ inputs.modes || 'full 1 4' }}, r=${{ inputs.repeats || '3' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    permissions:
+      contents: read
+    outputs:
+      bundle_name: ${{ steps.pack.outputs.bundle_name }}
+      workload_label: ${{ steps.workload.outputs.workload_label }}
     steps:
       - name: 1/6 Checkout tooling and target solver ref
         uses: actions/checkout@v4
@@ -187,9 +215,17 @@ jobs:
           MODES: ${{ inputs.modes || 'full 1 4' }}
           REPEATS: ${{ inputs.repeats || '3' }}
           TIMEOUT_S: ${{ inputs.timeout_seconds || '120' }}
+          SCOPE_POLICY: ${{ inputs.scope_policy || 'current' }}
           INPUT_RUN_CHECKS: ${{ inputs.run_checks }}
           INPUT_INCLUDE_ASM: ${{ inputs.include_assembly_counters }}
         run: |
+          case "$SCOPE_POLICY" in
+            current|general-position) ;;
+            *)
+              echo "::error::Unknown scope_policy: $SCOPE_POLICY (expected current or general-position)"
+              exit 1
+              ;;
+          esac
           # Resolve typed boolean inputs without GitHub Actions `&& ... || 'true'`
           # fallback so `false` is preserved on workflow_dispatch and workflow_call,
           # while `release` (where inputs are unset/empty) defaults both to `true`.
@@ -221,6 +257,7 @@ jobs:
             echo "modes=$MODES"
             echo "repeats=$REPEATS"
             echo "timeout_seconds=$TIMEOUT_S"
+            echo "scope_policy=$SCOPE_POLICY"
             echo "run_checks=$RUN_CHECKS"
             echo "include_assembly_counters=$INCLUDE_ASM"
             echo "runner_image=$RUNNER_IMAGE"
@@ -255,6 +292,7 @@ jobs:
             echo "modes=$MODES"
             echo "repeats=$REPEATS"
             echo "timeout_s=$TIMEOUT_S"
+            echo "scope_policy=$SCOPE_POLICY"
             echo "run_checks=$RUN_CHECKS"
             echo "include_asm=$INCLUDE_ASM"
             echo "solver_sha=$SOLVER_SHA"
@@ -313,6 +351,23 @@ jobs:
                 python3 tooling/tools/benchmark.py rings --family "$fam" --sizes 8 12 16 24 32 --seeds 3 >> workload-input/scaling_rings.txt
               done
               INPUT_FILE="workload-input/scaling_rings.txt"
+              ;;
+            realistic)
+              # The full #11 corpus committed in this repository (#132), with ProjectMIR
+              # reference areas; the derived profiles match the section 9.7 digests.
+              PROFILE="$CORPUS_TIER"
+              if [ "$PROFILE" = "stress" ]; then
+                PROFILE="all"
+              fi
+              python3 tooling/tools/realistic_corpus.py --committed --profile "$PROFILE" --output workload-input
+              INPUT_FILE="workload-input/corpus.json"
+              CHECK_KIND="corpus"
+              WORKLOAD_LABEL="realistic-${CORPUS_TIER}"
+              if [ "$CORPUS_TIER" = "stress" ]; then
+                EXTRA_VALIDATOR_ARGS="--tier stress --expect-profile stress --require-projectmir"
+              else
+                EXTRA_VALIDATOR_ARGS="--expect-profile $CORPUS_TIER --require-projectmir"
+              fi
               ;;
             realistic-new-only)
               # Explicitly standalone non-ProjectMIR subset from #11 (0 ProjectMIR references).
@@ -383,6 +438,7 @@ jobs:
           WORKLOAD_LABEL: ${{ steps.workload.outputs.workload_label }}
           VALIDATOR_ARGS: ${{ steps.workload.outputs.validator_args }}
           TIMEOUT_S: ${{ steps.env.outputs.timeout_s }}
+          SCOPE_POLICY: ${{ steps.env.outputs.scope_policy }}
           SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
           RAY_SHA: ${{ steps.env.outputs.ray_sha }}
           BUILD_DESC: ${{ steps.env.outputs.build_desc }}
@@ -394,6 +450,7 @@ jobs:
               build-solver/choi_benchmark \
               "$CHECK_DIR" \
               --tier "$CHECK_TIER" \
+              --scope-policy "$SCOPE_POLICY" \
               --timeout "$TIMEOUT_S" \
               --results "$CHECK_CSV"
             RC=$?
@@ -406,6 +463,7 @@ jobs:
               profile-output \
               --check-only \
               --check-output "$CHECK_CSV" \
+              --scope-policy "$SCOPE_POLICY" \
               --solver-rev "$SOLVER_SHA" \
               --ray-rev "$RAY_SHA" \
               --build "$BUILD_DESC" \
@@ -432,6 +490,7 @@ jobs:
           MODES: ${{ steps.env.outputs.modes }}
           REPEATS: ${{ steps.env.outputs.repeats }}
           TIMEOUT_S: ${{ steps.env.outputs.timeout_s }}
+          SCOPE_POLICY: ${{ steps.env.outputs.scope_policy }}
           INCLUDE_ASM: ${{ steps.env.outputs.include_asm }}
           SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
           RAY_SHA: ${{ steps.env.outputs.ray_sha }}
@@ -462,6 +521,7 @@ jobs:
             profile-output \
             --overwrite \
             --workload-name "$WORKLOAD_LABEL" \
+            --scope-policy "$SCOPE_POLICY" \
             --solver-rev "$SOLVER_SHA" \
             --ray-rev "$RAY_SHA" \
             --build "$BUILD_DESC" \
@@ -497,6 +557,36 @@ jobs:
           path: profile-output/
           if-no-files-found: warn
 
+      - name: Pack archive bundle with SHA-256 (#116)
+        id: pack
+        if: always() && steps.env.outputs.solver_short != '' && steps.workload.outputs.workload_label != ''
+        env:
+          LABEL: ${{ steps.workload.outputs.workload_label }}
+          SOLVER_SHORT: ${{ steps.env.outputs.solver_short }}
+        run: |
+          # One reproducible tarball per run: raw repeats, summaries, report, environment log,
+          # input manifests and hashes, under a single top-level directory named like the file.
+          NAME="profile-${LABEL}-${SOLVER_SHORT}-run${GITHUB_RUN_ID}"
+          mkdir -p "profile-bundle/stage"
+          cp -R profile-output "profile-bundle/stage/${NAME}"
+          if [ -d workload-input ]; then
+            mkdir -p "profile-bundle/stage/${NAME}/inputs"
+            find workload-input -maxdepth 1 -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.txt' \) \
+              -exec cp {} "profile-bundle/stage/${NAME}/inputs/" \;
+          fi
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='@0' \
+            -C profile-bundle/stage -czf "profile-bundle/${NAME}.tar.gz" "${NAME}"
+          rm -rf profile-bundle/stage
+          (cd profile-bundle && sha256sum "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256" && sha256sum -c "${NAME}.tar.gz.sha256")
+          echo "bundle_name=${NAME}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.pack.outputs.bundle_name != ''
+        with:
+          name: ${{ steps.pack.outputs.bundle_name }}-bundle
+          path: profile-bundle/
+          if-no-files-found: error
+
       - name: Enforce verification and timing exit status
         env:
           CHECK_RC: ${{ steps.checks.outputs.exit_code || '0' }}
@@ -506,3 +596,83 @@ jobs:
             echo "::error::Profiling run completed with failures (check_exit_code=$CHECK_RC, bench_exit_code=$BENCH_RC). See uploaded artifacts and summary."
             exit 1
           fi
+
+  attach-release-bundle:
+    name: Attach profile bundle to release (#116)
+    needs: profile
+    # Only release runs, only after a successful profile (a failed baseline stays an artifact),
+    # and the only job in this workflow that can write to the repository.
+    if: >-
+      always() &&
+      needs.profile.result == 'success' &&
+      needs.profile.outputs.bundle_name != '' &&
+      (inputs.release_tag != '' || github.event_name == 'release')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.profile.outputs.bundle_name }}-bundle
+          path: bundle
+      # `gh release upload` sends each file separately, so a failed attempt can leave one of the
+      # pair attached. A rerun keeps an existing asset when it is byte-identical to this run's,
+      # uploads only what is missing, and refuses (never replaces) an asset that differs.
+      - name: Verify, rename and upload without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+          NAME: ${{ needs.profile.outputs.bundle_name }}
+          LABEL: ${{ needs.profile.outputs.workload_label }}
+        run: |
+          (cd bundle && sha256sum -c "${NAME}.tar.gz.sha256")
+          VERSION="${TAG#v}"
+          ASSET="profile-${LABEL}-${VERSION}.tar.gz"
+          mkdir -p upload
+          cp "bundle/${NAME}.tar.gz" "upload/${ASSET}"
+          (cd upload && sha256sum "${ASSET}" > "${ASSET}.sha256" && sha256sum -c "${ASSET}.sha256")
+          release_id="$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" --jq '.id')"
+          assets_json="$(gh api --paginate "repos/${GH_REPO}/releases/${release_id}/assets?per_page=100" | jq -s 'add // []')"
+          todo=()
+          for f in "${ASSET}" "${ASSET}.sha256"; do
+            matches="$(printf '%s' "$assets_json" | jq -r --arg name "$f" '[.[] | select(.name == $name)] | sort_by(.state != "starter") | .[] | "\(.id)\t\(.state)\t\(.size)"')"
+            if [ -z "$matches" ]; then
+              todo+=("upload/$f")
+              continue
+            fi
+            kept=0
+            while IFS=$'\t' read -r asset_id asset_state asset_size; do
+              [ -n "$asset_id" ] || continue
+              if [ "$asset_state" = "starter" ] && [ "$asset_size" = "0" ]; then
+                echo "Release $TAG has an empty 'starter' placeholder for $f (asset id $asset_id); deleting before re-upload."
+                gh api -X DELETE "repos/${GH_REPO}/releases/assets/${asset_id}"
+              elif [ "$asset_state" = "uploaded" ]; then
+                rm -rf attached && mkdir attached
+                gh release download "$TAG" --pattern "$f" --dir attached
+                if cmp -s "attached/$f" "upload/$f"; then
+                  echo "Release $TAG already has completed asset $f (id $asset_id), identical to this run's; keeping it."
+                  kept=1
+                else
+                  echo "::error::Release $TAG already has a different completed asset $f (id $asset_id); refusing to replace it."
+                  exit 1
+                fi
+              else
+                echo "::error::Release $TAG has asset $f (id $asset_id) in unexpected state '${asset_state}' (size ${asset_size}); refusing to replace it."
+                exit 1
+              fi
+            done <<< "$matches"
+            if [ "$kept" = "0" ]; then
+              todo+=("upload/$f")
+            fi
+          done
+          if [ "${#todo[@]}" -gt 0 ]; then
+            # No --clobber: gh also refuses to overwrite if an asset appeared meanwhile.
+            gh release upload "$TAG" "${todo[@]}"
+          fi
+          # Check the pair as attached: the tarball must match the attached checksum file.
+          rm -rf attached && mkdir attached
+          gh release download "$TAG" --pattern "${ASSET}" --pattern "${ASSET}.sha256" --dir attached
+          (cd attached && sha256sum -c "${ASSET}.sha256")
+          echo "Attached ${ASSET} (from ${NAME}) to ${TAG}:"
+          cat "attached/${ASSET}.sha256"

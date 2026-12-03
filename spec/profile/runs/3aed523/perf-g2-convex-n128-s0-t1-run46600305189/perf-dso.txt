@@ -1,0 +1,494 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 134K of event 'cpu/cycles/P'
+# Event count (approx.): 493201140066
+#
+# Overhead  Shared Object       
+# ........  ....................
+#
+    48.06%  libflint.so.18.0.1  
+            |          
+            |--7.20%--_arf_set_round_mpn
+            |          |          
+            |          |--3.28%--_arf_add_mpn
+            |          |          |          
+            |          |          |--1.03%--arf_sub
+            |          |          |          |          
+            |          |          |           --0.57%--_acb_poly_refine_roots_durand_kerner
+            |          |          |                     _acb_poly_find_roots
+            |          |          |                     0x7f5dd84dfb3f
+            |          |          |                     qqbar_roots_fmpz_poly
+            |          |          |                     qqbar_roots_fmpz_poly
+            |          |          |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |                     |          
+            |          |          |                      --0.57%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |          |          |                                |          
+            |          |          |                                 --0.57%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |          |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |          |                                           choi::TypeF::generate()
+            |          |          |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |          |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |          |                                           main
+            |          |          |                                           0x7f5dd762a1ca
+            |          |          |                                           __libc_start_main
+            |          |          |                                           _start
+            |          |          |          
+            |          |          |--0.98%--arf_add
+            |          |          |          
+            |          |           --0.94%--arf_complex_mul
+            |          |          
+            |          |--1.10%--arf_mul_rnd_down
+            |          |          |          
+            |          |           --0.63%--arf_complex_mul_fallback
+            |          |          
+            |          |--0.85%--arf_div
+            |          |          |          
+            |          |           --0.62%--_acb_poly_refine_roots_durand_kerner
+            |          |                     _acb_poly_find_roots
+            |          |                     0x7f5dd84dfb3f
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |                     |          
+            |          |                      --0.61%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |          |                                |          
+            |          |                                 --0.61%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |                                           choi::TypeF::generate()
+            |          |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |                                           main
+            |          |                                           0x7f5dd762a1ca
+            |          |                                           __libc_start_main
+            |          |                                           _start
+            |          |          
+            |          |--0.74%--arf_set_round
+            |          |          
+            |           --0.63%--arf_mul_rnd_any
+            |          
+            |--6.48%--_arf_add_mpn
+            |          |          
+            |          |--2.19%--arf_add
+            |          |          |          
+            |          |          |--0.87%--_acb_poly_evaluate_mid
+            |          |          |          _acb_poly_refine_roots_durand_kerner
+            |          |          |          _acb_poly_find_roots
+            |          |          |          0x7f5dd84dfb3f
+            |          |          |          qqbar_roots_fmpz_poly
+            |          |          |          qqbar_roots_fmpz_poly
+            |          |          |          choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |          |          
+            |          |          |           --0.87%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |          |          |                     |          
+            |          |          |                      --0.86%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |          |                                choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |          |                                choi::TypeF::generate()
+            |          |          |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |          |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |          |                                main
+            |          |          |                                0x7f5dd762a1ca
+            |          |          |                                __libc_start_main
+            |          |          |                                _start
+            |          |          |          
+            |          |           --0.53%--arf_sum
+            |          |          
+            |          |--2.02%--arf_sub
+            |          |          |          
+            |          |           --1.46%--_acb_poly_refine_roots_durand_kerner
+            |          |                     _acb_poly_find_roots
+            |          |                     0x7f5dd84dfb3f
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |                     |          
+            |          |                      --1.46%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |          |                                |          
+            |          |                                 --1.44%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |                                           choi::TypeF::generate()
+            |          |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |                                           main
+            |          |                                           0x7f5dd762a1ca
+            |          |                                           __libc_start_main
+            |          |                                           _start
+            |          |          
+            |           --1.61%--arf_complex_mul
+            |                     |          
+            |                     |--0.82%--_acb_poly_evaluate_mid
+            |                     |          _acb_poly_refine_roots_durand_kerner
+            |                     |          _acb_poly_find_roots
+            |                     |          0x7f5dd84dfb3f
+            |                     |          qqbar_roots_fmpz_poly
+            |                     |          qqbar_roots_fmpz_poly
+            |                     |          choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          |          
+            |                     |           --0.82%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |                     |                     |          
+            |                     |                      --0.81%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                     |                                choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                     |                                choi::TypeF::generate()
+            |                     |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                     |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                     |                                main
+            |                     |                                0x7f5dd762a1ca
+            |                     |                                __libc_start_main
+            |                     |                                _start
+            |                     |          
+            |                      --0.52%--_acb_poly_refine_roots_durand_kerner
+            |                                _acb_poly_find_roots
+            |                                0x7f5dd84dfb3f
+            |                                qqbar_roots_fmpz_poly
+            |                                qqbar_roots_fmpz_poly
+            |                                choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                                |          
+            |                                 --0.52%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |                                           |          
+            |                                            --0.51%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                                                      choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                                                      choi::TypeF::generate()
+            |                                                      choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                                      choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                                      main
+            |                                                      0x7f5dd762a1ca
+            |                                                      __libc_start_main
+            |                                                      _start
+            |          
+            |--2.53%--arf_mul_rnd_down
+            |          |          
+            |          |--1.47%--arf_complex_mul_fallback
+            |          |          |          
+            |          |          |--0.77%--_acb_poly_refine_roots_durand_kerner
+            |          |          |          _acb_poly_find_roots
+            |          |          |          0x7f5dd84dfb3f
+            |          |          |          qqbar_roots_fmpz_poly
+            |          |          |          qqbar_roots_fmpz_poly
+            |          |          |          choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |          |          
+            |          |          |           --0.76%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |          |          |                     |          
+            |          |          |                      --0.76%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |          |                                choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |          |                                choi::TypeF::generate()
+            |          |          |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |          |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |          |                                main
+            |          |          |                                0x7f5dd762a1ca
+            |          |          |                                __libc_start_main
+            |          |          |                                _start
+            |          |          |          
+            |          |           --0.69%--_acb_poly_evaluate_mid
+            |          |                     _acb_poly_refine_roots_durand_kerner
+            |          |                     _acb_poly_find_roots
+            |          |                     0x7f5dd84dfb3f
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     qqbar_roots_fmpz_poly
+            |          |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |                     |          
+            |          |                      --0.68%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |          |                                |          
+            |          |                                 --0.68%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |                                           choi::TypeF::generate()
+            |          |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |                                           main
+            |          |                                           0x7f5dd762a1ca
+            |          |                                           __libc_start_main
+            |          |                                           _start
+            |          |          
+            |           --0.51%--arb_mul_arf
+            |          
+            |--2.11%--arf_complex_mul
+            |          |          
+            |          |--1.06%--_acb_poly_evaluate_mid
+            |          |          _acb_poly_refine_roots_durand_kerner
+            |          |          _acb_poly_find_roots
+            |          |          0x7f5dd84dfb3f
+            |          |          qqbar_roots_fmpz_poly
+            |          |          qqbar_roots_fmpz_poly
+            |          |          choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |          |          |          
+            |          |           --1.06%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |          |                     |          
+            |          |                      --1.05%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |          |                                choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |          |                                choi::TypeF::generate()
+            |          |                                choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |          |                                choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |          |                                main
+            |          |                                0x7f5dd762a1ca
+            |          |                                __libc_start_main
+            |          |                                _start
+            |          |          
+            |           --0.79%--_acb_poly_refine_roots_durand_kerner
+            |                     _acb_poly_find_roots
+            |                     0x7f5dd84dfb3f
+            |                     qqbar_roots_fmpz_poly
+            |                     qqbar_roots_fmpz_poly
+            |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          
+            |                      --0.79%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |                                |          
+            |                                 --0.78%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                                           choi::TypeF::generate()
+            |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                           main
+            |                                           0x7f5dd762a1ca
+            |                                           __libc_start_main
+            |                                           _start
+            |          
+            |--1.69%--_fmpz_clear_mpz
+            |          |          
+            |           --1.06%--fmpz_poly_clear
+            |                     |          
+            |                      --0.80%--qqbar_clear
+            |          
+            |--1.56%--n_gcdinv
+            |          |          
+            |           --0.92%--_nmod_poly_xgcd_euclidean
+            |                     _nmod_poly_xgcd
+            |                     _fmpz_poly_xgcd_modular
+            |                     _fmpq_poly_xgcd
+            |                     fmpq_poly_xgcd
+            |                     choi::operator/(choi::FieldValue const&, choi::FieldValue const&)
+            |                     |          
+            |                      --0.92%--choi::value_at(choi::Frac const&, choi::RealRoot const&)
+            |                                |          
+            |                                 --0.73%--choi::TypeF::evaluate(choi::FDS const&, choi::SweepStats*, choi::RealRoot const*, std::array<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, 4ul> const*, std::optional<bool>) const
+            |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                           main
+            |                                           0x7f5dd762a1ca
+            |                                           __libc_start_main
+            |                                           _start
+            |          
+            |--1.55%--_arf_set_round_uiui
+            |          |          
+            |           --1.44%--_arf_add_mpn
+            |                     |          
+            |                      --0.53%--arf_sub
+            |          
+            |--1.17%--arf_add
+            |          
+            |--1.11%--arf_sub
+            |          |          
+            |           --0.75%--_acb_poly_refine_roots_durand_kerner
+            |                     _acb_poly_find_roots
+            |                     0x7f5dd84dfb3f
+            |                     qqbar_roots_fmpz_poly
+            |                     qqbar_roots_fmpz_poly
+            |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          
+            |                      --0.75%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |                                |          
+            |                                 --0.74%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                                           choi::TypeF::generate()
+            |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                           main
+            |                                           0x7f5dd762a1ca
+            |                                           __libc_start_main
+            |                                           _start
+            |          
+            |--0.91%--arf_div
+            |          |          
+            |           --0.65%--_acb_poly_refine_roots_durand_kerner
+            |                     _acb_poly_find_roots
+            |                     0x7f5dd84dfb3f
+            |                     qqbar_roots_fmpz_poly
+            |                     qqbar_roots_fmpz_poly
+            |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          
+            |                      --0.65%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |                                |          
+            |                                 --0.65%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                                           choi::TypeF::generate()
+            |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                           main
+            |                                           0x7f5dd762a1ca
+            |                                           __libc_start_main
+            |                                           _start
+            |          
+            |--0.85%--arb_mul_arf
+            |          
+            |--0.82%--_acb_poly_refine_roots_durand_kerner
+            |          |          
+            |           --0.81%--_acb_poly_find_roots
+            |                     0x7f5dd84dfb3f
+            |                     qqbar_roots_fmpz_poly
+            |                     qqbar_roots_fmpz_poly
+            |                     choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          
+            |                      --0.81%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |                                |          
+            |                                 --0.80%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                                           choi::TypeF::generate()
+            |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                           main
+            |                                           0x7f5dd762a1ca
+            |                                           __libc_start_main
+            |                                           _start
+            |          
+            |--0.80%--arb_set
+            |          
+             --0.64%--acb_mul
+
+    31.11%  libgmp.so.10.5.0    
+            |          
+            |--4.80%--__gmpz_cmp
+            |          |          
+            |           --4.71%--choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+            |                     |          
+            |                      --4.69%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+            |                                |          
+            |                                 --4.52%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+            |                                           choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+            |                                           choi::TypeF::generate()
+            |                                           choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+            |                                           choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+            |                                           main
+            |                                           0x7f5dd762a1ca
+            |                                           __libc_start_main
+            |                                           _start
+            |          
+            |--2.93%--__gmpn_hgcd2
+            |          |          
+            |           --2.92%--__gmpn_gcd
+            |                     __gmpz_gcd
+            |                     |          
+            |                     |--1.60%--fmpz_gcd3
+            |                     |          |          
+            |                     |           --1.38%--_fmpz_vec_content_chained
+            |                     |                     |          
+            |                     |                      --0.82%--_fmpq_poly_scalar_div_fmpz
+            |                     |                                |          
+            |                     |                                 --0.80%--_fmpq_poly_rem
+            |                     |                                           fmpq_poly_rem
+            |                     |                                           fmpq_poly_rem
+            |                     |                                           |          
+            |                     |                                            --0.68%--choi::FieldValue::polynomial(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, choi::RealRoot const&)
+            |                     |          
+            |                      --1.19%--fmpz_gcd
+            |          
+            |--1.66%--__gmpn_mul_basecase
+            |          
+            |--1.45%--__gmpn_copyi
+            |          |          
+            |           --0.51%--fmpz_poly_set
+            |          
+            |--1.14%--__gmpz_gcd
+            |          
+            |--1.13%--__gmpn_invert_limb
+            |          
+            |--1.09%--__gmpn_gcd_11
+            |          |          
+            |           --1.05%--__gmpz_gcd
+            |                     |          
+            |                      --0.76%--fmpz_gcd
+            |                                |          
+            |                                 --0.68%--_fmpz_poly_content
+            |          
+            |--1.05%--__gmpn_mul_1
+            |          
+            |--1.01%--__gmpn_divrem_1
+            |          
+            |--0.76%--__gmpn_gcd_22
+            |          __gmpz_gcd
+            |          |          
+            |           --0.66%--fmpz_gcd
+            |                     |          
+            |                      --0.62%--_fmpz_poly_content
+            |          
+            |--0.76%--__gmpz_mul
+            |          
+            |--0.75%--__gmpn_mod_1_1p
+            |          
+            |--0.71%--__gmpn_sub_n
+            |          
+            |--0.70%--__gmpn_lshift
+            |          
+            |--0.69%--__gmpz_set
+            |          
+            |--0.63%--__gmpn_rshift
+            |          
+            |--0.61%--__gmpn_gcd
+            |          |          
+            |           --0.57%--__gmpz_gcd
+            |          
+             --0.52%--__gmpn_divexact_1
+
+    15.04%  libc.so.6           
+            |          
+            |--2.49%--malloc
+            |          |          
+            |          |--1.25%--__gmp_default_allocate
+            |          |          |          
+            |          |           --0.77%--__gmpz_init_set
+            |          |          
+            |           --0.81%--flint_malloc
+            |                     |          
+            |                      --0.52%--_arf_promote
+            |          
+            |--1.57%--cfree
+            |          
+            |--0.98%--0x7f5dd76a9bc3
+            |          |          
+            |           --0.83%--0x7f5dd76ac295
+            |                     |          
+            |                      --0.58%--malloc
+            |          
+            |--0.83%--0x7f5dd76a9d21
+            |          |          
+            |           --0.64%--0x7f5dd76abb50
+            |                     |          
+            |                      --0.63%--malloc
+            |                                |          
+            |                                 --0.50%--operator new(unsigned long)
+            |          
+            |--0.69%--0x7f5dd76a9ba9
+            |          |          
+            |           --0.68%--0x7f5dd76ac295
+            |          
+             --0.60%--0x7f5dd76ab8c0
+
+     3.88%  choi_benchmark      
+            |          
+             --1.60%--choi::RealRoot::real_roots(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&)
+                       |          
+                        --1.60%--choi::roots_in_quadrant(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]>, std::allocator<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > > const&, int, bool*) [clone .constprop.0]
+                                  |          
+                                   --1.54%--choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const::{lambda(int, int)#1}::operator()(int, int) const
+                                             choi::TypeF::generate()::{lambda(int, choi::TypeF::Pieces const&)#1}::operator()(int, choi::TypeF::Pieces const&) const
+                                             choi::TypeF::generate()
+                                             choi::TypeF::run(choi::SweepStats*, choi::RealRoot const*, int)
+                                             choi::largest_all(prs::SimplePolygon const&, choi::LargestStats*, int)
+                                             main
+                                             0x7f5dd762a1ca
+                                             __libc_start_main
+                                             _start
+
+     0.61%  [kernel.kallsyms]   
+     0.61%  ld-linux-x86-64.so.2
+            |          
+             --0.61%--__tls_get_addr
+
+     0.37%  libmpfr.so.6.2.1    
+     0.30%  libstdc++.so.6.0.33 
+     0.01%  libm.so.6           
+     0.00%  [kvm]               
+
+
+#
+# (Cannot load tips.txt file, please install perf!)
+#

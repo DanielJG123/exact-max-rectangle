@@ -2,9 +2,8 @@
 
 This corpus supports [exact-max-rectangle issue #86](https://github.com/DanielJG123/exact-max-rectangle/issues/86):
 a standalone, reproducible public workload for the exact maximum-area rectangle solver,
-independent of the ProjectMIR dissertation corpus of issue #11 (which stays in
-`tests/corpus/realistic_manifest.json` on the `corpus-issue-11` branch and is reported
-separately). Everything here is assembled and verified from this repository alone.
+independent of the ProjectMIR dissertation corpus of issue #11 (published in
+[`realistic/`](realistic/README.md) by #132 and reported separately). Everything here is assembled and verified from this repository alone.
 
 ## Coverage
 

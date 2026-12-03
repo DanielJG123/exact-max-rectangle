@@ -26,9 +26,11 @@ rejection diagnostics. Results are flushed to `results-<tier>.csv` after every c
 malformed rows or late failures never discard earlier outcomes.
 """
 import argparse
+import concurrent.futures
 import csv
 import json
 import math
+import os
 import random
 import subprocess
 import sys
@@ -875,19 +877,50 @@ RESULT_FIELDS = [
     "oracle_ok", "containment_status", "seconds_full", "seconds_pruned", "note",
 ]
 
+SCOPE_POLICIES = ("current", "general-position")
+
+
+def apply_scope_policy(case, scope_policy="current"):
+    """Return case adjusted for scope_policy ('current' or pre-#98 'general-position')."""
+    if scope_policy not in SCOPE_POLICIES:
+        raise ValueError(f"unknown scope policy {scope_policy!r} (expected one of {SCOPE_POLICIES})")
+    if scope_policy == "general-position" and case.get("scope") == "accepted":
+        props = case.get("properties") or {}
+        if int(props.get("collinear_triples", 0) or 0) > 0:
+            updated = dict(case)
+            updated["scope"] = "rejected"
+            updated["expected_error"] = "collinear"
+            return updated
+    return case
+
 
 def cmd_check(args):
     manifest_path = Path(args.output) / "general_manifest.json"
     with open(manifest_path) as mf:
         manifest = json.load(mf)
-    cases = [c for c in manifest["cases"] if c["tier"] == args.tier or args.tier == "all"]
+    scope_policy = getattr(args, "scope_policy", "current")
+    cases = [
+        apply_scope_policy(c, scope_policy)
+        for c in manifest["cases"]
+        if c["tier"] == args.tier or args.tier == "all"
+    ]
     if not cases:
         print(f"error: no cases matching tier {args.tier!r} in {manifest_path}", file=sys.stderr)
+        return 1
+    jobs = args.jobs
+    if jobs == 0:
+        jobs = os.cpu_count() or 1
+    if jobs < 1:
+        print(f"error: --jobs must be >= 0 (got {jobs})", file=sys.stderr)
         return 1
     case_dir = Path(args.output) / "cases"
     case_dir.mkdir(exist_ok=True)
     results_path = Path(args.results) if args.results else Path(args.output) / f"results-{args.tier}.csv"
     results_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def run_one(case):
+        out, run_err = run_check_case(args.binary, case_dir, case, args.timeout)
+        return case, evaluate_case_output(case, out, run_err)
 
     total = 0
     unexpected = 0
@@ -895,9 +928,9 @@ def cmd_check(args):
         writer = csv.DictWriter(f, fieldnames=RESULT_FIELDS)
         writer.writeheader()
         f.flush()
-        for case in cases:
-            out, run_err = run_check_case(args.binary, case_dir, case, args.timeout)
-            rec = evaluate_case_output(case, out, run_err)
+
+        def record(case, rec):
+            nonlocal total, unexpected
             writer.writerow(rec)
             f.flush()
             total += 1
@@ -909,6 +942,23 @@ def cmd_check(args):
                 print(f"{rec['id']}: {rec['outcome']} (optima {rec['opt_count']}, area {rec['full_area']}, "
                       f"type {rec['note']}, exact_agree {rec['exact_agree']}, exact_valid {rec['exact_valid']}, "
                       f"area_ok {rec['area_ok']}, oracle {rec['oracle_ok']}, containment {rec['containment_status']})")
+
+        if jobs == 1 or len(cases) <= 1:
+            for case in cases:
+                record(*run_one(case))
+        else:
+            # Run cases concurrently while flushing rows in deterministic manifest order
+            # as soon as each contiguous prefix completes.
+            ready = {}
+            next_idx = 0
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(cases))) as pool:
+                futures = {pool.submit(run_one, case): idx for idx, case in enumerate(cases)}
+                for fut in concurrent.futures.as_completed(futures):
+                    idx = futures[fut]
+                    ready[idx] = fut.result()
+                    while next_idx in ready:
+                        record(*ready.pop(next_idx))
+                        next_idx += 1
     print(f"{total} cases, {unexpected} unexpected -> {results_path}")
     return 1 if unexpected else 0
 
@@ -923,7 +973,18 @@ def main(argv=None):
     check.add_argument("binary", help="path to the built choi_benchmark")
     check.add_argument("output", help="directory written by the rings command")
     check.add_argument("--tier", choices=["smoke", "stress", "all"], default="smoke")
+    check.add_argument("--scope-policy", choices=SCOPE_POLICIES, default="current",
+                       help="inputs the solver is expected to accept: 'current' (post-#98) or 'general-position' (pre-#98)")
     check.add_argument("--timeout", type=float, default=120.0)
+    check.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        help=(
+            "concurrent check worker processes (default: 1; 0: CPU count); "
+            "concurrent workers share CPUs, so allow extra --timeout headroom on the stress tier"
+        ),
+    )
     check.add_argument("--results", help="override output CSV path (default: <output>/results-<tier>.csv)")
     args = p.parse_args(argv)
     if args.cmd == "rings":

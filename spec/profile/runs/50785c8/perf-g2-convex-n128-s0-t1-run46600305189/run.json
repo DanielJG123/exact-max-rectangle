@@ -1,0 +1,18 @@
+{
+  "workload_name": "perf-g2-convex-n128-s0-t1",
+  "kind": "perf-hotspots",
+  "case": "g2-convex-n128-s0",
+  "threads": 1,
+  "solver_rev": "50785c8a2d8bc31be837b6b57bb688ecbe6e48d0",
+  "build": "Release -O3 -fno-omit-frame-pointer, g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, libflint-dev=3.0.1-3.1build1 libgmp-dev=2:6.3.0+dfsg-2ubuntu6.1 libmpfr-dev=4.2.1-1build1.1 , ubuntu24 20261122.23.1, 4 vCPU",
+  "binary_sha256": "b9da0b3abc4b823d3037f4df9f118c478832ab42e883c6d241d9a58d963768de",
+  "case_sha256": "60d37dc025558e5ceae61664e474e0ff53f7f2079a8e8b7408285e8d3f520e98",
+  "input": "general_manifest.json",
+  "input_sha256": "11108cfdaf3de5f3f5228a9e8a6fac244d979645d126f302305a536d51c2dbfe",
+  "perf_version": "perf version 7.0.14",
+  "freq_hz": 999,
+  "call_graph": "fp",
+  "wall_s_under_perf": 63.729,
+  "machine": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+  "record_command": "perf record -F 999 --call-graph fp -o <out>/perf.data -- <build>/choi_benchmark <out>/case.txt 1 1"
+}
