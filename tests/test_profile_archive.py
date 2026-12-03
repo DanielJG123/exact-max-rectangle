@@ -277,6 +277,72 @@ class ArchiveTests(unittest.TestCase):
         (d / "report.md").write_text("Run 99999999999 report\n", encoding="utf-8")
         self.assertEqual(pa.cited_runs(self.repo), {})
 
+    def test_check_validates_linked_bundle_paths_and_targets(self):
+        d1 = make_run_dir(self.repo / "spec/profile/runs/3aed523/general-smoke-run46304636234")
+        (self.repo / "spec/09.md").write_text(
+            "Hosted run `46304636234` archived at `spec/profile/runs/3aed523/general-smoke-run46304636234/`.\n"
+            "Template `spec/profile/runs/<solver-short>/<workload>-run<id>/` is ignored.\n",
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 0)
+        self.assertIn("1 linked bundle(s), 1 complete, 0 broken", out.getvalue())
+
+        # A link to a missing file inside an otherwise complete bundle fails.
+        (self.repo / "spec/profile/notes.md").write_text(
+            "See [missing](runs/3aed523/general-smoke-run46304636234/no-such-file.md).\n",
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        self.assertIn("no-such-file.md", out.getvalue())
+
+        # An incomplete sibling directory for the same cited run ID also fails, even when d1 is complete.
+        (self.repo / "spec/profile/notes.md").unlink()
+        d2 = self.repo / "spec/profile/runs/50785c8/general-smoke-run46304636234"
+        d2.mkdir(parents=True)
+        (d2 / "run.json").write_text("{}", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        self.assertIn("50785c8/general-smoke-run46304636234", out.getvalue())
+        self.assertTrue(d1.is_dir())
+
+    def test_check_strips_fragments_and_validates_markdown_reference_links(self):
+        bundle = make_run_dir(self.repo / "spec/profile/runs/3aed523/local")
+        (bundle / "hotspots.md").write_text("# Timings\n", encoding="utf-8")
+        # Inline link containing ../spec/profile/runs/...#timings must strip the fragment on both passes.
+        example = self.repo / "spec/example.md"
+        example.write_text(
+            "See [Timings](../spec/profile/runs/3aed523/local/hotspots.md#timings) "
+            "and [Summary][ok-ref] and [ok-short] and [ok-collapsed][].\n"
+            "\n"
+            "[ok-ref]: profile/runs/3aed523/local/report.md#section\n"
+            "[ok-short]: profile/runs/3aed523/local/hotspots.md?raw=1#timings\n"
+            "[ok-collapsed]: profile/runs/3aed523/local/\n"
+            "[unused-ref]: profile/runs/3aed523/local/unused-missing.md\n",
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 0)
+        self.assertIn("3 linked bundle(s), 3 complete, 0 broken", out.getvalue())
+
+        # A used reference link pointing to a missing file must fail.
+        example.write_text(
+            "See [Missing output][profile].\n"
+            "\n"
+            "[profile]: profile/runs/3aed523/local/missing.md\n",
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        self.assertIn("spec/profile/runs/3aed523/local/missing.md", out.getvalue())
+        self.assertIn("1 linked bundle(s), 0 complete, 1 broken", out.getvalue())
+
 
 class ReleaseNotesTests(unittest.TestCase):
     def test_profile_bundle_links_use_the_release_tag(self):
