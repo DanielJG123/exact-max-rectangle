@@ -79,6 +79,11 @@ class TestRealisticCorpus(unittest.TestCase):
         self.assertIn("- realistic\n", workflow)
         self.assertIn("realistic_corpus.py --committed", workflow)
 
+    def test_ci_required_check_gates_on_realistic_smoke(self) -> None:
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("needs: [test, realistic-smoke]", ci)
+        self.assertIn("REALISTIC_RESULT: ${{ needs.realistic-smoke.result }}", ci)
+
 
 if __name__ == "__main__":
     unittest.main()

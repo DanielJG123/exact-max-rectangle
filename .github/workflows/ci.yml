@@ -71,16 +71,21 @@ jobs:
   full-ctest-suite:
     # Keep the required PR check distinct from push and manual checks.
     name: ${{ github.event_name == 'pull_request' && 'Full CTest suite' || 'CTest suite result' }}
-    needs: test
+    needs: [test, realistic-smoke]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require a successful test matrix
+      - name: Require successful test matrix and realistic smoke check
         env:
           TEST_RESULT: ${{ needs.test.result }}
+          REALISTIC_RESULT: ${{ needs.realistic-smoke.result }}
         run: |
           if [ "$TEST_RESULT" != success ]; then
             echo "::error::The test matrix finished with result $TEST_RESULT"
+            exit 1
+          fi
+          if [ "$REALISTIC_RESULT" != success ]; then
+            echo "::error::The realistic-smoke check finished with result $REALISTIC_RESULT"
             exit 1
           fi
 
