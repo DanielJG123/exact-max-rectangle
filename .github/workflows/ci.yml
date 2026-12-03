@@ -7,6 +7,21 @@ on:
   workflow_dispatch:
 
 jobs:
+  profile-archive:
+    # Issue #116: every GitHub Actions run cited in spec/ must have a committed bundle under
+    # spec/profile/runs/ (artifacts expire after 90 days). Seconds, no build needed.
+    name: Cited profiling runs are archived
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check cited runs and test the archive tool
+        run: |
+          python3 tools/profile_archive.py check
+          python3 tests/test_profile_archive.py
+
   test:
     strategy:
       fail-fast: false
