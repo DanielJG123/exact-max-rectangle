@@ -306,6 +306,30 @@ class ManifestAndCheckTest(unittest.TestCase):
         self.assertEqual(rec["outcome"], "mismatch")
         self.assertIn("missing expected_error", rec["note"])
 
+    def test_check_scope_policy_applies_historical_general_position_to_collinear_fixture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outdir = Path(tmp)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(gc.main(["rings", "--tier", "smoke", "--output", str(outdir)]), 0)
+            manifest = json.loads((outdir / "general_manifest.json").read_text())
+            collinear = next(c for c in manifest["cases"] if c["id"] == "g1-collinear")
+            self.assertEqual(collinear["scope"], "accepted")
+            self.assertGreater(collinear["properties"]["collinear_triples"], 0)
+
+            gp_case = gc.apply_scope_policy(collinear, "general-position")
+            self.assertEqual(gp_case["scope"], "rejected")
+            self.assertEqual(gp_case["expected_error"], "collinear")
+            err_csv = CHECK_HEADER + "\ng1-collinear,8,,error" + "," * 28 + "GeneralPositionError: vertices 0 2 4 are collinear\n"
+            self.assertEqual(gc.evaluate_case_output(gp_case, err_csv, "")["outcome"], "ok")
+            # Under current policy the same error is still a failure.
+            cur_case = gc.apply_scope_policy(collinear, "current")
+            self.assertEqual(cur_case["scope"], "accepted")
+            self.assertEqual(gc.evaluate_case_output(cur_case, err_csv, "")["outcome"], "error")
+            # Under general-position, an unexpected solve of g1-collinear fails as mismatch.
+            rect_corners = [(0, 0), (6, 0), (6, 2), (0, 2)]
+            ok_csv = CHECK_HEADER + "\n" + make_check_row("g1-collinear", 0, 1, True, "ok", True, 12.0, rect_corners, "D") + "\n"
+            self.assertEqual(gc.evaluate_case_output(gp_case, ok_csv, "")["outcome"], "mismatch")
+
 
 if __name__ == "__main__":
     unittest.main()

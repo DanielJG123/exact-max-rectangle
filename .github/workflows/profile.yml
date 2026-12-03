@@ -433,6 +433,7 @@ jobs:
               build-solver/choi_benchmark \
               "$CHECK_DIR" \
               --tier "$CHECK_TIER" \
+              --scope-policy "$SCOPE_POLICY" \
               --timeout "$TIMEOUT_S" \
               --results "$CHECK_CSV"
             RC=$?

@@ -1575,6 +1575,9 @@ O(1) per event. Matching it needs edge-keyed anchors in the family engine for E.
 
 ## 3.27 Collinear vertices: checked and rejected (issue #3, 2026-11-28)
 
+> **Superseded by 3.39** (PR #98): the public entry points now accept non-consecutive
+> collinear vertices. This section records the v1 rule and why it was introduced.
+
 The paper assumes general position, and so does this library (spec/01 D1). The README said
 polygons with three collinear vertices are rejected, but only three consecutive ones were:
 pedestrian-ray-shooting refuses a vertex collinear with its neighbours when the polygon is
