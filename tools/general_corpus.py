@@ -875,12 +875,33 @@ RESULT_FIELDS = [
     "oracle_ok", "containment_status", "seconds_full", "seconds_pruned", "note",
 ]
 
+SCOPE_POLICIES = ("current", "general-position")
+
+
+def apply_scope_policy(case, scope_policy="current"):
+    """Return case adjusted for scope_policy ('current' or pre-#98 'general-position')."""
+    if scope_policy not in SCOPE_POLICIES:
+        raise ValueError(f"unknown scope policy {scope_policy!r} (expected one of {SCOPE_POLICIES})")
+    if scope_policy == "general-position" and case.get("scope") == "accepted":
+        props = case.get("properties") or {}
+        if int(props.get("collinear_triples", 0) or 0) > 0:
+            updated = dict(case)
+            updated["scope"] = "rejected"
+            updated["expected_error"] = "collinear"
+            return updated
+    return case
+
 
 def cmd_check(args):
     manifest_path = Path(args.output) / "general_manifest.json"
     with open(manifest_path) as mf:
         manifest = json.load(mf)
-    cases = [c for c in manifest["cases"] if c["tier"] == args.tier or args.tier == "all"]
+    scope_policy = getattr(args, "scope_policy", "current")
+    cases = [
+        apply_scope_policy(c, scope_policy)
+        for c in manifest["cases"]
+        if c["tier"] == args.tier or args.tier == "all"
+    ]
     if not cases:
         print(f"error: no cases matching tier {args.tier!r} in {manifest_path}", file=sys.stderr)
         return 1
@@ -923,6 +944,8 @@ def main(argv=None):
     check.add_argument("binary", help="path to the built choi_benchmark")
     check.add_argument("output", help="directory written by the rings command")
     check.add_argument("--tier", choices=["smoke", "stress", "all"], default="smoke")
+    check.add_argument("--scope-policy", choices=SCOPE_POLICIES, default="current",
+                       help="inputs the solver is expected to accept: 'current' (post-#98) or 'general-position' (pre-#98)")
     check.add_argument("--timeout", type=float, default=120.0)
     check.add_argument("--results", help="override output CSV path (default: <output>/results-<tier>.csv)")
     args = p.parse_args(argv)

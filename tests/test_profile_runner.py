@@ -448,6 +448,32 @@ class TestProfileRunner(unittest.TestCase):
                     self.assertEqual(crows[0]["status"], "mismatch")
                     self.assertIn("unexpected acceptance", crows[0]["diagnostic"])
 
+    def test_generated_general_smoke_manifest_respects_both_scope_policies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus_dir = root / "general-smoke"
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "general_corpus.py"), "rings",
+                 "--tier", "smoke", "--output", str(corpus_dir)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(proc.returncode, 0)
+            manifest = corpus_dir / "general_manifest.json"
+            cur_cases, _, cur_meta = pr.load_cases(manifest, tier="smoke", scope_policy="current")
+            gp_cases, _, gp_meta = pr.load_cases(manifest, tier="smoke", scope_policy="general-position")
+
+            cur_by_id = {c["id"]: c for c in cur_cases}
+            gp_by_id = {c["id"]: c for c in gp_cases}
+            self.assertIn("g1-collinear", cur_by_id)
+            self.assertGreater(cur_by_id["g1-collinear"]["properties"]["collinear_triples"], 0)
+            self.assertTrue(cur_by_id["g1-collinear"]["properties"]["in_scope"])
+            # Under current policy g1-collinear is in scope; under historical general-position it is out of scope.
+            self.assertTrue(cur_by_id["g1-collinear"]["in_scope"])
+            self.assertFalse(gp_by_id["g1-collinear"]["in_scope"])
+            self.assertEqual(gp_meta["in_scope_cases"], cur_meta["in_scope_cases"] - 1)
+            self.assertFalse(pr.is_expected_rejection(cur_by_id["g1-collinear"], "GeneralPositionError: vertices are collinear"))
+            self.assertTrue(pr.is_expected_rejection(gp_by_id["g1-collinear"], "GeneralPositionError: vertices are collinear"))
+
     def test_projectmir_reference_match_and_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -930,7 +956,7 @@ class TestProfileRunner(unittest.TestCase):
         self.assertIn("scope_policy:", wf)
         self.assertIn("SCOPE_POLICY: ${{ inputs.scope_policy || 'current' }}", wf)
         self.assertIn("- general-position", wf)
-        self.assertGreaterEqual(wf.count('--scope-policy "$SCOPE_POLICY"'), 2)
+        self.assertGreaterEqual(wf.count('--scope-policy "$SCOPE_POLICY"'), 3)
         self.assertIn("workflow_dispatch:", wf)
         self.assertIn("workflow_call:", wf)
         self.assertIn("release:", wf)

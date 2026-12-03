@@ -105,7 +105,9 @@ def expected_in_scope(case: dict[str, Any], policy: str) -> bool:
     if int(props.get("straight_vertices", 0) or 0) > 0:
         return False
     if policy == "general-position":
-        return bool(props.get("in_scope_expected", props.get("in_scope", props.get("collinear_triples", 0) == 0)))
+        if int(props.get("collinear_triples", 0) or 0) > 0:
+            return False
+        return bool(props.get("in_scope_expected", props.get("in_scope", True)))
     return True
 
 
