@@ -251,8 +251,13 @@ following SHA-256 provenance digests:
   - Of the 38 ProjectMIR reference entries, 4 were collinear scope rejections (at `ac5aab2`,
     prior to issue #83). Of the **34 in-scope reference cases**, **33 matched ProjectMIR's
     recorded area to relative error `≤ 1e-12`**, and 1 (`S8-valtr16-000`, type `F`) differed
-    by `8.93e-6` relative (`43.647953` exact vs `43.648343` in ProjectMIR's floating-point
-    solver, which slightly overshot the exact boundary).
+    by `8.93e-6` relative (`43.647953` here vs `43.648343` in ProjectMIR).
+  - **Correction (issue #127):** that difference was a miss by this solver, not an overshoot by
+    ProjectMIR. A strictly interior rectangle of area above `43.6483427` exists, so
+    `43.647953` was not the maximum. Type F built its F1 rectangles only with the middle
+    corner at the midpoint or at an end of e1. It missed the rectangles whose bottom-left
+    (top-right) corner is pinned at a vertex of el (e2) over a range of orientations (spec/06,
+    reading F12). With F12, both modes return `43.648342843845228` on this case.
 - **Observed practical size & scope limits (at `v0.1.0`):**
   - **Input scope:** at `v0.1.0`, any collinear vertex triple raises `GeneralPositionError`
     (6/55 core cases rejected; addressed by issue #83).

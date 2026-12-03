@@ -87,6 +87,8 @@ inline Poly side_poly(const prs::SimplePolygon& P, int e, int c, const Frac& X, 
 // singularity where that edge is horizontal; cancelling removes it.
 inline Frac reduced(const Frac& f) {
     if (f.N.empty()) return {Poly{}, Poly{Rational(1)}};
+    const Poly td = trim(f.D);
+    if (td.size() <= 1) return {trim(f.N), td};
     fmpq_poly_t n, d, g;
     fmpq_poly_init(n);
     fmpq_poly_init(d);
@@ -112,7 +114,7 @@ inline Frac reduced(const Frac& f) {
         return trim(p);
     };
     load(n, f.N);
-    load(d, f.D);
+    load(d, td);
     fmpq_poly_gcd(g, n, d);
     if (fmpq_poly_degree(g) > 0) {
         fmpq_poly_div(n, n, g);
@@ -510,12 +512,13 @@ class FamilyEngine {
         }
 
         void insert(Family family, const Angle& at, bool boundary) {
+            std::sort(family.anchors.begin(), family.anchors.end());
+            Support key{family.id, family.anchors};
+            if (active_.count(key)) return;
             if (const RealRoot* floor = area_floor(); floor && engine_.cannot_exceed(family, at, end_, *floor)) {
                 ++engine_.pruned_families_;
                 return;
             }
-            std::sort(family.anchors.begin(), family.anchors.end());
-            Support key{family.id, family.anchors};
             auto [it, added] = active_.try_emplace(key, Active{std::move(family), {}, {}, 0, at.q});
             if (!added) return;
             Active& active = it->second;
@@ -697,11 +700,11 @@ class FamilyEngine {
         for (Frac& x : r) x = reduced(x);
         return r;
     }
-    Frac area(const Family& f, int c) const {
-        const auto r = sides(f, c);
+    static Frac area_of(const std::array<Frac, 4>& r) {
         const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
         return reduced(Frac{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}});
     }
+    Frac area(const Family& f, int c) const { return area_of(sides(f, c)); }
     // The rectangle of f at the single orientation at (a singleton, issue #42).
     bool push_point(const Family& f, const Angle& at, std::vector<LocalMaxF>& out, bool boundary) {
         auto r = f.rect(at.q);
@@ -712,7 +715,7 @@ class FamilyEngine {
             x = reduced(x);
             if (sign_at(x.D, at.t) == 0) return false;
         }
-        const FieldValue a = value_at(area(f, at.q), at.t);
+        const FieldValue a = value_at(area_of(r), at.t);
         if (sgn(a) <= 0) return false;
         if (const RealRoot* floor = area_floor(); floor && a.below(*floor)) {
             ++pruned_maxima_;
@@ -733,33 +736,67 @@ class FamilyEngine {
     }
     void maxima_on(const Family& f, const Angle& a, const Angle& b, std::vector<LocalMaxF>& out) {
         SweepTimer timer(stats_ ? &stats_->maxima_seconds : nullptr);
-        auto push = [&](int qq, const RealRoot& t, bool endpoint, int side) {
-            const auto r = sides(f, qq);
-            // A limit where a side is undefined (an edge holding a foot turns parallel to the top
-            // line at an end of I) is not a rectangle.
-            for (const Frac& x : r)
-                if (sign_at(x.D, t) == 0) return;
-            if (const RealRoot* floor = area_floor(); floor && value_at(area(f, qq), t).below(*floor)) {
-                ++pruned_maxima_;
-                return;
-            }
-            out.push_back({f.id, Angle(qq, t), value_at(area(f, qq), t).to_root(), endpoint,
-                            {value_at(r[0], t), value_at(r[1], t), value_at(r[2], t), value_at(r[3], t)}, side, r});
-        };
+        const RealRoot* floor = area_floor();
+        const double fl = floor ? lower_double(*floor) : 0.0;
         for (int qq = a.q; qq <= b.q; ++qq) {
-            const Frac A = area(f, qq);
-            const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
             const bool first = qq == a.q, last = qq == b.q;
             const RealRoot lo = first ? a.t : RealRoot(Rational(0));
             if (last && lo > b.t) continue;
-            if (!first && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 && (!last || lo < b.t)) push(qq, lo, false, 0);
-            if (g.size() >= 2)
-                for (const auto& x : RealRoot::real_roots(g)) {
-                    if (!(x > lo) || (last && !(x < b.t))) continue;
-                    if (b_detail::sign_before(g, x) > 0 && sign_after(g, x) < 0) push(qq, x, false, 0);
+            const auto r = sides(f, qq);
+            const Frac A = area_of(r);
+            // Pruned mode: check the actual narrow feasible subinterval [lo, b.t] before
+            // computing derivatives and isolating roots (issue #106).
+            if (floor) {
+                Rational lo_q = rational_below(lo);
+                if (lo_q < 0) lo_q = 0;
+                const std::optional<Rational> hi_q = last ? std::optional<Rational>(rational_above(b.t)) : std::nullopt;
+                const auto ub = area_upper_bound(A.N, A.D, lo_q, hi_q);
+                if (ub && *ub < fl) {
+                    ++pruned_maxima_;
+                    continue;
                 }
-            if (first && sign_after(g, a.t) <= 0) push(qq, a.t, true, +1);
-            if (last && b_detail::sign_before(g, b.t) >= 0) push(qq, b.t, true, -1);
+            }
+            auto push = [&](const RealRoot& t, bool endpoint, int side) {
+                // A limit where a side is undefined (an edge holding a foot turns parallel to the top
+                // line at an end of I) is not a rectangle.
+                for (const Frac& x : r)
+                    if (sign_at(x.D, t) == 0) return;
+                const FieldValue av = value_at(A, t);
+                if (floor && av.below(*floor)) {
+                    ++pruned_maxima_;
+                    return;
+                }
+                out.push_back({f.id, Angle(qq, t), av.to_root(), endpoint,
+                               {value_at(r[0], t), value_at(r[1], t), value_at(r[2], t), value_at(r[3], t)}, side, r});
+            };
+            const Poly g = trim(derivative(A.N) * A.D - A.N * derivative(A.D));
+            if (!first && b_detail::sign_before(g, lo) > 0 && sign_after(g, lo) < 0 && (!last || lo < b.t))
+                push(lo, false, 0);
+            if (g.size() >= 2) {
+                // Exact Taylor local-maximum sign test at a root x >= 0 of g: g turns from > 0
+                // to < 0 iff the first nonzero derivative g^(k)(x) has odd order k and < 0.
+                const Poly gp = derivative(g);
+                auto is_local_max = [&](const RealRoot& x) {
+                    int s = sign_at(gp, x);
+                    if (s != 0) return s < 0;
+                    Poly dk = gp;
+                    bool odd = true;
+                    while (dk.size() >= 2) {
+                        dk = derivative(dk);
+                        odd = !odd;
+                        s = sign_at(dk, x);
+                        if (s != 0) return odd && s < 0;
+                    }
+                    return false;
+                };
+                for (const Angle& ax : roots_in_quadrant(g, qq)) {
+                    const RealRoot& x = ax.t;
+                    if (!(x > lo) || (last && !(x < b.t))) continue;
+                    if (is_local_max(x)) push(x, false, 0);
+                }
+            }
+            if (first && sign_after(g, a.t) <= 0) push(a.t, true, +1);
+            if (last && b_detail::sign_before(g, b.t) >= 0) push(b.t, true, -1);
         }
     }
 

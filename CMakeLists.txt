@@ -8,13 +8,14 @@ endif()
 
 option(CHOI_BUILD_TESTS "Build the tests" ON)
 option(CHOI_FAST_TESTS "Compile the test suite at -O1: about a third faster to build, at most a few percent slower to run" OFF)
+option(CHOI_BUILD_PYTHON "Build the exact_max_rectangle Python extension module (issue #48)" OFF)
 set(PRS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pedestrian-ray-shooting" CACHE PATH
     "Local checkout of pedestrian-ray-shooting (fetched from GitHub if absent)")
 set(PROJECTMIR_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../ProjectMIR/cpp/src" CACHE PATH
     "Optional: sources of ProjectMIR, an earlier exact solver (not public), for a cross-check in test_algebraic")
 
 if(NOT CHOI_BUILD_TESTS AND NOT TARGET prs::prs AND NOT EXISTS "${PRS_SOURCE_DIR}/CMakeLists.txt")
-    find_package(pedestrian_ray_shooting 0.2 CONFIG QUIET)
+    find_package(pedestrian_ray_shooting 0.2.1 CONFIG QUIET)
 endif()
 if(NOT TARGET prs::prs)
     set(PRS_BUILD_TESTS OFF)
@@ -25,7 +26,7 @@ if(NOT TARGET prs::prs)
         include(FetchContent)
         FetchContent_Declare(prs
             GIT_REPOSITORY https://github.com/DanielJG123/pedestrian-ray-shooting.git
-            GIT_TAG 6f3314ac3fcd55e7d12f404c9c0df62382c9e034)  # v0.2.0
+            GIT_TAG 8c4e5962b5a4efffa617d3fba3e7f15522e2a6d9)  # v0.2.1
         FetchContent_MakeAvailable(prs)
         set(PRS_SOURCE_DIR "${prs_SOURCE_DIR}")  # its tests/ holds helpers the tests include
         # Match the local checkout path: consumers install ray shooting separately.
@@ -47,24 +48,52 @@ target_include_directories(choi INTERFACE
 target_link_libraries(choi INTERFACE choi::dependencies)
 target_compile_features(choi INTERFACE cxx_std_17)
 
-set(choi_config_dir "${CMAKE_INSTALL_LIBDIR}/cmake/choi_exact")
-configure_package_config_file(cmake/choi_exactConfig.cmake.in
-    "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfig.cmake"
-    INSTALL_DESTINATION "${choi_config_dir}")
-write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfigVersion.cmake"
-    COMPATIBILITY SameMinorVersion
-    ARCH_INDEPENDENT)
+if(NOT CHOI_BUILD_PYTHON)
+    set(choi_config_dir "${CMAKE_INSTALL_LIBDIR}/cmake/choi_exact")
+    configure_package_config_file(cmake/choi_exactConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfig.cmake"
+        INSTALL_DESTINATION "${choi_config_dir}")
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfigVersion.cmake"
+        COMPATIBILITY SameMinorVersion
+        ARCH_INDEPENDENT)
 
-install(DIRECTORY include/choi DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-install(TARGETS choi EXPORT ChoiExactTargets)
-install(EXPORT ChoiExactTargets NAMESPACE choi:: DESTINATION "${choi_config_dir}")
-install(FILES
-    "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfig.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfigVersion.cmake"
-    cmake/ChoiDependencies.cmake
-    DESTINATION "${choi_config_dir}")
-install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+    install(DIRECTORY include/choi DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(TARGETS choi EXPORT ChoiExactTargets)
+    install(EXPORT ChoiExactTargets NAMESPACE choi:: DESTINATION "${choi_config_dir}")
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/choi_exactConfigVersion.cmake"
+        cmake/ChoiDependencies.cmake
+        DESTINATION "${choi_config_dir}")
+    install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+endif()
+
+if(CHOI_BUILD_PYTHON)
+    find_package(Python 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+        OUTPUT_STRIP_TRAILING_WHITESPACE OUTPUT_VARIABLE _choi_nb_dir
+        RESULT_VARIABLE _choi_nb_rc
+        ERROR_QUIET)
+    if(_choi_nb_rc EQUAL 0 AND EXISTS "${_choi_nb_dir}")
+        list(PREPEND CMAKE_PREFIX_PATH "${_choi_nb_dir}")
+    endif()
+    find_package(nanobind CONFIG QUIET)
+    if(NOT nanobind_FOUND)
+        include(FetchContent)
+        FetchContent_Declare(nanobind
+            GIT_REPOSITORY https://github.com/wjakob/nanobind.git
+            GIT_TAG v2.4.0)
+        FetchContent_MakeAvailable(nanobind)
+    endif()
+    nanobind_add_module(_core NB_STATIC NOMINSIZE python/src/bindings.cpp)
+    target_link_libraries(_core PRIVATE choi::choi)
+    if(NOT MSVC)
+        target_compile_options(_core PRIVATE -Wall -Wextra)
+    endif()
+    install(TARGETS _core LIBRARY DESTINATION exact_max_rectangle RUNTIME DESTINATION exact_max_rectangle)
+endif()
 
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set(CPACK_GENERATOR "TGZ")
@@ -132,7 +161,11 @@ if(CHOI_BUILD_TESTS)
     if(Python3_Interpreter_FOUND)
         add_test(NAME test_general_corpus COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_general_corpus.py")
         add_test(NAME test_profile_runner COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_profile_runner.py")
-        set_tests_properties(test_general_corpus test_profile_runner PROPERTIES LABELS quick)
+        add_test(NAME test_profile_archive COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_profile_archive.py")
+        add_test(NAME check_profile_archive COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/profile_archive.py" check)
+        add_test(NAME test_perf_hotspots COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_perf_hotspots.py")
+        set_tests_properties(test_general_corpus test_profile_runner test_profile_archive check_profile_archive
+                             test_perf_hotspots PROPERTIES LABELS quick)
     endif()
     add_executable(check_b1_pinwheel_ends EXCLUDE_FROM_ALL tests/check_b1_pinwheel_ends.cpp)
     target_link_libraries(check_b1_pinwheel_ends PRIVATE choi::choi)

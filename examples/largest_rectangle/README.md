@@ -24,7 +24,10 @@ MSYS2 the development packages are under `mingw64/`; on Debian or Ubuntu install
 `libgmp-dev libmpfr-dev libflint-dev`.
 
 ```sh
-# 1. pedestrian-ray-shooting v0.2 (choi_exact's config requires it)
+# 1. pedestrian-ray-shooting v0.2.1 or a later 0.2.x: choi_exact's config requires at
+#    least 0.2.1 and rejects an existing 0.2.0 install at configure time
+git clone --branch v0.2.1 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git \
+  "/path/to/pedestrian-ray-shooting"
 cmake -S "/path/to/pedestrian-ray-shooting" -B /tmp/prs-build -G Ninja \
   -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
 cmake --install /tmp/prs-build --prefix /tmp/prs-install
