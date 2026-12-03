@@ -56,6 +56,9 @@ if check_mode:
     if name == "case-straight":
         print(f"{name},5,,error" + ("," * 28) + "prs: degenerate input: vertex 1 is collinear with its neighbours")
         sys.exit(0)
+    if name == "case-collinear-err":
+        print(f"{name},8,,error" + ("," * 28) + "GeneralPositionError: vertices 1 2 5 are collinear")
+        sys.exit(0)
     if name == "case-empty-err":
         print(f"{name},8,,error" + ("," * 28))
         sys.exit(0)
@@ -263,6 +266,7 @@ class TestProfileRunner(unittest.TestCase):
                     str(manifest),
                     str(out_dir),
                     "--workload-name", "outcomes-test",
+                    "--scope-policy", "general-position",  # the pre-#98 rule (#128)
                     "--solver-rev", "abc",
                     "--ray-rev", "def",
                     "--build", "Release",
@@ -293,6 +297,182 @@ class TestProfileRunner(unittest.TestCase):
             self.assertEqual(cohorts["office"]["scope_rejection_cases"], "1")
             self.assertEqual(cohorts["stress"]["timeout_cases"], "1")
             self.assertEqual(cohorts["stress"]["error_cases"], "1")
+
+    def test_scope_policy_classification(self) -> None:
+        # #128: a valid polygon with a non-consecutive collinear triple, recorded as out of
+        # scope by a pre-#98 manifest (in_scope_expected False).
+        collinear = {"id": "office-collinear", "vertices": [[0, 0], [6, 0], [6, 4], [4, 4], [4, 2], [2, 2], [2, 6], [0, 6]],
+                     "properties": {"collinear_triples": 1, "straight_vertices": 0, "in_scope_expected": False}}
+        straight = {"id": "office-straight", "vertices": [[0, 0], [2, 0], [4, 0], [4, 3], [0, 3]],
+                    "properties": {"collinear_triples": 1, "straight_vertices": 1, "in_scope_expected": False}}
+        rejected = {"id": "reject-bowtie", "scope": "rejected", "properties": {"collinear_triples": 0}}
+        diag = {"id": "diag", "expected_diagnostic": "self-intersect", "properties": {}}
+        gp_msg = "GeneralPositionError: vertices 1, 2, 5 are collinear"
+        # Current policy: the collinear polygon must be solved; an error for it is a regression.
+        self.assertTrue(pr.expected_in_scope(collinear, "current"))
+        self.assertFalse(pr.expected_in_scope(straight, "current"))
+        self.assertFalse(pr.expected_in_scope(rejected, "current"))
+        self.assertFalse(pr.expected_in_scope(diag, "current"))
+        for c in (collinear, straight, rejected, diag):
+            c.update(scope_policy="current", in_scope=pr.expected_in_scope(c, "current"))
+        self.assertFalse(pr.is_expected_rejection(collinear, gp_msg))
+        # Genuine rejections stay expected rejections.
+        self.assertTrue(pr.is_expected_rejection(straight, "vertex 1 is collinear with its neighbours"))
+        self.assertTrue(pr.is_expected_rejection(diag, "polygon self-intersects at edge 2"))
+        self.assertFalse(pr.is_expected_rejection(diag, "vertices are collinear"))
+        self.assertFalse(pr.is_expected_rejection(straight, ""))
+        # The historical policy reproduces the archived counts.
+        self.assertFalse(pr.expected_in_scope(collinear, "general-position"))
+        collinear.update(scope_policy="general-position", in_scope=False)
+        self.assertTrue(pr.is_expected_rejection(collinear, gp_msg))
+        with self.assertRaises(ValueError):
+            pr.expected_in_scope(collinear, "bogus")
+
+    def test_current_policy_counts_and_flags_collinear_regression(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = make_fake_binary(root)
+            manifest = root / "corpus.json"
+            sq = [[0, 0], [4, 0], [4, 3], [0, 3]]
+            manifest.write_text(json.dumps({"schema": "realistic-corpus-v1", "cases": [
+                {"id": "case-ok", "cohort": "office", "vertices": sq,
+                 "properties": {"collinear_triples": 0, "straight_vertices": 0, "in_scope_expected": True}},
+                # The fake binary answers this id with a collinear error, as v0.1.0 did.
+                {"id": "case-collinear", "cohort": "office", "vertices": sq,
+                 "properties": {"collinear_triples": 1, "straight_vertices": 0, "in_scope_expected": False}},
+            ]}), encoding="utf-8")
+            results = {}
+            for policy in ("current", "general-position"):
+                out_dir = root / policy
+                proc = subprocess.run(
+                    [sys.executable, str(ROOT / "tools" / "profile_runner.py"), str(fake_bin), str(manifest), str(out_dir),
+                     "--workload-name", f"scope-{policy}", "--scope-policy", policy,
+                     "--solver-rev", "abc", "--ray-rev", "def", "--build", "Release",
+                     "--modes", "1", "--repeats", "1", "--timeout", "10", "--progress", "none", "--heartbeat", "0"],
+                    capture_output=True, text=True,
+                )
+                with (out_dir / "summary.csv").open(encoding="utf-8") as fh:
+                    by_id = {r["case"]: r for r in csv.DictReader(fh)}
+                run = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+                results[policy] = (proc.returncode, by_id["case-collinear"], run)
+            rc, row, run = results["current"]
+            self.assertEqual(rc, 1)  # the collinear error is a failure now
+            self.assertEqual(row["error"], "1")
+            self.assertEqual(row["scope_rejection"], "0")
+            self.assertEqual(run["scope_policy"], "current")
+            self.assertEqual(run["in_scope_cases"], 2)
+            rc, row, run = results["general-position"]
+            self.assertEqual(rc, 0)
+            self.assertEqual(row["scope_rejection"], "1")
+            self.assertEqual(run["in_scope_cases"], 1)
+
+            # Check-only mode must also flag unexpected rejection under current and accept it under general-position.
+            manifest_chk = root / "corpus_chk.json"
+            manifest_chk.write_text(json.dumps({"schema": "realistic-corpus-v1", "cases": [
+                {"id": "case-collinear-err", "cohort": "office", "vertices": sq,
+                 "properties": {"collinear_triples": 1, "straight_vertices": 0, "in_scope_expected": False}},
+            ]}), encoding="utf-8")
+            for policy, want_rc, want_status in (("current", 1, "error"), ("general-position", 0, "scope_rejection")):
+                out_csv = root / f"check-{policy}.csv"
+                proc = subprocess.run(
+                    [sys.executable, str(ROOT / "tools" / "profile_runner.py"), str(fake_bin), str(manifest_chk),
+                     str(root / f"chk-{policy}"), "--check-only", "--check-output", str(out_csv),
+                     "--scope-policy", policy, "--solver-rev", "abc", "--ray-rev", "def", "--build", "Release",
+                     "--timeout", "10", "--progress", "none", "--heartbeat", "0"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(proc.returncode, want_rc, proc.stderr + proc.stdout)
+                with out_csv.open(encoding="utf-8") as fh:
+                    rows = list(csv.DictReader(fh))
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["status"], want_status)
+
+    def test_unexpected_acceptance_of_out_of_scope_case_fails_in_timing_and_check_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = make_fake_binary(root)
+            straight_ring = [[0, 0], [2, 0], [4, 0], [4, 3], [0, 3]]
+            collinear_ring = [[0, 0], [6, 0], [6, 4], [4, 4], [4, 2], [2, 2], [2, 6], [0, 6]]
+            cases_by_policy = [
+                (
+                    "current",
+                    {"id": "case-straight-accepted", "cohort": "office", "vertices": straight_ring,
+                     "properties": {"collinear_triples": 1, "straight_vertices": 1, "in_scope_expected": False}},
+                ),
+                (
+                    "general-position",
+                    {"id": "case-collinear-accepted", "cohort": "office", "vertices": collinear_ring,
+                     "properties": {"collinear_triples": 1, "straight_vertices": 0, "in_scope_expected": False}},
+                ),
+            ]
+            for policy, case in cases_by_policy:
+                with self.subTest(policy=policy, case=case["id"]):
+                    manifest = root / f"unexpected-accept-{policy}.json"
+                    manifest.write_text(json.dumps({"schema": "realistic-corpus-v1", "cases": [case]}), encoding="utf-8")
+
+                    # Timing mode: fake solver succeeds on this id, which must fail as an error (not solved).
+                    out_dir = root / f"timing-{policy}"
+                    proc = subprocess.run(
+                        [sys.executable, str(ROOT / "tools" / "profile_runner.py"), str(fake_bin), str(manifest),
+                         str(out_dir), "--workload-name", f"unexpected-accept-{policy}", "--scope-policy", policy,
+                         "--solver-rev", "abc", "--ray-rev", "def", "--build", "Release",
+                         "--modes", "1", "--repeats", "1", "--timeout", "10", "--progress", "none", "--heartbeat", "0"],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
+                    run = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+                    self.assertEqual(run["in_scope_cases"], 0)
+                    with (out_dir / "summary.csv").open(encoding="utf-8") as fh:
+                        srows = list(csv.DictReader(fh))
+                    self.assertEqual(len(srows), 1)
+                    self.assertEqual(srows[0]["solved"], "0")
+                    self.assertEqual(srows[0]["scope_rejection"], "0")
+                    self.assertEqual(srows[0]["error"], "1")
+                    rep = json.loads((out_dir / "repeats.jsonl").read_text(encoding="utf-8").splitlines()[0])
+                    self.assertEqual(rep["status"], "error")
+                    self.assertIn("unexpected acceptance", " ".join(rep.get("diagnostics") or []))
+
+                    # Check-only mode: fake solver returns check rows, which must fail as mismatch.
+                    out_csv = root / f"check-accept-{policy}.csv"
+                    proc_chk = subprocess.run(
+                        [sys.executable, str(ROOT / "tools" / "profile_runner.py"), str(fake_bin), str(manifest),
+                         str(root / f"check-dir-{policy}"), "--check-only", "--check-output", str(out_csv),
+                         "--scope-policy", policy, "--solver-rev", "abc", "--ray-rev", "def", "--build", "Release",
+                         "--timeout", "10", "--progress", "none", "--heartbeat", "0"],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(proc_chk.returncode, 1, proc_chk.stderr + proc_chk.stdout)
+                    with out_csv.open(encoding="utf-8") as fh:
+                        crows = list(csv.DictReader(fh))
+                    self.assertEqual(len(crows), 1)
+                    self.assertEqual(crows[0]["status"], "mismatch")
+                    self.assertIn("unexpected acceptance", crows[0]["diagnostic"])
+
+    def test_generated_general_smoke_manifest_respects_both_scope_policies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus_dir = root / "general-smoke"
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "general_corpus.py"), "rings",
+                 "--tier", "smoke", "--output", str(corpus_dir)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(proc.returncode, 0)
+            manifest = corpus_dir / "general_manifest.json"
+            cur_cases, _, cur_meta = pr.load_cases(manifest, tier="smoke", scope_policy="current")
+            gp_cases, _, gp_meta = pr.load_cases(manifest, tier="smoke", scope_policy="general-position")
+
+            cur_by_id = {c["id"]: c for c in cur_cases}
+            gp_by_id = {c["id"]: c for c in gp_cases}
+            self.assertIn("g1-collinear", cur_by_id)
+            self.assertGreater(cur_by_id["g1-collinear"]["properties"]["collinear_triples"], 0)
+            self.assertTrue(cur_by_id["g1-collinear"]["properties"]["in_scope"])
+            # Under current policy g1-collinear is in scope; under historical general-position it is out of scope.
+            self.assertTrue(cur_by_id["g1-collinear"]["in_scope"])
+            self.assertFalse(gp_by_id["g1-collinear"]["in_scope"])
+            self.assertEqual(gp_meta["in_scope_cases"], cur_meta["in_scope_cases"] - 1)
+            self.assertFalse(pr.is_expected_rejection(cur_by_id["g1-collinear"], "GeneralPositionError: vertices are collinear"))
+            self.assertTrue(pr.is_expected_rejection(gp_by_id["g1-collinear"], "GeneralPositionError: vertices are collinear"))
 
     def test_projectmir_reference_match_and_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -773,6 +953,10 @@ class TestProfileRunner(unittest.TestCase):
         self.assertIn("INPUT_INCLUDE_ASM: ${{ inputs.include_assembly_counters }}", wf)
         self.assertNotIn("inputs.run_checks ||", wf)
         self.assertNotIn("inputs.include_assembly_counters ||", wf)
+        self.assertIn("scope_policy:", wf)
+        self.assertIn("SCOPE_POLICY: ${{ inputs.scope_policy || 'current' }}", wf)
+        self.assertIn("- general-position", wf)
+        self.assertGreaterEqual(wf.count('--scope-policy "$SCOPE_POLICY"'), 3)
         self.assertIn("workflow_dispatch:", wf)
         self.assertIn("workflow_call:", wf)
         self.assertIn("release:", wf)

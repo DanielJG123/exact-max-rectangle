@@ -252,12 +252,14 @@ following SHA-256 provenance digests:
     prior to issue #83). Of the **34 in-scope reference cases**, **33 matched ProjectMIR's
     recorded area to relative error `≤ 1e-12`**, and 1 (`S8-valtr16-000`, type `F`) differed
     by `8.93e-6` relative (`43.647953` here vs `43.648343` in ProjectMIR).
-  - **Correction (issue #127):** that difference was a miss by this solver, not an overshoot by
-    ProjectMIR. A strictly interior rectangle of area above `43.6483427` exists, so
-    `43.647953` was not the maximum. Type F built its F1 rectangles only with the middle
-    corner at the midpoint or at an end of e1. It missed the rectangles whose bottom-left
-    (top-right) corner is pinned at a vertex of el (e2) over a range of orientations (spec/06,
-    reading F12). With F12, both modes return `43.648342843845228` on this case.
+  - **Correction (issue #127, fixed in #131):** that difference was a miss by this solver, not
+    an overshoot by ProjectMIR. A strictly interior rectangle of area above `43.6483427` exists,
+    so `43.647953` was not the maximum in either search mode (full-vs-pruned agreement
+    `CHECK same` is not evidence of maximality, since both share candidate generation). Type F
+    built its F1 rectangles only with the middle corner at the midpoint or at an end of e1. It
+    missed the rectangles whose bottom-left (top-right) corner is pinned at a vertex of el (e2)
+    over a range of orientations (spec/06, reading F12). With F12 (#131, `5004e91`), both modes
+    return `43.648342843845228` on this case.
 - **Observed practical size & scope limits (at `v0.1.0`):**
   - **Input scope:** at `v0.1.0`, any collinear vertex triple raises `GeneralPositionError`
     (6/55 core cases rejected; addressed by issue #83).
@@ -265,6 +267,95 @@ following SHA-256 provenance digests:
     ~3.7 s at `n = 20`) on 4 threads; `n = 28` takes ~28 s on 4 threads; `n = 32–36` reaches
     the 120 s single-invocation ceiling (non-convex `n = 64` takes ~212–236 s on 4 threads in
     hosted `general-stress`, and `n = 48–60` traced outlines time out at 120 s).
+
+The tables above are the `v0.1.0` baseline and are kept as recorded. They reproduce with
+`profile_runner.py --scope-policy general-position` (10/12 smoke and 49/55 core cases in
+scope, the same six out).
+
+### Rerun at `6b288a5` under the current input scope (#128)
+
+Since #98, the public solver accepts non-consecutive collinear vertices. `profile_runner.py`
+now expects the input scope of the revision under test (`--scope-policy current`, the
+default). Only genuine input rejections are out of scope: straight-angle vertices, cases
+marked `rejected`, and cases with an expected diagnostic. A `GeneralPositionError` for a valid
+collinear polygon now counts as an error, not an expected rejection. Under this policy all 55
+core cases are in scope, including the six the baseline excluded: `G3-01-rebate-collinear`,
+`G3-02-setbacks-same-line`, `S7-orth12-000`, `S12-orthL18-000`,
+`R11-office-neck20-as-drawn` and `R11-office-bays28-as-drawn`.
+
+- **Revisions and build:** solver `6b288a5` (main after #98/#99, before #131);
+  pedestrian-ray-shooting `6f3314ac` (`v0.2.0`, the pin at `6b288a5`); corpus assembler
+  `corpus-issue-11` `3eacd65`; the same Windows i7-1280P and MSYS2 g++ 16.2.0 `-O3` toolchain as
+  the baseline.
+- **Provenance:** private bundle `exact-max-rectangle-issue-10/run-2026-12-01-issue128/`.
+  - `choi_benchmark.exe`: `3684ead8a7790f95bca5b977b27199e9b02aa96117013f87f46b6e584acb34ba`
+  - `corpus-core/corpus.json` (the same input as the baseline):
+    `b7d5606c9bee20bb31123265993f71e1929f37acfd07f8690b466f236fa9135f`
+  - `core-check/check-native.csv`: `0dc3a16b6956f3dc12ed82073616691009a0aa2ac3c7023e3eb159873cea0cf5`
+
+**Checked answers (`choi_benchmark --check`, one run per case, timeout 300 s):**
+
+| Core cases | Answered | Errors | Timeouts | Full and pruned agree | Exactly valid | ProjectMIR area matches |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 55 | **55** | 0 | 0 | 55/55 | 55/55 | **37/38** (the miss is `S8-valtr16-000`, #127) |
+
+- **The six formerly excluded cases are all answered.** The four with a ProjectMIR area match
+  it exactly:
+  - `G3-01-rebate-collinear`: 218.44 (D)
+  - `G3-02-setbacks-same-line`: 240 (F)
+  - `S7-orth12-000`: 16 (C)
+  - `S12-orthL18-000`: 144 (E)
+
+  The two as-drawn office plans have no reference: `R11-office-neck20-as-drawn` gives 216.32
+  (B3) and `R11-office-bays28-as-drawn` 330.72 (C).
+- **Historical `S8-valtr16-000` miss at `6b288a5` (subsequently fixed in #131):** at `6b288a5`,
+  `S8-valtr16-000` still returned `43.647953` in both modes, below the strictly feasible
+  ≈ `43.648343` (#127); the historical **37/38** match count above records this pre-#131 result.
+  With #131 (`5004e91`, reading F12) on `main`, both modes return `43.648342843845228` on
+  `S8-valtr16-000`, matching ProjectMIR.
+- **Check time:** median 12.4 s per case for full plus pruned; the slowest is
+  `S11-spiky12-000` at 156.8 s.
+
+**Timing (`profile_runner.py`, modes `full 1 4`, 3 repeats interleaved, timeout 120 s):**
+
+| Tier | Cases | In scope | Scope rejections | Mode `4` solved (3/3) | Mode `1` solved (3/3) | Mode `full` solved (3/3) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `core` | 55 | 55 | 0 | **55/55** | **55/55** | **55/55** |
+| `stress` (`n = 32..60`) | 4 | 4 | 0 | 1/4 (`n = 36`, 17.64 s) | 1/4 (`n = 36`, 54.62 s) | 0/4 (4 TO) |
+
+No errors and no timeouts in the core tier (495/495 invocations solved). In the stress tier,
+`R11-office-long-facade36` now solves 3/3 in modes `4` and `1`. In the baseline it was a
+partial (110.0 s) in mode `4` only. It still times out in mode `full`. The three traced
+outlines (`n = 32, 48, 60`) still time out in every mode (30 of 36 stress invocations).
+
+| Cohort (`core`) | Cases | Mode `full` median (max) | Mode `1` median (max) | Mode `4` median (max) | Median 4-thread speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Office-style (`office`)** | 34 (`n = 4..28`) | 2.49 s (100.16 s) | 0.84 s (41.36 s) | **0.32 s** (12.65 s) | 2.74× |
+| **Non-office & control** | 21 (`n = 3..20`) | 9.60 s (49.69 s) | 2.95 s (21.37 s) | **1.10 s** (7.10 s) | 2.56× |
+
+- **The cohorts are not comparable with the baseline table.** The office cohort now has 34
+  cases instead of 28, and the six added cases include some of the largest plans. Office plans
+  with `n ≤ 20` take 0.26 s median on 4 threads (max 6.71 s).
+- **Slowest cases (mode `full` / `1` / `4`, median s):**
+  - `R11-office-bays28-near` (`n = 28`): 100.16 / 41.36 / 12.65
+  - `R11-office-tapered24`: 63.74 / 20.62 / 6.80
+  - `S12-orthL18-000` (formerly excluded): 57.53 / 16.39 / 5.16
+  - `R11-office-offset-wings20`: 50.30 / 19.33 / 6.71
+  - `S8-star20-000` (non-office): 49.69 / 21.37 / 7.10
+- **The formerly excluded cases are not outliers.** On 4 threads they take 0.10 s
+  (`G3-01-rebate-collinear`), 0.30 s (`G3-02-setbacks-same-line`), 1.16 s (`S7-orth12-000`),
+  5.16 s (`S12-orthL18-000`), and 6.69 s (`R11-office-bays28-as-drawn`, `n = 28`).
+- **The same 49 cases against the baseline:** total median time fell from 450.2 s to 229.6 s
+  in mode `1` and from 118.5 s to 77.0 s in mode `4`. The per-case median ratio is 1.07
+  (mode `1`) and 1.19 (mode `4`), so the small cases did not get faster. The two runs use
+  different solver revisions (`ac5aab2` and `6b288a5`) on a laptop whose clock varies, so
+  this comparison does not attribute a speed-up or a slow-down to any change.
+- **Digests:**
+  - `core-run/repeats.jsonl`: `1ad495745a6babf42439fe6450b9a5fb39db33a162f3c8dfe7272a5a0502682d`
+  - `core-run/summary.csv`: `b21be97fdab0d99f2996bc020b25f3b3ccd591e027f71d18f2a4a31f78b03297`
+  - `core-run/cohort_summary.csv`: `56de7c2a5148a8a5f8fda6d994cf4e17f6237a96fc388d1901ccf81513fc92cb`
+  - `stress-run/repeats.jsonl`: `8a64d773bc0c9594163d9915ba6b3ca3fdd32a80214e7a6d7401300cc8945111`
+  - `stress-run/summary.csv`: `1869ac6158fdf6beb2c3ed06d7458de95a00c481c83a090018c237db732d9c94`
 
 ## 9.8 Reproducing every table
 
@@ -324,4 +415,22 @@ python3 tools/profile_runner.py build/choi_benchmark build/general-stress/genera
   --workload-name thread-sweep-local-convex64 --solver-rev "$(git rev-parse HEAD)" \
   --ray-rev "$(grep -oE 'GIT_TAG[[:space:]]+[0-9a-f]{40}' CMakeLists.txt | awk '{print $2}')" \
   --build "Release local" --modes 1 2 4 8 12 --repeats 3 --timeout 180 --case g2-convex-n64-s0
+```
+
+The §9.7 rerun (#128) used the private #11 corpus. `--scope-policy current` is the default;
+pass `--scope-policy general-position` to reproduce the baseline's counts.
+
+```sh
+CORPUS=exact-max-rectangle-issue-10/run-2026-11-29/corpus-core/corpus.json
+OUT=exact-max-rectangle-issue-10/run-2026-12-01-issue128
+python3 tools/profile_runner.py build/choi_benchmark "$CORPUS" "$OUT/core-check" --check-only \
+  --check-output "$OUT/core-check/check-native.csv" --solver-rev 6b288a5 --ray-rev 6f3314ac \
+  --build "Release local" --timeout 300 --expect-profile core
+python3 tools/profile_runner.py build/choi_benchmark "$CORPUS" "$OUT/core-run" \
+  --workload-name realistic-core --solver-rev 6b288a5 --ray-rev 6f3314ac --build "Release local" \
+  --modes full 1 4 --repeats 3 --timeout 120 --expect-profile core
+python3 tools/profile_runner.py build/choi_benchmark \
+  exact-max-rectangle-issue-10/run-2026-11-29/corpus-all/corpus.json "$OUT/stress-run" \
+  --workload-name realistic-stress --tier stress --solver-rev 6b288a5 --ray-rev 6f3314ac \
+  --build "Release local" --modes full 1 4 --repeats 3 --timeout 120
 ```
