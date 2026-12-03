@@ -1,0 +1,97 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "exact-max-rectangle"
+version = "0.1.0"
+description = "Exact maximum-area inscribed rectangle in a simple polygon (Choi, Lee, and Ahn algorithm)"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Daniel Goodstein" }]
+requires-python = ">=3.9"
+keywords = ["computational-geometry", "polygon", "largest-rectangle", "exact-arithmetic", "flint"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.urls]
+Homepage = "https://github.com/DanielJG123/exact-max-rectangle"
+Repository = "https://github.com/DanielJG123/exact-max-rectangle"
+Issues = "https://github.com/DanielJG123/exact-max-rectangle/issues"
+
+[tool.scikit-build]
+cmake.version = ">=3.18"
+cmake.build-type = "Release"
+wheel.packages = ["python/exact_max_rectangle"]
+wheel.license-files = [
+    "LICENSE",
+    "python/exact_max_rectangle/licenses/THIRD_PARTY_LICENSES.md",
+    "python/exact_max_rectangle/licenses/LGPL-3.0.txt",
+    "python/exact_max_rectangle/licenses/GPL-3.0.txt",
+    "python/exact_max_rectangle/licenses/LICENSE-OpenBLAS.txt",
+    "python/exact_max_rectangle/licenses/LICENSE-nanobind.txt",
+]
+sdist.include = [
+    "CMakeLists.txt",
+    "CITATION.cff",
+    "LICENSE",
+    "README.md",
+    "cmake/*",
+    "include/choi/*.hpp",
+    "python/src/*.cpp",
+    "python/exact_max_rectangle/*.py",
+    "python/exact_max_rectangle/*.pyi",
+    "python/exact_max_rectangle/py.typed",
+    "python/exact_max_rectangle/licenses/*",
+    "tests/python/*.py",
+    "tools/python/*.sh",
+]
+sdist.exclude = [
+    "build",
+    "dist",
+    "dissertation",
+    "spec",
+    "wheelhouse",
+    ".github",
+    "**/__pycache__",
+    "*.pyc",
+    "*.pyo",
+]
+
+[tool.scikit-build.cmake.define]
+CHOI_BUILD_TESTS = "OFF"
+CHOI_BUILD_PYTHON = "ON"
+
+[tool.cibuildwheel]
+build = "cp39-* cp310-* cp311-* cp312-* cp313-*"
+skip = "*-win32 *-manylinux_i686 *-musllinux*"
+# mpmath is pure Python, so test_mpmath_real_is_not_silently_truncated runs on every wheel.
+test-requires = ["pytest", "mpmath"]
+test-command = "pytest {project}/tests/python"
+
+[tool.cibuildwheel.linux]
+manylinux-x86_64-image = "manylinux_2_28"
+before-all = "bash {project}/tools/python/build_deps_linux.sh"
+environment = { CMAKE_PREFIX_PATH = "/opt/emr-deps", LD_LIBRARY_PATH = "/opt/emr-deps/lib:/opt/emr-deps/lib64", CMAKE_ARGS = "-DPRS_SOURCE_DIR=/nonexistent" }
+
+[tool.cibuildwheel.macos]
+archs = ["arm64"]
+before-all = "bash {project}/tools/python/build_deps_macos.sh"
+environment = { CMAKE_PREFIX_PATH = "/tmp/emr-prs:/opt/homebrew", CMAKE_ARGS = "-DPRS_SOURCE_DIR=/nonexistent" }
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]
+before-build = "pip install delvewheel"
+repair-wheel-command = "delvewheel repair --add-path C:/msys64/ucrt64/bin -w {dest_dir} {wheel}"

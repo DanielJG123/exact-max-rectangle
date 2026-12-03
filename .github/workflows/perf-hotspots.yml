@@ -1,0 +1,129 @@
+name: Perf hot spots
+
+# Function-level sampling profile of the slowest cases with Linux perf (issue #121).
+# Manual only: each job builds choi_benchmark at one solver revision in Release with frame
+# pointers, runs one case at one thread under `perf record`, and uploads perf.data plus the
+# text reports and hotspots.md (tools/perf_hotspots.py). The plan job resolves each solver ref
+# to a commit and profiles each commit once, so refs naming the same commit (v0.1.0 and
+# 3aed523) cannot schedule two jobs that upload to one artifact name. Commit the text reports
+# of a run you cite (#116): `python3 tools/profile_archive.py archive <run-id>` writes every
+# artifact's reports to spec/profile/runs/<solver-short>/perf-<case>-t<threads>-run<id>/,
+# leaving perf.data in the artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      solver_refs:
+        description: 'Space-separated solver refs/SHAs to profile'
+        required: true
+        default: '3aed5238628063a8dfb73d2dc490761b0ec39c7a main'
+      threads:
+        description: 'Solver threads'
+        required: true
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      solvers: ${{ steps.p.outputs.solvers }}
+    steps:
+      - name: Resolve solver refs to commits, once each
+        id: p
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFS: ${{ inputs.solver_refs || '3aed5238628063a8dfb73d2dc490761b0ec39c7a main' }}
+        run: |
+          declare -A label
+          order=()
+          for r in $REFS; do
+            if ! [[ "$r" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::solver ref '$r' has characters outside [A-Za-z0-9._/-]"; exit 1
+            fi
+            sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${r}" --jq .sha)" || {
+              echo "::error::cannot resolve solver ref '$r'"; exit 1; }
+            if [ -n "${label[$sha]+set}" ]; then
+              echo "::notice::'$r' is ${sha:0:7}, already listed as ${label[$sha]}; profiling it once"
+              label[$sha]="${label[$sha]}, $r"
+            else
+              order+=("$sha")
+              label[$sha]="$r"
+            fi
+          done
+          [ "${#order[@]}" -gt 0 ] || { echo "::error::no solver refs given"; exit 1; }
+          solvers="$(for sha in "${order[@]}"; do
+            jq -cn --arg sha "$sha" --arg label "${label[$sha]} (${sha:0:7})" '{sha: $sha, short: $sha[0:7], label: $label}'
+          done | jq -cs .)"
+          echo "solvers=$solvers" >> "$GITHUB_OUTPUT"
+          echo "$solvers" | jq .
+
+  perf:
+    name: perf ${{ matrix.case }} @ ${{ matrix.solver.label }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        # Distinct commits (plan job) x cases: every job has its own artifact name.
+        solver: ${{ fromJSON(needs.plan.outputs.solvers) }}
+        case: [star-n32-s1, g2-convex-n128-s0]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.solver.sha }}
+          path: solver
+          persist-credentials: false
+      - name: Install build dependencies and perf
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build linux-tools-common
+          sudo apt-get install -y "linux-tools-$(uname -r)" || sudo apt-get install -y linux-tools-azure linux-tools-generic
+          PERF="$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -n 1)"
+          [ -x "$PERF" ] || { echo "::error::no perf binary found"; exit 1; }
+          echo "PERF=$PERF" >> "$GITHUB_ENV"
+          sudo sysctl -w kernel.perf_event_paranoid=-1
+          sudo sysctl -w kernel.kptr_restrict=0
+          "$PERF" --version
+      - name: Build choi_benchmark (Release, frame pointers)
+        run: |
+          cmake -S solver -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON \
+            -DCMAKE_CXX_FLAGS="-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
+          cmake --build build --target choi_benchmark -j 2
+          echo "SOLVER_SHA=$(git -C solver rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "SOLVER_SHORT=$(git -C solver rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+      - name: Assemble the case input
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          mkdir -p input
+          case "$CASE" in
+            star-*) python3 tooling/tools/benchmark.py rings --family star --sizes 32 --seeds 2 > input/rings.txt
+                    echo "INPUT=input/rings.txt" >> "$GITHUB_ENV" ;;
+            g2-*)   python3 tooling/tools/general_corpus.py rings --tier stress --output input
+                    echo "INPUT=input/general_manifest.json" >> "$GITHUB_ENV" ;;
+          esac
+      - name: Record and report
+        env:
+          CASE: ${{ matrix.case }}
+          THREADS: ${{ inputs.threads || '1' }}
+        run: |
+          OUT="perf-out/perf-${CASE}-t${THREADS}-run${GITHUB_RUN_ID}"
+          BUILD="Release -O3 -fno-omit-frame-pointer, $(g++ --version | head -n 1), $(dpkg-query -W -f='${Package}=${Version} ' libflint-dev libgmp-dev libmpfr-dev), ${ImageOS:-ubuntu-24.04} ${ImageVersion:-}, $(nproc) vCPU"
+          python3 tooling/tools/perf_hotspots.py build/choi_benchmark "$INPUT" --case "$CASE" \
+            --threads "$THREADS" --out "$OUT" --solver-rev "$SOLVER_SHA" --build "$BUILD" --perf "$PERF" --top 30
+          { echo "--- uname ---"; uname -a; echo "--- lscpu ---"; lscpu; } > "$OUT/environment.txt"
+          cat "$OUT/hotspots.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-${{ matrix.case }}-${{ matrix.solver.short }}-t${{ inputs.threads || '1' }}-run${{ github.run_id }}
+          path: perf-out/
+          if-no-files-found: warn
