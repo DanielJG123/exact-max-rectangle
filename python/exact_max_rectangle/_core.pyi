@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from typing import Optional
+from typing import Any, Optional
 
 class ExactNumber:
     @property
@@ -55,6 +55,9 @@ class Rectangle:
     def angle(self) -> float: ...
     @property
     def exact(self) -> ExactRectangle: ...
+    @property
+    def __geo_interface__(self) -> dict[str, Any]: ...
+    def to_shapely(self) -> Any: ...
 
 def _largest_rectangle(
     vertices: list[tuple[tuple[str, str], tuple[str, str]]],

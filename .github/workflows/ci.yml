@@ -174,9 +174,9 @@ jobs:
         env:
           PRS_PREFIX: ${{ steps.prs.outputs.prefix }}
         run: |
-          # numpy and mpmath let the array and non-binary64 real tests run instead of skipping.
-          python -m pip install --upgrade pip pytest numpy mpmath
+          # numpy, mpmath, and [examples] let the array, non-binary64 real, and example tests run instead of skipping.
+          python -m pip install --upgrade pip pytest mpmath
           CMAKE_PREFIX_PATH="$PRS_PREFIX" \
           CMAKE_ARGS="-DPRS_SOURCE_DIR=/nonexistent" \
-            python -m pip install .
-          pytest -v tests/python
+            python -m pip install ".[examples]"
+          pytest -v tests/python examples/python/test_examples.py
