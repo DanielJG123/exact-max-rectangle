@@ -306,6 +306,38 @@ class ManifestAndCheckTest(unittest.TestCase):
         self.assertEqual(rec["outcome"], "mismatch")
         self.assertIn("missing expected_error", rec["note"])
 
+    def test_parallel_check_preserves_manifest_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outdir = Path(tmp)
+            smoke = {c["id"]: c for c in gc.fixtures()}
+            manifest = {"cases": [
+                {**smoke["g1-axis-rect"], "oracle": {"area": "12", "type": "F",
+                                                      "corners": [[0, 0], [4, 0], [4, 3], [0, 3]]}},
+                {**smoke["g1-near-collinear"], "oracle": {"area": None}},
+                dict(smoke["reject-g1-bowtie"]),
+            ]}
+            (outdir / "general_manifest.json").write_text(json.dumps(manifest))
+            responses = {
+                "g1-axis-rect": CHECK_HEADER + "\n" + make_check_row(
+                    "g1-axis-rect", 0, 1, True, "ok", True, 12, [(0, 0), (4, 0), (4, 3), (0, 3)], "F") + "\n",
+                "g1-near-collinear": CHECK_HEADER + "\n" + make_check_row(
+                    "g1-near-collinear", 0, 1, True, "n/a", True, 2, [(1, 1), (3, 1), (3, 2), (1, 2)], "E") + "\n",
+                "reject-g1-bowtie": CHECK_HEADER + "\nreject-g1-bowtie,4,,error" + "," * 28 + "prs: polygon has zero area\n",
+            }
+            orig_run = gc.run_check_case
+            try:
+                gc.run_check_case = lambda _b, _d, case, _t: (responses[case["id"]], "")
+                with redirect_stdout(io.StringIO()):
+                    rc = gc.main(["check", "stub", str(outdir), "--tier", "smoke", "--jobs", "3"])
+                self.assertEqual(rc, 0)
+                with open(outdir / "results-smoke.csv") as rf:
+                    rows = list(csv.DictReader(rf))
+                self.assertEqual([r["id"] for r in rows],
+                                 ["g1-axis-rect", "g1-near-collinear", "reject-g1-bowtie"])
+                self.assertEqual([r["outcome"] for r in rows], ["ok", "ok", "ok"])
+            finally:
+                gc.run_check_case = orig_run
+
 
 if __name__ == "__main__":
     unittest.main()
