@@ -99,8 +99,9 @@ def properties(vertices):
     if not area2:
         raise ValueError("zero signed area")
     triples = sum(orient(a, b, c) == 0 for a, b, c in combinations(points, 3))
+    straight = turns.count(0)
     return {"n": n, "reflex": sum(t * area2 < 0 for t in turns), "collinear_triples": triples,
-            "straight_vertices": turns.count(0), "in_scope": triples == 0}
+            "straight_vertices": straight, "in_scope": straight == 0}
 
 
 # ---------------------------------------------------------------------------
@@ -202,15 +203,15 @@ def fixtures():
         [(0, 0), (2, 1e-9), (4, 0), (4, 3), (0, 3)],
         {"area": None, "limit": "no analytic oracle; checked by exact full/pruned agreement and exact containment"},
         "a nearly flat bottom edge: (0,0), (2,1e-9), (4,0) are nearly but not exactly collinear")
-    # Rejection cases: outside the solver's input scope, labelled and kept apart.
+    add("g1-collinear", "collinear", "smoke",
+        [(0, 0), (6, 0), (6, 4), (4, 4), (4, 2), (2, 2), (2, 6), (0, 6)],
+        {"area": None, "limit": "no analytic oracle; non-consecutive collinear vertices (0,0), (2,2), (4,4) checked by exact full/pruned agreement and exact containment"},
+        "explicit fixture; non-consecutive collinear vertices (0,0), (2,2), (4,4) accepted by the public solver")
+    # Rejection cases: outside prs::SimplePolygon's input scope, labelled and kept apart.
     out.append({"id": "reject-g1-bowtie", "family": "reject", "tier": "smoke", "scope": "rejected",
                 "vertices": [[0.0, 0.0], [4.0, 0.0], [0.0, 3.0], [4.0, 3.0]], "oracle": None,
                 "expected_error": "zero area",
                 "provenance": "explicit fixture; a degenerate self-intersecting ring", "seed": None})
-    out.append({"id": "reject-g1-collinear", "family": "reject", "tier": "smoke", "scope": "rejected",
-                "vertices": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [4.0, 4.0], [4.0, 2.0], [2.0, 2.0], [2.0, 6.0], [0.0, 6.0]],
-                "oracle": None, "expected_error": "general position",
-                "provenance": "explicit fixture; (0,0), (2,2), (4,4) are collinear", "seed": None})
     out.append({"id": "reject-g1-straight", "family": "reject", "tier": "smoke", "scope": "rejected",
                 "vertices": [[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]], "oracle": None,
                 "expected_error": "collinear with its neighbours",
@@ -234,13 +235,14 @@ def generated_cases(tier):
 
     def make(cid, family, note, label, build):
         """Build a ring and retry (deterministically, with a reseeded generator) until the
-        exact validation finds no collinear triples, so every accepted case is in scope."""
+        exact validation finds no collinear triples, keeping generated stress baselines stable."""
         for attempt in range(200):
             use_label = label if attempt == 0 else f"{label}-r{attempt}"
             rng = random.Random(use_label)
             vertices = [(float(round(x, 12)), float(round(y, 12))) for x, y in build(rng)]
             try:
-                if properties(vertices)["in_scope"]:
+                prop = properties(vertices)
+                if prop["in_scope"] and prop["collinear_triples"] == 0:
                     add(cid, family, vertices, note + f", seed {use_label!r}", use_label)
                     return
             except ValueError:
@@ -343,7 +345,7 @@ def assemble_cases(cases, tier):
             if prop is None:
                 raise ValueError(f"{case['id']}: accepted case failed validation: {record['validation_error']}")
             if not prop["in_scope"]:
-                raise ValueError(f"{case['id']}: an accepted case has collinear triples")
+                raise ValueError(f"{case['id']}: an accepted case has straight-angle vertices")
             accepted.append(case)
         elif case["scope"] == "rejected":
             if prop is not None and prop["in_scope"]:

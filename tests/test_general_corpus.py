@@ -149,13 +149,13 @@ class ToleranceAndOracleTest(unittest.TestCase):
 class ManifestAndCheckTest(unittest.TestCase):
     def test_smoke_manifest_preserves_expected_errors_and_oracle_count(self):
         accepted, manifest, _ = gc.assemble_cases(gc.fixtures(), "smoke")
-        self.assertEqual(len(accepted), 8)
+        self.assertEqual(len(accepted), 9)
         self.assertEqual(len(manifest["cases"]), 11)
         numeric_oracles = [c for c in manifest["cases"]
                            if c["oracle"] and c["oracle"].get("area") is not None]
         self.assertEqual(len(numeric_oracles), 6)
         rejected = [c for c in manifest["cases"] if c["scope"] == "rejected"]
-        self.assertEqual(len(rejected), 3)
+        self.assertEqual(len(rejected), 2)
         for case in rejected:
             self.assertTrue(case.get("expected_error", "").strip(), case["id"])
 
