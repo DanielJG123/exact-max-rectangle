@@ -196,7 +196,7 @@ packages may also be installed into a single prefix. A minimal consumer `CMakeLi
 ```cmake
 cmake_minimum_required(VERSION 3.18)
 project(rectangle_example LANGUAGES CXX)
-find_package(choi_exact 0.1 CONFIG REQUIRED)
+find_package(choi_exact 0.2 CONFIG REQUIRED)
 add_executable(rectangle_example main.cpp)
 target_link_libraries(rectangle_example PRIVATE choi::choi)
 ```
