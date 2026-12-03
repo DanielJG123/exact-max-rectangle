@@ -18,14 +18,14 @@ Open **Actions → Profile → Run workflow** (or use `gh workflow run profile.y
 | Input | Default | Purpose |
 | --- | --- | --- |
 | `solver_ref` | `""` (branch head) | Git ref/SHA of `exact-max-rectangle` to build and profile |
-| `workload` | `general-smoke` | `general-smoke` (11 cases), `general-stress` (89 cases), `general-all` (100 cases), `scaling-smoke`, `scaling-full`, `realistic-new-only` (explicit standalone `#11` `--new-only` subset, 0 ProjectMIR references), or `dissertation-preassembled` (validated preassembled `#11` profile with `projectmir_reference.jsonl`) |
+| `workload` | `general-smoke` | `general-smoke` (11 cases), `general-stress` (89 cases), `general-all` (100 cases), `scaling-smoke`, `scaling-full`, `realistic` (the full `#11` corpus committed in `tests/corpus/realistic/`, any `corpus_tier`, with ProjectMIR reference areas; #132), `realistic-new-only` (explicit standalone `#11` `--new-only` subset, 0 ProjectMIR references), or `dissertation-preassembled` (validated preassembled `#11` profile with `projectmir_reference.jsonl`) |
 | `modes` | `full 1 4` | Interleaved solver modes (`full` = per-type `largest_rectangles_by_type`; integers = pruned `largest()` thread counts) |
 | `repeats` | `3` | Interleaved repeats per `(case, mode)` for median, min, max, and spread |
 | `timeout_seconds` | `120` | Per-invocation timeout (use `300`+ for stress runs) |
 | `run_checks` | `true` | Run exact verification (`general_corpus.py check` for general workloads, or `profile_runner.py --check-only` with `choi_benchmark --check` + ProjectMIR area checks for realistic/dissertation workloads). A single check timeout never skips independent timing; check failure status is retained in `report.md` and fails the job after artifacts upload |
 | `include_assembly_counters` | `true` | Also run `experiment_assembly` for steady operation counts |
 | `corpus_ref` | `""` | Git ref for `realistic-new-only` (e.g. `#11` source ref) or a cleared `dissertation-preassembled` profile. Note: every branch of a public repository is public; never place private dissertation inputs on a branch of a public repository |
-| `corpus_tier` | `smoke` | `smoke`, `core`, `stress`, or `all` (validated against expected size and ProjectMIR coverage for `dissertation-preassembled`) |
+| `corpus_tier` | `smoke` | `smoke`, `core`, `stress`, or `all` (validated against expected size and ProjectMIR coverage for `realistic` and `dissertation-preassembled`) |
 | `confirm_corpus_cleared` | `false` | Privacy guard: must be `true` to run `dissertation-preassembled` on a public repository |
 
 ### Example CLI dispatches
@@ -73,9 +73,9 @@ Each run uploads `profile-<workload>-<short_sha>-run<run_id>` containing:
 
 ## Local & Private Reproduction
 
-Every branch of a public repository is public. Keep private dissertation corpora (#11) out of
-public repository branches and run the exact same runner locally or in a separate private
-repository (with an interactive in-place terminal progress bar on TTYs):
+Every branch of a public repository is public. Keep any private corpus out of public
+repository branches and run the exact same runner locally or in a separate private
+repository. The #11 realistic corpus is synthetic and public (`tests/corpus/realistic/`, #132) (with an interactive in-place terminal progress bar on TTYs):
 
 ```sh
 # 1. Build Release benchmark targets (no CHOI_FAST_TESTS)
@@ -101,7 +101,7 @@ python3 tools/profile_runner.py \
   --assembly-binary build/experiment_assembly
 ```
 
-For the **private dissertation corpus** (#11), assemble `corpus.json` in a private environment using `tools/realistic_corpus.py --projectmir <path> --profile <smoke|core|all> --output <dir>` and pass `<dir>/corpus.json` to `tools/profile_runner.py` above. Keep those artifacts private unless cleared for hosted CI.
+For the **realistic corpus** (#11, public since #132), select a profile with `tools/realistic_corpus.py --committed --profile <smoke|core|all> --output <dir>` and pass `<dir>/corpus.json` to `tools/profile_runner.py` above (add `--tier stress` on the `all` profile for the stress tier). `--projectmir <path>` needs a ProjectMIR checkout containing the manifest's revision, which is no longer in ProjectMIR's public history.
 
 For **hot-spot profiler captures** on the slowest case from `summary.csv`:
 
