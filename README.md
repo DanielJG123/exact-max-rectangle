@@ -285,6 +285,10 @@ emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL rele
   `largest_rectangles`, and `largest_by_type` accept any object exposing a GeoJSON Polygon
   `__geo_interface__` (such as `shapely.Polygon` without holes), and `Rectangle` exposes
   `__geo_interface__` and `Rectangle.to_shapely()` without adding hard runtime dependencies.
+  These exports use float64 corners in the input coordinate system and raise `ValueError`
+  if rounding produces non-finite coordinates or an invalid polygon. Use `r.exact` for
+  exact coordinates. Reproject geographic exports to longitude and latitude before writing
+  GeoJSON, as shown in the GeoPandas example.
 - **Runnable Python examples & plots:** see [`examples/python/`](examples/python/) for
   end-to-end scripts covering basics and exact algebraic numbers, Matplotlib plotting,
   Shapely (`MultiPolygon`, hole rejection, collinear cleanup), GeoPandas/GeoJSON (with UTM

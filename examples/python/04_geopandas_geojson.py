@@ -6,7 +6,7 @@ Demonstrates:
 - Projecting from geographic degrees (EPSG:4326) to a metric planar CRS (UTM) before solving,
   since the solver operates in planar Cartesian coordinates
 - Adding max-rectangle area, type, and geometry columns using __geo_interface__ / to_shapely()
-- Exporting the resulting rectangles back to GeoJSON
+- Reprojecting the resulting rectangles to WGS84 for GeoJSON export
 """
 
 from __future__ import annotations
@@ -87,7 +87,6 @@ def run_on_geodataframe(gdf_wgs84: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, 
     types: list[str] = []
     exact_decimals: list[str] = []
     rect_geoms = []
-    rect_features: list[dict[str, Any]] = []
 
     for row in projected.itertuples():
         # Shapely polygons pass straight into largest_rectangle() via __geo_interface__.
@@ -96,17 +95,8 @@ def run_on_geodataframe(gdf_wgs84: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, 
         areas.append(r.area)
         types.append(r.type)
         exact_decimals.append(r.exact.area.decimal(15))
-        # Results drop straight into Shapely / GeoJSON via __geo_interface__.
+        # Keep the Shapely rectangles in UTM for analysis.
         rect_geoms.append(shape(r))
-        rect_features.append({
-            "type": "Feature",
-            "properties": {
-                "name": row.name,
-                "max_rect_type": r.type,
-                "max_rect_area_m2": r.area,
-            },
-            "geometry": r.__geo_interface__,
-        })
 
     projected["floor_area_m2"] = projected.geometry.area
     projected["max_rect_area_m2"] = areas
@@ -115,6 +105,20 @@ def run_on_geodataframe(gdf_wgs84: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, 
     projected["fill_ratio"] = projected["max_rect_area_m2"] / projected["floor_area_m2"]
     projected["max_rect_geom"] = gpd.GeoSeries(rect_geoms, crs=utm_crs, index=projected.index)
 
+    # GeoJSON uses WGS84 longitude and latitude. Reproject the export geometry only.
+    geographic_rects = projected["max_rect_geom"].to_crs(epsg=4326)
+    rect_features = [
+        {
+            "type": "Feature",
+            "properties": {
+                "name": row.name,
+                "max_rect_type": row.max_rect_type,
+                "max_rect_area_m2": row.max_rect_area_m2,
+            },
+            "geometry": geometry.__geo_interface__,
+        }
+        for row, geometry in zip(projected.itertuples(), geographic_rects)
+    ]
     out_geojson = {"type": "FeatureCollection", "features": rect_features}
     return projected, out_geojson
 

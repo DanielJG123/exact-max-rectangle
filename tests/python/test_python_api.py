@@ -720,7 +720,7 @@ def test_geo_interface_input_and_output_pure_python():
     ring_out = geo_out["coordinates"][0]
     assert len(ring_out) == 5
     assert ring_out[0] == ring_out[-1]
-    assert json.loads(json.dumps(geo_out))["type"] == "Polygon"
+    assert json.loads(json.dumps(geo_out, allow_nan=False))["type"] == "Polygon"
 
     # Polygons with holes (#87) and non-Polygon geometries raise clear ValueErrors
     hole = ((1, 1), (1, 2), (2, 2), (2, 1), (1, 1))
@@ -730,6 +730,30 @@ def test_geo_interface_input_and_output_pure_python():
         emr.largest_rectangle(GeoObj({"type": "MultiPolygon", "coordinates": ((l_ring,),)}))
     with pytest.raises(ValueError, match="Polygon"):
         emr.largest_rectangle(GeoObj({"type": "Point", "coordinates": (0, 0)}))
+
+
+@pytest.mark.parametrize(
+    ("origin", "side", "diagnostic"),
+    [(0, 10**400, "not finite"), (2**60, 1, "do not form a valid polygon")],
+    ids=["overflow", "collapsed"],
+)
+def test_rectangle_export_rejects_unrepresentable_geometry(origin, side, diagnostic):
+    end = origin + side
+    rect = emr.largest_rectangle([(origin, origin), (end, origin), (end, end), (origin, end)])
+    assert rect is not None
+    assert rect.exact.area.as_fraction() == side**2
+    with pytest.raises(ValueError, match=diagnostic):
+        _ = rect.__geo_interface__
+
+
+@pytest.mark.parametrize("origin, side", [(0, 10**400), (2**60, 1)], ids=["overflow", "collapsed"])
+def test_to_shapely_rejects_unrepresentable_geometry(origin, side):
+    pytest.importorskip("shapely")
+    end = origin + side
+    rect = emr.largest_rectangle([(origin, origin), (end, origin), (end, end), (origin, end)])
+    assert rect is not None
+    with pytest.raises(ValueError, match="float64"):
+        rect.to_shapely()
 
 
 def test_shapely_geo_interface_and_to_shapely_roundtrip(monkeypatch):

@@ -72,8 +72,18 @@ def test_04_geopandas_geojson():
     payload = json.loads(geojson_text)
     assert payload["type"] == "FeatureCollection"
     assert len(payload["features"]) == 3
-    for feat in payload["features"]:
-        assert feat["geometry"]["type"] == "Polygon"
+    from shapely.geometry import shape
+
+    projected_rects = gdf["max_rect_geom"]
+    assert projected_rects.crs == gdf.crs
+    expected = projected_rects.to_crs(epsg=4326)
+    for i, feat in enumerate(payload["features"]):
+        geometry = feat["geometry"]
+        assert geometry["type"] == "Polygon"
+        assert all(-0.129 < lon < -0.126 and 51.507 < lat < 51.508
+                   for lon, lat in geometry["coordinates"][0])
+        assert shape(geometry).equals_exact(expected.iloc[i], tolerance=1e-12)
+        assert feat["properties"]["max_rect_area_m2"] == gdf["max_rect_area_m2"].iloc[i]
 
 
 def test_05_numpy():

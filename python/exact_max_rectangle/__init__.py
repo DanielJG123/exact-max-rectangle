@@ -179,9 +179,28 @@ ExactNumber.__ge__ = _exact_ge  # type: ignore[method-assign]
 ExactNumber.__hash__ = _exact_hash  # type: ignore[method-assign]
 
 
+def _rect_export_corners(rectangle: Rectangle) -> tuple[tuple[float, float], ...]:
+    corners = rectangle.corners
+    if any(not math.isfinite(coord) for corner in corners for coord in corner):
+        raise ValueError("rectangle coordinates are not finite in float64. Use r.exact for exact coordinates.")
+
+    # Test the rounded geometry exactly so that the turn calculation itself cannot
+    # overflow, underflow, or lose a small turn between large coordinates.
+    points = [(Fraction(x), Fraction(y)) for x, y in corners]
+    for i, (bx, by) in enumerate(points):
+        ax, ay = points[i - 1]
+        cx, cy = points[(i + 1) % len(points)]
+        if (bx - ax) * (cy - by) <= (by - ay) * (cx - bx):
+            raise ValueError("rectangle corners do not form a valid polygon in float64. Use r.exact for exact coordinates.")
+    return corners
+
+
 def _rect_geo_interface(self: Rectangle) -> dict[str, Any]:
-    """GeoJSON / Python ``__geo_interface__`` Polygon representation (float64 display corners)."""
-    ring = tuple((float(x), float(y)) for x, y in self.corners)
+    """Return a closed Polygon mapping in the input coordinate system.
+
+    Raises ValueError if the float64 corners are non-finite or fail to form a valid polygon.
+    """
+    ring = _rect_export_corners(self)
     return {"type": "Polygon", "coordinates": ((*ring, ring[0]),)}
 
 
@@ -189,7 +208,8 @@ def _rect_to_shapely(self: Rectangle) -> Any:
     """Return a ``shapely.Polygon`` of this rectangle's double-precision corners.
 
     Requires the optional ``shapely`` package (``pip install exact-max-rectangle[examples]``).
-    Shapely stores float64 coordinates; use ``r.exact`` for exact algebraic coordinates and area.
+    Shapely stores float64 coordinates. Raises ValueError if those corners are non-finite
+    or fail to form a valid polygon. Use ``r.exact`` for exact algebraic coordinates and area.
     """
     try:
         from shapely.geometry import Polygon
@@ -198,7 +218,7 @@ def _rect_to_shapely(self: Rectangle) -> Any:
             "Rectangle.to_shapely() requires shapely; install it with "
             "'pip install shapely' or 'pip install exact-max-rectangle[examples]'"
         ) from exc
-    return Polygon(self.corners)
+    return Polygon(_rect_export_corners(self))
 
 
 Rectangle.__geo_interface__ = property(_rect_geo_interface)  # type: ignore[attr-defined]
