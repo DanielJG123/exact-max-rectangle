@@ -310,6 +310,39 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn("50785c8/general-smoke-run46304636234", out.getvalue())
         self.assertTrue(d1.is_dir())
 
+    def test_check_strips_fragments_and_validates_markdown_reference_links(self):
+        bundle = make_run_dir(self.repo / "spec/profile/runs/3aed523/local")
+        (bundle / "hotspots.md").write_text("# Timings\n", encoding="utf-8")
+        # Inline link containing ../spec/profile/runs/...#timings must strip the fragment on both passes.
+        example = self.repo / "spec/example.md"
+        example.write_text(
+            "See [Timings](../spec/profile/runs/3aed523/local/hotspots.md#timings) "
+            "and [Summary][ok-ref] and [ok-short] and [ok-collapsed][].\n"
+            "\n"
+            "[ok-ref]: profile/runs/3aed523/local/report.md#section\n"
+            "[ok-short]: profile/runs/3aed523/local/hotspots.md?raw=1#timings\n"
+            "[ok-collapsed]: profile/runs/3aed523/local/\n"
+            "[unused-ref]: profile/runs/3aed523/local/unused-missing.md\n",
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 0)
+        self.assertIn("3 linked bundle(s), 3 complete, 0 broken", out.getvalue())
+
+        # A used reference link pointing to a missing file must fail.
+        example.write_text(
+            "See [Missing output][profile].\n"
+            "\n"
+            "[profile]: profile/runs/3aed523/local/missing.md\n",
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pa.cmd_check(type("A", (), {"root": str(self.repo)})()), 1)
+        self.assertIn("spec/profile/runs/3aed523/local/missing.md", out.getvalue())
+        self.assertIn("1 linked bundle(s), 0 complete, 1 broken", out.getvalue())
+
 
 class ReleaseNotesTests(unittest.TestCase):
     def test_profile_bundle_links_use_the_release_tag(self):

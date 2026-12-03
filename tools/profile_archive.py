@@ -59,6 +59,10 @@ RUN_LINE_RE = re.compile(r"\bruns?\b", re.IGNORECASE)
 RUN_ID_RE = re.compile(r"(?<![0-9A-Za-z.])(\d{10,12})(?![0-9A-Za-z])")
 RUN_URL_RE = re.compile(r"actions/runs/(\d{6,})")
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[^)]*)?\)")
+MD_REF_DEF_RE = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?(?:\s+.*)?$")
+MD_REF_LINK_RE = re.compile(r"\[([^\]]+)\]\[([^\]]*)\]")
+MD_SHORTCUT_REF_RE = re.compile(r"\[([^\]]+)\](?![(\[:])")
+MD_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 RUNS_PATH_RE = re.compile(
     r"\bspec/profile/runs/([0-9a-f]{7,40})/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:/([^\s`'\"\)\],;<>]*))?"
 )
@@ -329,6 +333,14 @@ def cited_runs(root: pathlib.Path) -> dict[str, list[str]]:
     return cites
 
 
+def _strip_fragment_and_query(target: str) -> str:
+    return target.split("#", 1)[0].split("?", 1)[0]
+
+
+def _norm_md_label(label: str) -> str:
+    return re.sub(r"\s+", " ", label.strip()).casefold()
+
+
 def cited_bundles(root: pathlib.Path) -> dict[tuple[pathlib.PurePosixPath, pathlib.PurePosixPath], list[str]]:
     """Map (bundle_rel, target_rel) -> ["path:line", ...] for archive paths linked under spec/."""
     runs_parts = RUNS_DIR.parts
@@ -338,18 +350,68 @@ def cited_bundles(root: pathlib.Path) -> dict[tuple[pathlib.PurePosixPath, pathl
         if RUNS_DIR.as_posix() in md_rel.as_posix():
             continue  # archived reports cite their own run
         md_dir = md_rel.parent.as_posix()
-        for no, line in enumerate(md.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        lines = md.read_text(encoding="utf-8", errors="replace").splitlines()
+
+        # Pass 1: collect CommonMark link reference definitions outside fenced code blocks.
+        ref_defs: dict[str, str] = {}
+        ref_def_lines: set[int] = set()
+        fence: str | None = None
+        for no, line in enumerate(lines, 1):
+            fm = MD_FENCE_RE.match(line)
+            if fm:
+                marker = fm.group(1)
+                if fence is None:
+                    fence = marker[0] * len(marker)
+                elif marker[0] == fence[0] and len(marker) >= len(fence) and not line[fm.end():].strip():
+                    fence = None
+                continue
+            if fence is not None:
+                continue
+            dm = MD_REF_DEF_RE.match(line)
+            if dm:
+                ref_def_lines.add(no)
+                ref_defs.setdefault(_norm_md_label(dm.group(1)), dm.group(2))
+
+        # Pass 2: collect inline links, used reference links (full/collapsed/shortcut), and repo-relative paths.
+        fence = None
+        for no, line in enumerate(lines, 1):
+            fm = MD_FENCE_RE.match(line)
+            if fm:
+                marker = fm.group(1)
+                if fence is None:
+                    fence = marker[0] * len(marker)
+                elif marker[0] == fence[0] and len(marker) >= len(fence) and not line[fm.end():].strip():
+                    fence = None
+                continue
             loc = f"{md_rel.as_posix()}:{no}"
             candidates: list[tuple[str, bool]] = []
-            for raw_target in MD_LINK_RE.findall(line):
-                target = raw_target.split("#", 1)[0].split("?", 1)[0]
-                if not target or "://" in target or target.startswith("/"):
-                    continue
-                candidates.append((posixpath.normpath(posixpath.join(md_dir, target)), True))
-            for m in RUNS_PATH_RE.finditer(line):
-                solver, bundle, sub = m.group(1), m.group(2), (m.group(3) or "").rstrip(".,;:")
-                path_str = f"{RUNS_DIR.as_posix()}/{solver}/{bundle}" + (f"/{sub}" if sub else "")
-                candidates.append((posixpath.normpath(path_str), False))
+            if fence is None and no not in ref_def_lines:
+                md_targets: list[str] = []
+                # Mask inline and full/collapsed reference links so shortcut matching does not re-parse them.
+                masked = line
+                for m in MD_LINK_RE.finditer(line):
+                    md_targets.append(m.group(1))
+                masked = MD_LINK_RE.sub(lambda m: " " * len(m.group(0)), masked)
+                for m in MD_REF_LINK_RE.finditer(masked):
+                    label = _norm_md_label(m.group(2) if m.group(2).strip() else m.group(1))
+                    if label in ref_defs:
+                        md_targets.append(ref_defs[label])
+                masked = MD_REF_LINK_RE.sub(lambda m: " " * len(m.group(0)), masked)
+                for m in MD_SHORTCUT_REF_RE.finditer(masked):
+                    label = _norm_md_label(m.group(1))
+                    if label in ref_defs:
+                        md_targets.append(ref_defs[label])
+                for raw_target in md_targets:
+                    target = _strip_fragment_and_query(raw_target)
+                    if not target or "://" in target or target.startswith("/"):
+                        continue
+                    candidates.append((posixpath.normpath(posixpath.join(md_dir, target)), True))
+            if no not in ref_def_lines:
+                for m in RUNS_PATH_RE.finditer(line):
+                    solver, bundle = m.group(1), m.group(2)
+                    sub = _strip_fragment_and_query(m.group(3) or "").rstrip(".,;:")
+                    path_str = f"{RUNS_DIR.as_posix()}/{solver}/{bundle}" + (f"/{sub}" if sub else "")
+                    candidates.append((posixpath.normpath(path_str), False))
             seen_on_line: set[tuple[pathlib.PurePosixPath, pathlib.PurePosixPath]] = set()
             for norm, is_md_link in candidates:
                 parts = pathlib.PurePosixPath(norm).parts
