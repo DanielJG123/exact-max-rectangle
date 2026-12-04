@@ -422,9 +422,10 @@ ProjectMIR follows the same paper, so it cannot catch a misreading the two solve
 `tools/convex_reference.py` does not use the paper at all. At a fixed angle, the largest
 rectangle in a convex polygon solves a concave program (maximize log width + log height
 with every corner inside every edge's half-plane); the tool solves it with SciPy at 720
-angles over a quarter turn and refines the best one. Its areas are floating-point lower
-bounds on the optimum, so a reference area clearly above the solver's would be a larger
-feasible rectangle the solver missed. The 300 seeded convex integer polygons and their
+angles over a quarter turn and refines the best one. The search uses floating-point
+feasibility tolerances and samples orientations. If a reference area exceeds the solver's
+beyond the comparison tolerance, verify a feasible rectangle independently before
+concluding that the solver missed one. The 300 seeded convex integer polygons and their
 reference areas are committed in `tests/corpus/convex_reference/`:
 
     cmake --build build --target choi_benchmark
