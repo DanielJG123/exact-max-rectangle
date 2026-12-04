@@ -147,7 +147,7 @@ You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, at 
 pinned `v0.2.1` release of
 [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)).
 Download its release archive, verify its SHA-256 against the digest pinned in
-[`tools/prs-release.sha256`](tools/prs-release.sha256) (and upstream `SHA256SUMS.txt` on the
+[`tools/prs-release.sha256`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tools/prs-release.sha256) (and upstream `SHA256SUMS.txt` on the
 `v0.2.1` release), and extract it. The extracted directory is a CMake prefix:
 
 ```sh
@@ -201,7 +201,7 @@ add_executable(rectangle_example main.cpp)
 target_link_libraries(rectangle_example PRIVATE choi::choi)
 ```
 
-Use [`tests/package_consumer/main.cpp`](tests/package_consumer/main.cpp) as
+Use [`tests/package_consumer/main.cpp`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tests/package_consumer/main.cpp) as
 `main.cpp`. It calls `choi::largest_rectangle` and checks that the area is exactly 12.
 
 ```sh
@@ -289,12 +289,12 @@ emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL rele
   if rounding produces non-finite coordinates or an invalid polygon. Use `r.exact` for
   exact coordinates. Reproject geographic exports to longitude and latitude before writing
   GeoJSON, as shown in the GeoPandas example.
-- **Runnable Python examples & plots:** see [`examples/python/`](examples/python/) for
+- **Runnable Python examples & plots:** see [`examples/python/`](https://github.com/DanielJG123/exact-max-rectangle/tree/main/examples/python) for
   end-to-end scripts covering basics and exact algebraic numbers, Matplotlib plotting,
   Shapely (`MultiPolygon`, hole rejection, collinear cleanup), GeoPandas/GeoJSON (with UTM
   metric projection), and NumPy `(n, 2)` arrays (`pip install "exact-max-rectangle[examples]"`).
 
-![Largest inscribed rectangle in a skewed hexagon](examples/python/figures/largest_rectangle.png)
+![Largest inscribed rectangle in a skewed hexagon](https://raw.githubusercontent.com/DanielJG123/exact-max-rectangle/main/examples/python/figures/largest_rectangle.png)
 
 - **LGPL & third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
   and GMP (LGPL-3.0-or-later), statically link `nanobind` (BSD-3-Clause), and bundle
@@ -485,7 +485,7 @@ size-scaling exponents (issue #10), run **Actions → Profile → Run workflow**
 `workflow_call` after publishing the GitHub Release (larger and dissertation runs remain
 manual). It streams a live progress bar with ETA and heartbeats, publishes a Markdown
 summary, and uploads raw repeats and CSVs as artifacts. See
-[docs/profiling-workflow.md](docs/profiling-workflow.md) for inputs, local reproduction via
+[docs/profiling-workflow.md](https://github.com/DanielJG123/exact-max-rectangle/blob/main/docs/profiling-workflow.md) for inputs, local reproduction via
 `tools/profile_runner.py`, and the realistic corpus (`tests/corpus/realistic/`).
 
 ## Deviations from the paper
