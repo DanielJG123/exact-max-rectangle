@@ -196,7 +196,7 @@ packages may also be installed into a single prefix. A minimal consumer `CMakeLi
 ```cmake
 cmake_minimum_required(VERSION 3.18)
 project(rectangle_example LANGUAGES CXX)
-find_package(choi_exact 0.1 CONFIG REQUIRED)
+find_package(choi_exact 0.2 CONFIG REQUIRED)
 add_executable(rectangle_example main.cpp)
 target_link_libraries(rectangle_example PRIVATE choi::choi)
 ```
@@ -218,8 +218,8 @@ To produce the release archive from that configuration, run
 
 Prebuilt wheels (`.whl`) and source distributions (`.tar.gz`) will be published on
 [GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) and on
-[PyPI](https://pypi.org/project/exact-max-rectangle/) starting with the next release
-after `v0.1.0` (`v0.1.0` contains the C++ package only). Once published:
+[PyPI](https://pypi.org/project/exact-max-rectangle/) starting with `v0.2.0`. The
+`v0.1.0` release contains only the C++ package. Once `v0.2.0` is published:
 
 ```sh
 pip install exact-max-rectangle

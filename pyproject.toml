@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "exact-max-rectangle"
-version = "0.1.0"
+version = "0.2.0"
 description = "Exact maximum-area inscribed rectangle in a simple polygon (Choi, Lee, and Ahn algorithm)"
 readme = "README.md"
 license = { file = "LICENSE" }
