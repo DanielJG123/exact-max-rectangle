@@ -18,10 +18,12 @@ name: Profile
 #   is preserved in report.md/run.json and fails the job after artifacts are uploaded.
 # - Automated releases run only the public general-smoke baseline on the released tag;
 #   larger stress/scaling and dissertation runs remain strictly manual.
-# - Public general-purpose, scaling, and standalone realistic-new-only workloads run
-#   on hosted CI. Full dissertation-preassembled runs require cleared inputs with
-#   validated profile/size/ProjectMIR reference coverage (every branch of a public
-#   repository is public; run private dissertation data locally or in a private repo).
+# - Public general-purpose, scaling and realistic workloads run on hosted CI. The
+#   realistic workload (#132) reads the full #11 corpus committed in
+#   tests/corpus/realistic (synthetic inputs, public), with ProjectMIR reference areas.
+#   realistic-new-only and dissertation-preassembled remain for archived corpus refs;
+#   dissertation-preassembled still requires cleared inputs (every branch of a public
+#   repository is public).
 on:
   release:
     types: [published]
@@ -85,6 +87,7 @@ on:
           - general-all
           - scaling-smoke
           - scaling-full
+          - realistic
           - realistic-new-only
           - dissertation-preassembled
       modes:
@@ -128,7 +131,7 @@ on:
         default: ''
         type: string
       corpus_tier:
-        description: 'Profile tier for realistic-new-only or dissertation-preassembled'
+        description: 'Profile tier for realistic, realistic-new-only or dissertation-preassembled'
         required: false
         default: 'smoke'
         type: choice
@@ -142,6 +145,14 @@ on:
         required: false
         default: false
         type: boolean
+      scope_policy:
+        description: 'Expected input scope policy (use general-position for pre-#98 solver_ref runs)'
+        required: false
+        default: 'current'
+        type: choice
+        options:
+          - current
+          - general-position
 
 permissions:
   contents: read
@@ -204,9 +215,17 @@ jobs:
           MODES: ${{ inputs.modes || 'full 1 4' }}
           REPEATS: ${{ inputs.repeats || '3' }}
           TIMEOUT_S: ${{ inputs.timeout_seconds || '120' }}
+          SCOPE_POLICY: ${{ inputs.scope_policy || 'current' }}
           INPUT_RUN_CHECKS: ${{ inputs.run_checks }}
           INPUT_INCLUDE_ASM: ${{ inputs.include_assembly_counters }}
         run: |
+          case "$SCOPE_POLICY" in
+            current|general-position) ;;
+            *)
+              echo "::error::Unknown scope_policy: $SCOPE_POLICY (expected current or general-position)"
+              exit 1
+              ;;
+          esac
           # Resolve typed boolean inputs without GitHub Actions `&& ... || 'true'`
           # fallback so `false` is preserved on workflow_dispatch and workflow_call,
           # while `release` (where inputs are unset/empty) defaults both to `true`.
@@ -238,6 +257,7 @@ jobs:
             echo "modes=$MODES"
             echo "repeats=$REPEATS"
             echo "timeout_seconds=$TIMEOUT_S"
+            echo "scope_policy=$SCOPE_POLICY"
             echo "run_checks=$RUN_CHECKS"
             echo "include_assembly_counters=$INCLUDE_ASM"
             echo "runner_image=$RUNNER_IMAGE"
@@ -272,6 +292,7 @@ jobs:
             echo "modes=$MODES"
             echo "repeats=$REPEATS"
             echo "timeout_s=$TIMEOUT_S"
+            echo "scope_policy=$SCOPE_POLICY"
             echo "run_checks=$RUN_CHECKS"
             echo "include_asm=$INCLUDE_ASM"
             echo "solver_sha=$SOLVER_SHA"
@@ -330,6 +351,23 @@ jobs:
                 python3 tooling/tools/benchmark.py rings --family "$fam" --sizes 8 12 16 24 32 --seeds 3 >> workload-input/scaling_rings.txt
               done
               INPUT_FILE="workload-input/scaling_rings.txt"
+              ;;
+            realistic)
+              # The full #11 corpus committed in this repository (#132), with ProjectMIR
+              # reference areas; the derived profiles match the section 9.7 digests.
+              PROFILE="$CORPUS_TIER"
+              if [ "$PROFILE" = "stress" ]; then
+                PROFILE="all"
+              fi
+              python3 tooling/tools/realistic_corpus.py --committed --profile "$PROFILE" --output workload-input
+              INPUT_FILE="workload-input/corpus.json"
+              CHECK_KIND="corpus"
+              WORKLOAD_LABEL="realistic-${CORPUS_TIER}"
+              if [ "$CORPUS_TIER" = "stress" ]; then
+                EXTRA_VALIDATOR_ARGS="--tier stress --expect-profile stress --require-projectmir"
+              else
+                EXTRA_VALIDATOR_ARGS="--expect-profile $CORPUS_TIER --require-projectmir"
+              fi
               ;;
             realistic-new-only)
               # Explicitly standalone non-ProjectMIR subset from #11 (0 ProjectMIR references).
@@ -400,6 +438,7 @@ jobs:
           WORKLOAD_LABEL: ${{ steps.workload.outputs.workload_label }}
           VALIDATOR_ARGS: ${{ steps.workload.outputs.validator_args }}
           TIMEOUT_S: ${{ steps.env.outputs.timeout_s }}
+          SCOPE_POLICY: ${{ steps.env.outputs.scope_policy }}
           SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
           RAY_SHA: ${{ steps.env.outputs.ray_sha }}
           BUILD_DESC: ${{ steps.env.outputs.build_desc }}
@@ -411,6 +450,7 @@ jobs:
               build-solver/choi_benchmark \
               "$CHECK_DIR" \
               --tier "$CHECK_TIER" \
+              --scope-policy "$SCOPE_POLICY" \
               --timeout "$TIMEOUT_S" \
               --results "$CHECK_CSV"
             RC=$?
@@ -423,6 +463,7 @@ jobs:
               profile-output \
               --check-only \
               --check-output "$CHECK_CSV" \
+              --scope-policy "$SCOPE_POLICY" \
               --solver-rev "$SOLVER_SHA" \
               --ray-rev "$RAY_SHA" \
               --build "$BUILD_DESC" \
@@ -449,6 +490,7 @@ jobs:
           MODES: ${{ steps.env.outputs.modes }}
           REPEATS: ${{ steps.env.outputs.repeats }}
           TIMEOUT_S: ${{ steps.env.outputs.timeout_s }}
+          SCOPE_POLICY: ${{ steps.env.outputs.scope_policy }}
           INCLUDE_ASM: ${{ steps.env.outputs.include_asm }}
           SOLVER_SHA: ${{ steps.env.outputs.solver_sha }}
           RAY_SHA: ${{ steps.env.outputs.ray_sha }}
@@ -479,6 +521,7 @@ jobs:
             profile-output \
             --overwrite \
             --workload-name "$WORKLOAD_LABEL" \
+            --scope-policy "$SCOPE_POLICY" \
             --solver-rev "$SOLVER_SHA" \
             --ray-rev "$RAY_SHA" \
             --build "$BUILD_DESC" \
