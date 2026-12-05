@@ -1,89 +1,186 @@
 # exact-max-rectangle
 
-An exact implementation of Yujin Choi, Seungjun Lee and Hee-Kap Ahn's algorithm for the
-largest rectangle, in any orientation, inside a simple polygon (*Maximum-area and
-maximum-perimeter rectangles in polygons*, Comput. Geom. 94:101710, 2021,
+Find the exact maximum-area rectangle—at any orientation—inscribed in a simple polygon.
+Available as a **Python package on [PyPI](https://pypi.org/project/exact-max-rectangle/)**
+with prebuilt wheels on Linux, Windows, and macOS (no C++ toolchain or math library setup
+required), and as a **header-only C++17 CMake package** on
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases).
+
+This is an independent implementation of Yujin Choi, Seungjun Lee and Hee-Kap Ahn's
+algorithm (*Maximum-area and maximum-perimeter rectangles in polygons*, Comput. Geom.
+94:101710, 2021,
 [doi:10.1016/j.comgeo.2020.101710](https://doi.org/10.1016/j.comgeo.2020.101710);
-arXiv:1910.08686). This is an independent implementation, not written or reviewed by the
-paper's authors; any errors are its own. It is built as the paper describes:
-- staircases maintained with the event map and event queues;
-- rectangles detected at the paper's events;
-- feasibility checked by ray shooting.
+arXiv:1910.08686), not written or reviewed by the paper's authors; any errors are its own.
 
-All arithmetic is exact. Orientations and areas are real algebraic numbers (FLINT `qqbar`),
-and every sign is decided exactly. Input polygons are any simple polygons accepted by
-`prs::SimplePolygon`, including polygons with non-consecutive collinear vertices (such as
-rectilinear floor plans, histograms, and oblique collinear walls); consecutive 180-degree
-vertices can be stripped with `choi::without_straight_angles(ring)`. The paper also covers
-polygons with holes and the maximum-perimeter rectangle; neither is implemented here.
+![Largest inscribed rectangle in a skewed hexagon](https://raw.githubusercontent.com/DanielJG123/exact-max-rectangle/main/examples/python/figures/largest_rectangle.png)
 
-**Status: work in progress.** Every type is implemented and tested, and the results
-agree with an independent exact solver on a corpus of test polygons. Performance work is
-ongoing: type F dominates the running time, and the API may still change.
+## At a glance
 
-The plan, the paper inventory and every reading or departure from the text are in
-`spec/`, mainly `spec/03_assumptions_and_gaps.md` and `spec/06_types_A_F.md`.
+- **Objective:** maximum-area inscribed rectangle at any orientation. The paper also covers
+  polygons with holes and the maximum-perimeter rectangle; neither is implemented here.
+- **Input polygons:** any simple polygon without holes (clockwise or counterclockwise),
+  including polygons with non-consecutive collinear vertices such as rectilinear floor
+  plans, histograms, setbacks, and oblique collinear walls. Consecutive 180-degree
+  (straight-angle) vertices are rejected and can be removed beforehand—in C++ with
+  `choi::without_straight_angles(ring)`, or in Python with Shapely's `simplify(0)` (see
+  [`examples/python/03_shapely.py`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/python/03_shapely.py)).
+- **Exact arithmetic & output:** every sign, orientation, and area is decided exactly using
+  real algebraic numbers (FLINT `qqbar`) with no floating-point tolerances or angle grids.
+  In Python, `int`, `Fraction`, `Decimal`, and `float` coordinates are converted exactly
+  (floats to their exact dyadic rationals), and results expose both float64 geometry
+  (`r.area`, `r.corners`, `r.angle`) and exact algebraic values (`r.exact.area`,
+  `r.exact.corners`, minimal polynomials, certified isolating intervals, and high-precision
+  decimals). In C++, `choi::Rectangle` returns exact `choi::RealRoot` values directly.
+- **Runtime** depends on polygon shape as well as vertex count.
+  In the [`v0.2.0` release smoke run](https://github.com/DanielJG123/exact-max-rectangle/actions/runs/47492991637),
+  eight of nine small fixtures had median runtimes of 14–76 ms on one thread. The 12-vertex corridor
+  took 1.20 s on one thread and 0.47 s on four. The historical `v0.1.0`
+  [benchmark results](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md)
+  on a 4-vCPU `ubuntu-24.04` runner
+  ([`general_smoke_summary.csv`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/profile/general_smoke_summary.csv),
+  [`scaling_full_summary.csv`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/profile/scaling_full_summary.csv))
+  measured the pruned solver at ~0.02–0.09 s for 4–6 vertices, ~0.2–0.9 s for 8 vertices, ~1–6 s
+  for 16 vertices, ~15–20 s on 4 threads (~35–42 s on 1 thread) for 32-vertex non-convex
+  stars, and ~2.5 s (4 threads) / ~4.6 s (1 thread) for 32-vertex convex polygons (~114–128 s
+  at 128 convex vertices).
+- **Status & license:** MIT-licensed (links against LGPL-3.0 FLINT, MPFR, and GMP, which
+  are bundled dynamically in prebuilt Python wheels). Every contact type is implemented and
+  cross-checked against exact references; performance tuning is ongoing and the API may
+  still evolve.
 
-## What it implements
+### Package and consumer names
 
-The paper classifies a largest rectangle by its contacts with the polygon. A side contact
-(sc) is a reflex vertex on a side; a corner contact (cc) is a corner on an edge. Each type
-has its own procedure. `largest_rectangles_by_type` (`include/choi/largest.hpp`) runs them
-all and returns the largest rectangle of each type, exactly.
+| Surface | Name | Usage |
+| --- | --- | --- |
+| PyPI / pip package | `exact-max-rectangle` | `pip install exact-max-rectangle` |
+| Python import module | `exact_max_rectangle` | `import exact_max_rectangle as emr` |
+| CMake package | `choi_exact` | `find_package(choi_exact 0.2 CONFIG REQUIRED)` |
+| CMake target & C++ namespace | `choi::choi` / `choi` | `target_link_libraries(app PRIVATE choi::choi)` |
 
-| Type | Paper | Where | Contacts | Tested against |
-|---|---|---|---|---|
-| A | Section 3 | `type_a.hpp` | ccs on two opposite corners at convex vertices (squares) | brute force (`test_type_a`) |
-| B1, B2 | Sections 4.4, 4.5 | `type_b.hpp` | B1: four scs; B2: three scs and a cc | brute-force reference `tests/b_reference.hpp` (`test_type_b1`, `_b2`) |
-| B3 | Section 4.6, Lemma 14 | `type_b3.hpp`: the paper's per-pair procedure (spec/03 3.19), with the ends where a second vertex reaches the top or right side (3.31), and every corner end where the area falls into the feasible side (3.32); the earlier sweep is `TypeB3Sweep` in `type_b.hpp` | two scs and a cc | the same reference (`test_type_b3`): every interior maximum of the clamped area function is required; other interval ends are each verified: reported by another type, or not a local maximum (3.32) |
-| C, D | Section 5 | `type_cd.hpp`, on `families.hpp` | ccs on two or three corners with one or two scs | brute-force reference `tests/pattern_reference.hpp` (`test_cde_vs_reference`, `test_pattern_reference`); exact self-check (`test_type_cd`); corpus |
-| E | Section 6 | `type_cd.hpp` | an sc on one side, ccs at both ends of the opposite side | brute-force reference `tests/pattern_reference.hpp` (`test_cde_vs_reference`, `test_pattern_reference`); exact self-check (`test_type_cd`); corpus |
-| F | Section 7 | `type_f.hpp` | F1: ccs on three corners; F2: on all four | brute force over every F1 and F2 determining set (`test_type_f`) |
+Jump directly to [C++ usage](#using-it), [C++ installation](#installing-the-c-package),
+[Python examples](https://github.com/DanielJG123/exact-max-rectangle/tree/main/examples/python),
+or the [C++ example](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/largest_rectangle/README.md).
 
-The layers below the types:
+## Python quick start
 
-| Layer | Where | Tested by |
-|---|---|---|
-| Ray shooting and visibility polygons, with rational or algebraic coordinates (`FieldRayShooter`, used for the feasibility checks of types F and B3 in O(log n), spec/06 6.2 and spec/03 3.19) | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) | its own suite; `test_type_f` cross-checks F's shots against an exact scan |
-| Exact algebraic numbers | `algebraic.hpp` | `test_algebraic`, `test_algebraic_rays` |
-| Staircase at a fixed angle (Section 4.1), O(n) traversal of the boundary of V(u) | `staircase.hpp` | `test_staircase`, `test_staircase_construction` |
-| Event catalogue through the rotation (Section 4.2) | `tests/event_catalogue.hpp` | `test_event_catalogue` |
-| Event map, event queue, maintained staircase (Section 4.2) | `event_map.hpp`, `maintained_staircase.hpp` | `test_maintained_staircase`, `test_coincident_events` |
-| Double staircase (Section 4.3) | `double_staircase.hpp` | `test_double_staircase` |
-| Shared family engine and incremental detection for B2, C, D, E (also `TypeB3Sweep`, now used only for measurements and cross-checks) | `families.hpp` | the B2, C, D and E tests compare incremental and recomputed modes exactly |
+Prebuilt wheels (`.whl`) and source distributions (`.tar.gz`) are available on
+[PyPI](https://pypi.org/project/exact-max-rectangle/) and
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) from
+`v0.2.0` onward (`v0.1.0` contains only the C++ package).
 
-Status and limits:
-- C, D and E are compared with a brute-force reference (`tests/pattern_reference.hpp`,
-  spec/07) on three polygons (`test_cde_vs_reference`): every one of the 130 production
-  rectangles is a reference maximum, and of the reference's 134, the 4 not reported are
-  interval ends with an extra contact, classified as hand-overs to another type by that
-  rule, and each is verified: another production type reports it, or it is shown not to
-  be a local maximum (spec/03 3.32). The coverage is small: three polygons of 16, 10
-  and 10 vertices, and D2 occurs once.
-- B3 and C follow the paper's per-candidate O(log n) ray checks (spec/03 3.19, 3.20). C's
-  check at an interval end also isolates roots and scans the n vertices and edges, so it
-  is linear per endpoint candidate (spec/03 3.31). The
-  incremental detection of E still has an O(n^3 log n) upper bound per top contact,
-  above the paper's (spec/03 3.16, 3.18). Families keyed by edge, as the paper counts them,
-  were tried: exact only with extra conditions, and then slower (spec/03 3.36).
-- No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
-  contact conditions exclude them, but that is not proved (spec/03 3.19).
-- Input scope (issues #3, #82, #83; spec/03 3.27, 3.39): every simple polygon accepted by
-  `prs::SimplePolygon` is supported directly by all public entry points in `largest.hpp`,
-  including non-consecutive collinear vertices (such as rectilinear floor plans, rebates,
-  setbacks, and oblique collinear walls). Three consecutive collinear vertices (a 180-degree
-  straight angle) are rejected by `prs::SimplePolygon` and can be stripped with
-  `choi::without_straight_angles(ring)`, which leaves the polygon and its largest rectangle
-  unchanged. `GeneralPositionError` is no longer thrown by any public solver entry point in
-  `largest.hpp`; `choi::collinear_triple(P)` and `choi::require_general_position(P)` remain
-  available in `include/choi/general_position.hpp` for callers that want an explicit
-  general-position check.
-- Output contract for ties and sliding optima (spec/03 3.39): `largest_rectangles` and
-  `largest_all` return distinct globally largest rectangles in canonical order, and
-  `largest_rectangle` / `largest` return the first in that order. A simple polygon cannot
-  have a 1D translation (sliding) continuum of globally largest rectangles; if any
-  algebraic family has constant area over an orientation interval, its closed endpoint
-  placements are reported.
+```sh
+pip install exact-max-rectangle
+```
+
+Run a first example (works outside a source checkout):
+
+```python
+import exact_max_rectangle as emr
+
+poly = [(0, 0), (4, 0), (4, 3), (1, 3)]  # vertices in boundary order
+r = emr.largest_rectangle(poly)
+print(f"type={r.type}, area={r.area:.4f}, angle={r.angle:.4f} rad")
+print("corners:", r.corners)
+
+# Exact algebraic values (never silently rounded):
+print("exact area:", r.exact.area.decimal(digits=30))
+print("min poly:", r.exact.area.minimal_polynomial)
+print("bounds:", r.exact.area.isolating_interval(bits=64))
+```
+
+Key Python API calls and attributes:
+
+```python
+r.type       # "A", "B1", ..., "F"
+r.area       # float approximation (9.0 for the trapezoid above)
+r.corners    # four (x, y) float pairs, counterclockwise
+r.angle      # direction of the first side, radians in [0, pi/2)
+
+r.exact.area                     # ExactNumber backed by FLINT qqbar (hashable & comparable with int/Fraction/float)
+r.exact.area.minimal_polynomial  # primitive integer coefficients (c_0, ..., c_d), c_d > 0
+r.exact.area.isolating_interval(bits=64)  # exact (Fraction, Fraction) isolating bounds
+r.exact.area.decimal(digits=50)  # Arb midpoint decimal string (scientific notation for extreme scales; use isolating_interval() for certified bounds)
+r.exact.corners                  # four (ExactNumber, ExactNumber) pairs, counterclockwise
+
+emr.largest_rectangles(poly)            # every tied largest rectangle, in canonical order
+emr.largest_by_type(poly)               # largest rectangle of each type present
+emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL released)
+```
+
+### Plotting with Matplotlib
+
+Install with `python -m pip install exact-max-rectangle matplotlib`, then paste the code
+into a notebook or a Python script to plot the polygon shown above.
+
+```python
+import exact_max_rectangle as emr
+import matplotlib.pyplot as plt
+from matplotlib.patches import Polygon
+
+vertices = [(0, 0), (4, 1), (6, 4), (3, 7), (-1, 5), (-2, 2)]
+rectangle = emr.largest_rectangle(vertices)
+
+fig, ax = plt.subplots()
+ax.add_patch(Polygon(vertices, facecolor="none", edgecolor="black", label="Input polygon"))
+ax.add_patch(Polygon(rectangle.corners, facecolor="tab:blue", alpha=0.35, label="Largest rectangle"))
+ax.autoscale_view()
+ax.set_aspect("equal")
+ax.legend()
+plt.show()
+```
+
+### Prebuilt wheels & Python details
+
+Prebuilt wheels (Python 3.9–3.13) bundle FLINT 3, MPFR, and GMP dynamically so no C++
+toolchain or math library installation is required on supported platforms:
+
+| Platform | Prebuilt wheel | Notes |
+| --- | --- | --- |
+| **Linux** `x86_64` | `manylinux_2_28_x86_64` | Bundles FLINT 3.1.2, MPFR 4.2.1, GMP 6.3.0 |
+| **Windows** `AMD64` | `win_amd64` | Bundles FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0, OpenBLAS, and MinGW-w64 runtime DLLs |
+| **macOS** Apple Silicon (`arm64`) | `macosx_<runner>_arm64` (`macos-latest`, currently macOS 26+) | Built against Homebrew bottles (FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0). Older macOS versions and Intel (`x86_64`) Macs build from the source distribution. |
+
+On platforms without a matching wheel, `python -m pip install exact-max-rectangle`
+can build from the Python source distribution on PyPI. For a downloaded `v0.2.0`
+Python source distribution, use `python -m pip install ./exact_max_rectangle-0.2.0.tar.gz`.
+Building that release requires FLINT 3.1 or later, MPFR, GMP/GMPXX, CMake 3.18 or
+later, and a C++17 compiler. Ubuntu 24.04 ships FLINT 3.0.1, so install a newer
+FLINT and pass its prefix in `CMAKE_PREFIX_PATH` before building `v0.2.0` there.
+CMake can use an installed `pedestrian_ray_shooting` package on that prefix path
+or fetch its pinned sources.
+
+- **Exactness of inputs & comparisons:** coordinates may be any `numbers.Integral` (such as
+  `int`, `numpy.int32`, `numpy.int64`), `numbers.Rational` (`fractions.Fraction`),
+  `decimal.Decimal`, or `float` / `numbers.Real` (`numpy.float32`, `numpy.float64`). Every
+  finite IEEE-754 float is converted **exactly** to its dyadic rational (`Fraction(x)`), with
+  zero rounding. For decimal values such as `0.1`, pass `Fraction(1, 10)` or `Decimal("0.1")`
+  if you mean the exact tenth rather than the binary float `3602879701896397 / 2**55`.
+  `ExactNumber` supports exact comparisons with `int`, `Fraction`, `Decimal`, and `float`
+  (via `Fraction(x)`), and implements `__hash__` consistent with `__eq__`.
+- **Orientation, collinearity & errors:** both counterclockwise and clockwise simple polygons
+  are accepted (clockwise rings are normalized automatically), including polygons with
+  non-consecutive collinear vertices (such as axis-aligned U-notches and architectural
+  footprints). Invalid inputs — non-simple or zero-area polygons, fewer than 3 vertices,
+  consecutive collinear (straight-angle) vertices, and non-finite coordinates — raise
+  `ValueError` with the C++ library's diagnostic message.
+- **GeoJSON / Shapely / GeoPandas interoperability:** `largest_rectangle`,
+  `largest_rectangles`, and `largest_by_type` accept any object exposing a GeoJSON Polygon
+  `__geo_interface__` (such as `shapely.Polygon` without holes), and `Rectangle` exposes
+  `__geo_interface__` and `Rectangle.to_shapely()` without adding hard runtime dependencies.
+  These exports use float64 corners in the input coordinate system and raise `ValueError`
+  if rounding produces non-finite coordinates or an invalid polygon. Use `r.exact` for
+  exact coordinates. Reproject geographic exports to longitude and latitude before writing
+  GeoJSON, as shown in the GeoPandas example.
+- **Runnable Python examples & plots:** see [`examples/python/`](https://github.com/DanielJG123/exact-max-rectangle/tree/main/examples/python) for
+  end-to-end scripts covering basics and exact algebraic numbers, Matplotlib plotting,
+  Shapely (`MultiPolygon`, hole rejection, collinear cleanup), GeoPandas/GeoJSON (with UTM
+  metric projection), and NumPy `(n, 2)` arrays (`pip install "exact-max-rectangle[examples]"`).
+- **LGPL & third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
+  and GMP (LGPL-3.0-or-later), statically link `nanobind` (BSD-3-Clause), and bundle
+  OpenBLAS (BSD-3-Clause) and MinGW-w64 runtime DLLs on Windows. Full copies of
+  `LGPL-3.0.txt`, `GPL-3.0.txt`, `LICENSE-OpenBLAS.txt`, `LICENSE-nanobind.txt`, bundled
+  version inventories, and relinking instructions are shipped inside every wheel in
+  `exact_max_rectangle/licenses/` and `.dist-info/licenses/`.
 
 ## Using it
 
@@ -122,8 +219,9 @@ several types is labelled with the earliest of them (A, B1, ..., F). `largest_re
 the returned corners independently (a rectangle, its area, inside P).
 
 A runnable example with build instructions and an optional plot lives in
-`examples/largest_rectangle/` (issue #79): it solves the 4x3 rectangle (exact area 12)
-and an L-shaped floor plan against an installed package.
+[`examples/largest_rectangle/`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/largest_rectangle/README.md)
+(issue #79): it solves the 4x3 rectangle (exact area 12) and an L-shaped floor plan against
+an installed package.
 
 ## Installing the C++ package
 
@@ -214,130 +312,74 @@ To install the package from a source checkout, configure with
 To produce the release archive from that configuration, run
 `cpack --config build/CPackConfig.cmake -B dist`.
 
-## Python package
+## What it implements
 
-Prebuilt wheels (`.whl`) and source distributions (`.tar.gz`) are available on
-[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) and
-[PyPI](https://pypi.org/project/exact-max-rectangle/) from `v0.2.0` onward. The
-`v0.1.0` release contains only the C++ package.
+The implementation follows Choi, Lee and Ahn's paper closely:
+- staircases maintained with the event map and event queues;
+- rectangles detected at the paper's events;
+- feasibility checked by ray shooting.
 
-```sh
-pip install exact-max-rectangle
-```
+The plan, the paper inventory and every reading or departure from the text are in
+`spec/`, mainly `spec/03_assumptions_and_gaps.md` and `spec/06_types_A_F.md`.
 
-Prebuilt wheels (Python 3.9–3.13) bundle FLINT 3, MPFR, and GMP dynamically so no C++
-toolchain or math library installation is required on supported platforms:
+The paper classifies a largest rectangle by its contacts with the polygon. A side contact
+(sc) is a reflex vertex on a side; a corner contact (cc) is a corner on an edge. Each type
+has its own procedure. `largest_rectangles_by_type` (`include/choi/largest.hpp`) runs them
+all and returns the largest rectangle of each type, exactly.
 
-| Platform | Prebuilt wheel | Notes |
-| --- | --- | --- |
-| **Linux** `x86_64` | `manylinux_2_28_x86_64` | Bundles FLINT 3.1.2, MPFR 4.2.1, GMP 6.3.0 |
-| **Windows** `AMD64` | `win_amd64` | Bundles FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0, OpenBLAS, and MinGW-w64 runtime DLLs |
-| **macOS** Apple Silicon (`arm64`) | `macosx_<runner>_arm64` (`macos-latest`, currently macOS 26+) | Built against Homebrew bottles (FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0). Older macOS versions and Intel (`x86_64`) Macs build from the source distribution. |
+| Type | Paper | Where | Contacts | Tested against |
+|---|---|---|---|---|
+| A | Section 3 | `type_a.hpp` | ccs on two opposite corners at convex vertices (squares) | brute force (`test_type_a`) |
+| B1, B2 | Sections 4.4, 4.5 | `type_b.hpp` | B1: four scs; B2: three scs and a cc | brute-force reference `tests/b_reference.hpp` (`test_type_b1`, `_b2`) |
+| B3 | Section 4.6, Lemma 14 | `type_b3.hpp`: the paper's per-pair procedure (spec/03 3.19), with the ends where a second vertex reaches the top or right side (3.31), and every corner end where the area falls into the feasible side (3.32); the earlier sweep is `TypeB3Sweep` in `type_b.hpp` | two scs and a cc | the same reference (`test_type_b3`): every interior maximum of the clamped area function is required; other interval ends are each verified: reported by another type, or not a local maximum (3.32) |
+| C, D | Section 5 | `type_cd.hpp`, on `families.hpp` | ccs on two or three corners with one or two scs | brute-force reference `tests/pattern_reference.hpp` (`test_cde_vs_reference`, `test_pattern_reference`); exact self-check (`test_type_cd`); corpus |
+| E | Section 6 | `type_cd.hpp` | an sc on one side, ccs at both ends of the opposite side | brute-force reference `tests/pattern_reference.hpp` (`test_cde_vs_reference`, `test_pattern_reference`); exact self-check (`test_type_cd`); corpus |
+| F | Section 7 | `type_f.hpp` | F1: ccs on three corners; F2: on all four | brute force over every F1 and F2 determining set (`test_type_f`) |
 
-On platforms without a prebuilt wheel, `pip install exact-max-rectangle-<version>.tar.gz`
-builds from source against system FLINT ≥ 3.0, MPFR, GMP/GMPXX, CMake ≥ 3.18, and a C++17
-compiler (with `pedestrian_ray_shooting` installed on `CMAKE_PREFIX_PATH` or fetched via
-CMake `FetchContent`).
+The layers below the types:
 
-### Example
+| Layer | Where | Tested by |
+|---|---|---|
+| Ray shooting and visibility polygons, with rational or algebraic coordinates (`FieldRayShooter`, used for the feasibility checks of types F and B3 in O(log n), spec/06 6.2 and spec/03 3.19) | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) | its own suite; `test_type_f` cross-checks F's shots against an exact scan |
+| Exact algebraic numbers | `algebraic.hpp` | `test_algebraic`, `test_algebraic_rays` |
+| Staircase at a fixed angle (Section 4.1), O(n) traversal of the boundary of V(u) | `staircase.hpp` | `test_staircase`, `test_staircase_construction` |
+| Event catalogue through the rotation (Section 4.2) | `tests/event_catalogue.hpp` | `test_event_catalogue` |
+| Event map, event queue, maintained staircase (Section 4.2) | `event_map.hpp`, `maintained_staircase.hpp` | `test_maintained_staircase`, `test_coincident_events` |
+| Double staircase (Section 4.3) | `double_staircase.hpp` | `test_double_staircase` |
+| Shared family engine and incremental detection for B2, C, D, E (also `TypeB3Sweep`, now used only for measurements and cross-checks) | `families.hpp` | the B2, C, D and E tests compare incremental and recomputed modes exactly |
 
-```python
-import exact_max_rectangle as emr
-
-poly = [(0, 0), (4, 0), (4, 3), (1, 3)]  # vertices in boundary order
-r = emr.largest_rectangle(poly)
-r.type       # "A", "B1", ..., "F"
-r.area       # float approximation (9.0)
-r.corners    # four (x, y) float pairs, counterclockwise
-r.angle      # direction of the first side, radians in [0, pi/2)
-
-# Exact algebraic values (never silently rounded):
-r.exact.area                     # ExactNumber backed by FLINT qqbar (hashable & comparable with int/Fraction/float)
-r.exact.area.minimal_polynomial  # primitive integer coefficients (c_0, ..., c_d), c_d > 0
-r.exact.area.isolating_interval(bits=64)  # exact (Fraction, Fraction) isolating bounds
-r.exact.area.decimal(digits=50)  # Arb midpoint decimal string (scientific notation for extreme scales; use isolating_interval() for certified bounds)
-r.exact.corners                  # four (ExactNumber, ExactNumber) pairs, counterclockwise
-
-emr.largest_rectangles(poly)            # every tied largest rectangle, in canonical order
-emr.largest_by_type(poly)               # largest rectangle of each type present
-emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL released)
-```
-
-- **Exactness of inputs & comparisons:** coordinates may be any `numbers.Integral` (such as
-  `int`, `numpy.int32`, `numpy.int64`), `numbers.Rational` (`fractions.Fraction`),
-  `decimal.Decimal`, or `float` / `numbers.Real` (`numpy.float32`, `numpy.float64`). Every
-  finite IEEE-754 float is converted **exactly** to its dyadic rational (`Fraction(x)`), with
-  zero rounding. For decimal values such as `0.1`, pass `Fraction(1, 10)` or `Decimal("0.1")`
-  if you mean the exact tenth rather than the binary float `3602879701896397 / 2**55`.
-  `ExactNumber` supports exact comparisons with `int`, `Fraction`, `Decimal`, and `float`
-  (via `Fraction(x)`), and implements `__hash__` consistent with `__eq__`.
-- **Orientation, collinearity & errors:** both counterclockwise and clockwise simple polygons
-  are accepted (clockwise rings are normalized automatically), including polygons with
-  non-consecutive collinear vertices (such as axis-aligned U-notches and architectural
-  footprints). Invalid inputs — non-simple or zero-area polygons, fewer than 3 vertices,
-  consecutive collinear (straight-angle) vertices, and non-finite coordinates — raise
-  `ValueError` with the C++ library's diagnostic message.
-- **GeoJSON / Shapely / GeoPandas interoperability:** `largest_rectangle`,
-  `largest_rectangles`, and `largest_by_type` accept any object exposing a GeoJSON Polygon
-  `__geo_interface__` (such as `shapely.Polygon` without holes), and `Rectangle` exposes
-  `__geo_interface__` and `Rectangle.to_shapely()` without adding hard runtime dependencies.
-  These exports use float64 corners in the input coordinate system and raise `ValueError`
-  if rounding produces non-finite coordinates or an invalid polygon. Use `r.exact` for
-  exact coordinates. Reproject geographic exports to longitude and latitude before writing
-  GeoJSON, as shown in the GeoPandas example.
-- **Runnable Python examples & plots:** see [`examples/python/`](https://github.com/DanielJG123/exact-max-rectangle/tree/main/examples/python) for
-  end-to-end scripts covering basics and exact algebraic numbers, Matplotlib plotting,
-  Shapely (`MultiPolygon`, hole rejection, collinear cleanup), GeoPandas/GeoJSON (with UTM
-  metric projection), and NumPy `(n, 2)` arrays (`pip install "exact-max-rectangle[examples]"`).
-
-- **LGPL & third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
-  and GMP (LGPL-3.0-or-later), statically link `nanobind` (BSD-3-Clause), and bundle
-  OpenBLAS (BSD-3-Clause) and MinGW-w64 runtime DLLs on Windows. Full copies of
-  `LGPL-3.0.txt`, `GPL-3.0.txt`, `LICENSE-OpenBLAS.txt`, `LICENSE-nanobind.txt`, bundled
-  version inventories, and relinking instructions are shipped inside every wheel in
-  `exact_max_rectangle/licenses/` and `.dist-info/licenses/`.
-
-### Plotting with Matplotlib
-
-Install with `python -m pip install exact-max-rectangle matplotlib`, then paste
-the code into a notebook or a Python script.
-
-```python
-import exact_max_rectangle as emr
-import matplotlib.pyplot as plt
-from matplotlib.patches import Polygon
-
-vertices = [(0, 0), (4, 1), (6, 4), (3, 7), (-1, 5), (-2, 2)]
-rectangle = emr.largest_rectangle(vertices)
-
-fig, ax = plt.subplots()
-ax.add_patch(Polygon(vertices, facecolor="none", edgecolor="black", label="Input polygon"))
-ax.add_patch(Polygon(rectangle.corners, facecolor="tab:blue", alpha=0.35, label="Largest rectangle"))
-ax.autoscale_view()
-ax.set_aspect("equal")
-ax.legend()
-plt.show()
-```
-
-![Largest inscribed rectangle in a skewed hexagon](https://raw.githubusercontent.com/DanielJG123/exact-max-rectangle/main/examples/python/figures/largest_rectangle.png)
-
-### Releasing
-
-`.github/workflows/release.yml` automates versioned releases (issues #46 and #48):
-
-1. Update the version in `CMakeLists.txt` (`project(choi_exact VERSION X.Y.Z ...)`) and
-   `CITATION.cff` (and `pyproject.toml` once the Python bindings are added).
-2. Push a matching tag `vX.Y.Z` (or `vX.Y.Z-rc.1` for a prerelease). You can also run a
-   dry-run via **Actions -> Release -> Run workflow** without creating a release.
-3. The workflow checks version parity, runs the full CTest suite, builds and verifies the
-   relocatable `exact-max-rectangle-X.Y.Z.tar.gz` CMake package against standalone
-   consumers on Ubuntu, macOS, and Windows (MSYS2), generates `SHA256SUMS.txt`, and
-   publishes a GitHub Release with install notes and checksums.
-4. Once `pyproject.toml` is present (issue #48), the same workflow automatically builds
-   and tests the Python source distribution and multi-platform wheels (`cibuildwheel`),
-   attaches them to the GitHub Release, and optionally publishes them to PyPI via OIDC
-   Trusted Publishing when the `pypi` GitHub environment is configured and the repository
-   variable `PUBLISH_PYPI` is set to `true`.
+Status and limits:
+- C, D and E are compared with a brute-force reference (`tests/pattern_reference.hpp`,
+  spec/07) on three polygons (`test_cde_vs_reference`): every one of the 130 production
+  rectangles is a reference maximum, and of the reference's 134, the 4 not reported are
+  interval ends with an extra contact, classified as hand-overs to another type by that
+  rule, and each is verified: another production type reports it, or it is shown not to
+  be a local maximum (spec/03 3.32). The coverage is small: three polygons of 16, 10
+  and 10 vertices, and D2 occurs once.
+- B3 and C follow the paper's per-candidate O(log n) ray checks (spec/03 3.19, 3.20). C's
+  check at an interval end also isolates roots and scans the n vertices and edges, so it
+  is linear per endpoint candidate (spec/03 3.31). The
+  incremental detection of E still has an O(n^3 log n) upper bound per top contact,
+  above the paper's (spec/03 3.16, 3.18). Families keyed by edge, as the paper counts them,
+  were tried: exact only with extra conditions, and then slower (spec/03 3.36).
+- No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
+  contact conditions exclude them, but that is not proved (spec/03 3.19).
+- Input scope (issues #3, #82, #83; spec/03 3.27, 3.39): every simple polygon accepted by
+  `prs::SimplePolygon` is supported directly by all public entry points in `largest.hpp`,
+  including non-consecutive collinear vertices (such as rectilinear floor plans, rebates,
+  setbacks, and oblique collinear walls). Three consecutive collinear vertices (a 180-degree
+  straight angle) are rejected by `prs::SimplePolygon` and can be stripped with
+  `choi::without_straight_angles(ring)`, which leaves the polygon and its largest rectangle
+  unchanged. `GeneralPositionError` is no longer thrown by any public solver entry point in
+  `largest.hpp`; `choi::collinear_triple(P)` and `choi::require_general_position(P)` remain
+  available in `include/choi/general_position.hpp` for callers that want an explicit
+  general-position check.
+- Output contract for ties and sliding optima (spec/03 3.39): `largest_rectangles` and
+  `largest_all` return distinct globally largest rectangles in canonical order, and
+  `largest_rectangle` / `largest` return the first in that order. A simple polygon cannot
+  have a 1D translation (sliding) continuum of globally largest rectangles; if any
+  algebraic family has constant area over an orientation interval, its closed endpoint
+  placements are reported.
 
 ## Building
 
@@ -385,6 +427,24 @@ Run workflow** starts a fresh run on a selected ref. The **Record tested revisio
 logs the checkout SHA for each runner, which is the test merge commit on pull requests.
 It also logs the pull request head SHA. Each runner uploads available CTest logs as a
 `ctest-logs-<runner>` artifact.
+
+### Releasing
+
+`.github/workflows/release.yml` automates versioned releases (issues #46 and #48):
+
+1. Update the version in `CMakeLists.txt` (`project(choi_exact VERSION X.Y.Z ...)`) and
+   `CITATION.cff` (and `pyproject.toml` once the Python bindings are added).
+2. Push a matching tag `vX.Y.Z` (or `vX.Y.Z-rc.1` for a prerelease). You can also run a
+   dry-run via **Actions -> Release -> Run workflow** without creating a release.
+3. The workflow checks version parity, runs the full CTest suite, builds and verifies the
+   relocatable `exact-max-rectangle-X.Y.Z.tar.gz` CMake package against standalone
+   consumers on Ubuntu, macOS, and Windows (MSYS2), generates `SHA256SUMS.txt`, and
+   publishes a GitHub Release with install notes and checksums.
+4. Once `pyproject.toml` is present (issue #48), the same workflow automatically builds
+   and tests the Python source distribution and multi-platform wheels (`cibuildwheel`),
+   attaches them to the GitHub Release, and optionally publishes them to PyPI via OIDC
+   Trusted Publishing when the `pypi` GitHub environment is configured and the repository
+   variable `PUBLISH_PYPI` is set to `true`.
 
 ## Running the tests
 
@@ -558,6 +618,14 @@ Other readings worth knowing, also in spec/03 and spec/06:
 - sides and areas are reduced by polynomial gcd to remove 0/0 points at axis-aligned
   optima (3.14);
 - the type F readings F1 to F11 (spec/06 6.2).
+
+## Related repositories
+
+| Repository | Role | Language | License |
+| --- | --- | --- | --- |
+| [`exact-max-rectangle`](https://github.com/DanielJG123/exact-max-rectangle) *(this repo)* | Exact maximum-area inscribed rectangle in a simple polygon (pruned & multi-threaded solver, exact algebraic outputs, PyPI wheels and CMake package) | Python & header-only C++17 | MIT *(links FLINT/MPFR/GMP, LGPL-3.0)* |
+| [`pedestrian-ray-shooting`](https://github.com/DanielJG123/pedestrian-ray-shooting) | Standalone exact O(log n) ray shooting (Hershberger–Suri Steiner triangulation), segment containment, O(n) vertex visibility polygons, and algebraic-field ray shooting used underneath this solver | Header-only C++17 | MIT *(links GMP, LGPL-3.0 / GPL-2.0)* |
+| [`ProjectMIR`](https://github.com/DanielJG123/ProjectMIR) | Earlier exact implementation of Choi, Lee and Ahn's algorithm with an interactive rotating-staircase HTML viewer, contact inspection, and built-in visualizers (source build, small inputs) | Python & C++17 | GPL-3.0 |
 
 ## Citing
 
