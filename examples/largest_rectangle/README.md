@@ -19,10 +19,12 @@ its rectangle to `largest_rectangle_plot.txt` for the optional plot.
 
 Install the library and its ray-shooting dependency, then build this directory with
 `CMAKE_PREFIX_PATH` pointing at both prefixes (plus your platform dependency prefix on
-macOS or Windows). The library needs FLINT ≥ 3.0 (for `flint/qqbar.h`) and MPFR; GMP and
-GMPXX come through `pedestrian-ray-shooting`:
+macOS, Windows, or Linux with a separate FLINT installation). The published
+`v0.2.0` headers require FLINT 3.1 or later and MPFR. GMP and GMPXX come through
+`pedestrian-ray-shooting`.
 
-- **Linux (Ubuntu 24.04+ / Debian 13+):** `sudo apt-get install -y build-essential cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` (leave `DEP_PREFIX` unset).
+- **Linux (Ubuntu 26.04 / Debian 13):** `sudo apt-get install -y build-essential cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` (leave `DEP_PREFIX` unset).
+- **Ubuntu 24.04:** install the other Linux prerequisites and install [FLINT 3.1 or later](https://flintlib.org/download.html) separately for `v0.2.0`. Set `DEP_PREFIX` to that installation's absolute prefix.
 - **macOS (Homebrew):** `brew install cmake ninja gmp mpfr flint`, then `export DEP_PREFIX="$(brew --prefix)"`.
 - **Windows (MSYS2 MINGW64 shell):** `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-flint`, then `export DEP_PREFIX="C:/msys64/mingw64"`.
 

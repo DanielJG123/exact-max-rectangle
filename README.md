@@ -264,18 +264,20 @@ package and `choi::choi` header-only target.
 
 ### Supported platforms & system dependencies
 
-Requires a C++17 compiler, CMake ≥ 3.18, Ninja, **GMP** (with C++ bindings `gmpxx`),
-**MPFR**, and **FLINT ≥ 3.0** (several threads require thread-safe FLINT and MPFR, which is
-the default; `include/choi/algebraic.hpp` uses FLINT's `_fmpz_poly_num_real_roots_sturm`,
-verified on FLINT 3.0.1 through 3.6.0):
+Both paths below use a C++17 compiler, CMake 3.18 or later, Ninja, GMP with C++
+bindings (`gmpxx`), MPFR, and FLINT 3.1 or later for the published `v0.2.0`
+headers. Several threads require thread-safe FLINT and MPFR, which is the default.
 
 | Platform | Shell & toolchain | System dependencies | Dependency prefix |
 | --- | --- | --- | --- |
-| **Linux** (Ubuntu 24.04+ / Debian 13+)* | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y build-essential cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` | System default |
+| **Linux** (Ubuntu 26.04 / Debian 13)* | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y build-essential cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` | System default |
 | **macOS** (Apple Silicon; Intel untested in CI) | Xcode Command Line Tools (C++17), CMake ≥ 3.18 | `brew install cmake ninja gmp mpfr flint` | `$(brew --prefix)` (typically `/opt/homebrew`) |
 | **Windows** (MSYS2 **MINGW64**)** | **MSYS2 MINGW64** shell, MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-flint` | `C:/msys64/mingw64` |
 
-\* Ubuntu 22.04 ships FLINT 2.8 and Debian 12 ships FLINT 2.9, which fail `ChoiDependencies.cmake` (FLINT ≥ 3.0 is required). On older Linux releases, build FLINT ≥ 3.0 from source.
+\* Ubuntu 24.04 ships FLINT 3.0.1. To use the `v0.2.0` archive or build that tag on
+Ubuntu 24.04, install [FLINT 3.1 or later](https://flintlib.org/download.html)
+separately and set `DEP_PREFIX` to its installation prefix. Install the other
+Linux prerequisites from the table.
 
 \*\* **MSYS2 subsystem rule:** Use **MSYS2 MINGW64** consistently (shell, `mingw-w64-x86_64-*` packages, and `C:/msys64/mingw64` prefix) so both `exact-max-rectangle` and `pedestrian-ray-shooting` share one validated Windows setup. Keep `/c/msys64/mingw64/bin` on `PATH` when running built binaries—otherwise Windows loads the wrong runtime DLLs and exits with `0xc0000139`. (MSYS2 **UCRT64** with `mingw-w64-ucrt-x86_64-*` and `C:/msys64/ucrt64` is also validated for release archives in `.github/workflows/release.yml`, but never mix MINGW64 and UCRT64 shells, packages, or prefixes.)
 
@@ -310,18 +312,27 @@ curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/downlo
 this download, checksum check against both the local pin and upstream `SHA256SUMS.txt`,
 and extraction.)*
 
-**2. Download, verify, and extract `exact-max-rectangle`** (`exact-max-rectangle-<version>.tar.gz`
-and `SHA256SUMS.txt` from the
-[latest release](https://github.com/DanielJG123/exact-max-rectangle/releases/latest)):
+**2. Download, verify, and extract the C++ archive.** Run this in the same
+directory as step 1. It verifies the checksum for the named C++ archive before
+extracting it.
 
 ```sh
-# Linux and MSYS2 MINGW64
-sha256sum -c SHA256SUMS.txt --ignore-missing &&
-  tar -xzf exact-max-rectangle-<version>.tar.gz
+choi_version=0.2.0
+choi_archive="exact-max-rectangle-${choi_version}.tar.gz"
+choi_release="https://github.com/DanielJG123/exact-max-rectangle/releases/download/v${choi_version}"
 
-# macOS
-shasum -a 256 -c --ignore-missing SHA256SUMS.txt &&
-  tar -xzf exact-max-rectangle-<version>.tar.gz
+if command -v sha256sum >/dev/null 2>&1; then
+  check_sha256() { sha256sum -c "$1"; }
+else
+  check_sha256() { shasum -a 256 -c "$1"; }
+fi
+
+curl -fLO "$choi_release/$choi_archive" &&
+  curl -fLO "$choi_release/SHA256SUMS.txt" &&
+  awk -v file="$choi_archive" '$2 == file' SHA256SUMS.txt > "$choi_archive.sha256" &&
+  test -s "$choi_archive.sha256" &&
+  check_sha256 "$choi_archive.sha256" &&
+  tar -xzf "$choi_archive"
 ```
 
 **3. Configure, build, and run your consumer program** from a clean directory containing
@@ -337,29 +348,22 @@ add_executable(rectangle_example main.cpp)
 target_link_libraries(rectangle_example PRIVATE choi::choi)
 ```
 
-Pass both extracted package directories—plus your platform dependency prefix on macOS or
-Windows—via `CMAKE_PREFIX_PATH` (both packages may also be installed into a single prefix):
+Save both files in the directory containing the two extracted package folders.
+Set `DEP_PREFIX` before building if your dependency libraries are outside the
+system search paths.
+
+- **Linux with system dependencies:** leave `DEP_PREFIX` unset.
+- **Linux with a separate FLINT installation:** set `DEP_PREFIX` to that installation's absolute prefix.
+- **macOS:** `export DEP_PREFIX="$(brew --prefix)"`
+- **Windows (MSYS2 MINGW64 shell):** `export DEP_PREFIX="C:/msys64/mingw64"`
 
 ```sh
-# Linux
+package_root="$PWD"
+if command -v cygpath >/dev/null 2>&1; then
+  package_root="$(cygpath -am "$package_root")"
+fi
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-<version>;/path/to/pedestrian-ray-shooting-0.2.1"
-cmake --build build
-./build/rectangle_example
-```
-
-```sh
-# macOS (pass Homebrew's prefix so CMake finds GMP, MPFR, and FLINT)
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-<version>;/path/to/pedestrian-ray-shooting-0.2.1;$(brew --prefix)"
-cmake --build build
-./build/rectangle_example
-```
-
-```sh
-# Windows (from an MSYS2 MINGW64 shell)
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-<version>;/path/to/pedestrian-ray-shooting-0.2.1;C:/msys64/mingw64"
+  -DCMAKE_PREFIX_PATH="$package_root/exact-max-rectangle-${choi_version:-0.2.0};$package_root/pedestrian-ray-shooting-0.2.1${DEP_PREFIX:+;$DEP_PREFIX}"
 cmake --build build
 ./build/rectangle_example
 ```
@@ -386,10 +390,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --install build --prefix /path/to/install
 ```
 
-Set `DEP_PREFIX` according to your platform before running the commands above:
-- **Linux:** leave `DEP_PREFIX` unset.
-- **macOS:** `export DEP_PREFIX="$(brew --prefix)"`
-- **Windows (MSYS2 MINGW64 shell):** `export DEP_PREFIX="C:/msys64/mingw64"`
+Set `DEP_PREFIX` as shown for your platform in Option 1 before running these commands.
 
 Notes for source builds and developing on the repository:
 - **Ray-shooting discovery:** source builds check `PRS_SOURCE_DIR` (by default
