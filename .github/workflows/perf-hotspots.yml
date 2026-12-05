@@ -62,7 +62,7 @@ jobs:
   perf:
     name: perf ${{ matrix.case }} @ ${{ matrix.solver.label }}
     needs: plan
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -83,14 +83,10 @@ jobs:
       - name: Install build dependencies and perf
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build linux-tools-common
-          sudo apt-get install -y "linux-tools-$(uname -r)" || sudo apt-get install -y linux-tools-azure linux-tools-generic
-          PERF="$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -n 1)"
-          [ -x "$PERF" ] || { echo "::error::no perf binary found"; exit 1; }
-          echo "PERF=$PERF" >> "$GITHUB_ENV"
+          sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev ninja-build linux-perf
           sudo sysctl -w kernel.perf_event_paranoid=-1
           sudo sysctl -w kernel.kptr_restrict=0
-          "$PERF" --version
+          perf --version
       - name: Build choi_benchmark (Release, frame pointers)
         run: |
           cmake -S solver -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=ON \
@@ -115,9 +111,9 @@ jobs:
           THREADS: ${{ inputs.threads || '1' }}
         run: |
           OUT="perf-out/perf-${CASE}-t${THREADS}-run${GITHUB_RUN_ID}"
-          BUILD="Release -O3 -fno-omit-frame-pointer, $(g++ --version | head -n 1), $(dpkg-query -W -f='${Package}=${Version} ' libflint-dev libgmp-dev libmpfr-dev), ${ImageOS:-ubuntu-24.04} ${ImageVersion:-}, $(nproc) vCPU"
+          BUILD="Release -O3 -fno-omit-frame-pointer, $(g++ --version | head -n 1), $(dpkg-query -W -f='${Package}=${Version} ' libflint-dev libgmp-dev libmpfr-dev), ${ImageOS:-ubuntu-26.04} ${ImageVersion:-}, $(nproc) vCPU"
           python3 tooling/tools/perf_hotspots.py build/choi_benchmark "$INPUT" --case "$CASE" \
-            --threads "$THREADS" --out "$OUT" --solver-rev "$SOLVER_SHA" --build "$BUILD" --perf "$PERF" --top 30
+            --threads "$THREADS" --out "$OUT" --solver-rev "$SOLVER_SHA" --build "$BUILD" --top 30
           { echo "--- uname ---"; uname -a; echo "--- lscpu ---"; lscpu; } > "$OUT/environment.txt"
           cat "$OUT/hotspots.md" >> "$GITHUB_STEP_SUMMARY"
           echo "OUT=$OUT" >> "$GITHUB_ENV"
