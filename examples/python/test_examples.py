@@ -5,6 +5,9 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -35,17 +38,33 @@ def test_01_basics():
     assert r_float.exact.area != r_frac.exact.area
 
 
-def test_02_plotting(tmp_path: Path):
+def _assert_plot(png: Path) -> None:
+    data = png.read_bytes()
+    assert data.startswith(b"\x89PNG\r\n\x1a\n"), f"{png.name} is not a valid PNG"
+    assert len(data) > 2_000, f"{png.name} PNG unexpectedly small ({len(data)} bytes)"
+
+
+def test_02_plotting_standalone(tmp_path: Path):
+    pytest.importorskip("matplotlib")
+    script = shutil.copyfile(EXAMPLES_DIR / "02_plotting.py", tmp_path / "02_plotting.py")
+    subprocess.run([sys.executable, str(script)], cwd=tmp_path, check=True)
+    plots = list((tmp_path / "figures").glob("*.png"))
+    assert {plot.name for plot in plots} == {"largest_rectangle.png", "tied_optima.png", "largest_by_type.png"}
+    for png in plots:
+        _assert_plot(png)
+
+
+def test_02_plotting_with_benchmark_tool(tmp_path: Path):
     pytest.importorskip("matplotlib")
     mod = _load_example("02_plotting.py")
-    # Use smaller sizes/1 seed in CI so the scaling plot stays quick while exercising tools/benchmark.py rings.
-    paths = mod.generate_all(tmp_path, scaling_sizes=(8, 12), scaling_seeds=1, threads=1)
-    assert set(paths.keys()) == {"largest_rectangle", "tied_optima", "largest_by_type", "scaling"}
-    for name, png in paths.items():
-        assert png.is_file(), f"missing {name} PNG at {png}"
-        data = png.read_bytes()
-        assert data.startswith(b"\x89PNG\r\n\x1a\n"), f"{name} is not a valid PNG"
-        assert len(data) > 2_000, f"{name} PNG unexpectedly small ({len(data)} bytes)"
+    benchmark_tool = EXAMPLES_DIR.parents[1] / "tools" / "benchmark.py"
+    paths = mod.main([
+        "--output-dir", str(tmp_path),
+        "--benchmark-tool", str(benchmark_tool),
+        "--sizes", "8", "12",
+        "--seeds", "1",
+    ])
+    _assert_plot(paths["scaling"])
 
 
 def test_03_shapely():
