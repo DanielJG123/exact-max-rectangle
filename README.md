@@ -31,13 +31,15 @@ arXiv:1910.08686), not written or reviewed by the paper's authors; any errors ar
   (`r.area`, `r.corners`, `r.angle`) and exact algebraic values (`r.exact.area`,
   `r.exact.corners`, minimal polynomials, certified isolating intervals, and high-precision
   decimals). In C++, `choi::Rectangle` returns exact `choi::RealRoot` values directly.
-- **Practical size & performance:** exact algebraic solving grows roughly as `n^2.8–3.4`
-  on non-convex polygons and `n^2.2–2.5` on convex polygons. In
-  [measured Release benchmarks](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md)
+- **Runtime** depends on polygon shape as well as vertex count.
+  In the [`v0.2.0` release smoke run](https://github.com/DanielJG123/exact-max-rectangle/actions/runs/47492991637),
+  eight of nine small fixtures had median runtimes of 14–76 ms on one thread. The 12-vertex corridor
+  took 1.20 s on one thread and 0.47 s on four. The historical `v0.1.0`
+  [benchmark results](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md)
   on a 4-vCPU `ubuntu-24.04` runner
   ([`general_smoke_summary.csv`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/profile/general_smoke_summary.csv),
-  [`scaling_full_summary.csv`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/profile/scaling_full_summary.csv)),
-  the pruned solver takes ~0.02–0.09 s for 4–6 vertices, ~0.2–0.9 s for 8 vertices, ~1–6 s
+  [`scaling_full_summary.csv`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/profile/scaling_full_summary.csv))
+  measured the pruned solver at ~0.02–0.09 s for 4–6 vertices, ~0.2–0.9 s for 8 vertices, ~1–6 s
   for 16 vertices, ~15–20 s on 4 threads (~35–42 s on 1 thread) for 32-vertex non-convex
   stars, and ~2.5 s (4 threads) / ~4.6 s (1 thread) for 32-vertex convex polygons (~114–128 s
   at 128 convex vertices).
@@ -108,7 +110,7 @@ emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL rele
 ### Plotting with Matplotlib
 
 Install with `python -m pip install exact-max-rectangle matplotlib`, then paste the code
-into a notebook or a Python script (reproduces the figure at the top of this README):
+into a notebook or a Python script to plot the polygon shown above.
 
 ```python
 import exact_max_rectangle as emr
@@ -138,10 +140,14 @@ toolchain or math library installation is required on supported platforms:
 | **Windows** `AMD64` | `win_amd64` | Bundles FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0, OpenBLAS, and MinGW-w64 runtime DLLs |
 | **macOS** Apple Silicon (`arm64`) | `macosx_<runner>_arm64` (`macos-latest`, currently macOS 26+) | Built against Homebrew bottles (FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0). Older macOS versions and Intel (`x86_64`) Macs build from the source distribution. |
 
-On platforms without a prebuilt wheel, `pip install exact-max-rectangle-<version>.tar.gz`
-builds from source against system FLINT ≥ 3.0, MPFR, GMP/GMPXX, CMake ≥ 3.18, and a C++17
-compiler (with `pedestrian_ray_shooting` installed on `CMAKE_PREFIX_PATH` or fetched via
-CMake `FetchContent`).
+On platforms without a matching wheel, `python -m pip install exact-max-rectangle`
+can build from the Python source distribution on PyPI. For a downloaded `v0.2.0`
+Python source distribution, use `python -m pip install ./exact_max_rectangle-0.2.0.tar.gz`.
+Building that release requires FLINT 3.1 or later, MPFR, GMP/GMPXX, CMake 3.18 or
+later, and a C++17 compiler. Ubuntu 24.04 ships FLINT 3.0.1, so install a newer
+FLINT and pass its prefix in `CMAKE_PREFIX_PATH` before building `v0.2.0` there.
+CMake can use an installed `pedestrian_ray_shooting` package on that prefix path
+or fetch its pinned sources.
 
 - **Exactness of inputs & comparisons:** coordinates may be any `numbers.Integral` (such as
   `int`, `numpy.int32`, `numpy.int64`), `numbers.Rational` (`fractions.Fraction`),
