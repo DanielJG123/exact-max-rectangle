@@ -34,8 +34,9 @@ Run the test suite:
 ctest --test-dir build --output-on-failure --no-tests=error -j 12
 ```
 
-The suite has 23 test programs registered as 36 CTest entries: the heaviest run one entry
-per polygon so `-j` spreads them across cores. Running a test takes under 200 MB of memory,
+Use `ctest --test-dir build -N` to list the tests registered for your build.
+Several of the heaviest programs register one entry per polygon so `-j` spreads
+those cases across cores. Running a test takes under 200 MB of memory,
 so use roughly as many jobs as the machine has threads. On an Intel Core i7-1280P laptop
 the full suite takes about 3.3 minutes with `-j 12` (versus ~12 minutes serially). Run
 `ctest --test-dir build -L quick` for the quick tier (a few seconds per test) while

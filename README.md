@@ -404,21 +404,21 @@ Notes for source builds and developing on the repository:
 
 ## Verification and benchmarks
 
-Every contact type (`A`–`F`), staircase maintenance step, and pruned/multi-threaded
-optimization is verified against independent exact references in the 36-entry CTest suite:
+CTest covers the contact types, staircase events, and agreement between solver
+modes. The project also uses external cross-checks.
 
-- **Exact per-type and self-checks:** brute-force reference checks for `A`, `B1`–`B3`, `C`–`E`,
-  and `F`, exact containment/area checks on returned corners (`test_largest`), and
-  ~9,400 coincident-event checks on symmetric and orthogonal polygons.
+- **Exact per-type and solver checks** include brute-force reference comparisons
+  for `A`–`F`, agreement between the full and pruned solvers, exact containment
+  and area checks, and coincident-event tests on symmetric and orthogonal polygons.
 - **Independent solver cross-check:** compared against
   [`ProjectMIR`](https://github.com/DanielJG123/ProjectMIR) (an earlier exact solver by
   the same author); all 23 comparable corpus cases agree to `1e-12` relative, including
   all five Type F optima.
-- **Paper-independent convex reference:** checked against a SciPy concave-program
-  reference on 300 seeded convex integer polygons in
-  [`tests/corpus/convex_reference/`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tests/corpus/convex_reference/README.md).
-- **Measured performance:** Release (`-O3`) timings on a 4-vCPU `ubuntu-24.04` runner
-  ([`spec/09_speed_profile.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md)):
+- **Numerical convex cross-check** uses SciPy to estimate maximum areas on 300
+  seeded convex integer polygons. It samples orientations and uses numerical
+  tolerances. [Convex reference procedure and results](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tests/corpus/convex_reference/README.md)
+- **Historical `v0.1.0` performance** was measured in a Release (`-O3`) build on a
+  4-vCPU `ubuntu-24.04` runner. [Benchmark methods and results](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md)
   - Small fixtures (`n = 4–6`): ~0.02–0.09 s (1 thread) / ~0.02–0.05 s (4 threads).
   - Non-convex `star` / `spiky` / `mild` polygons (pruned solver): ~0.4–0.9 s at `n = 8`,
     ~2.3–5.9 s at `n = 16`, and ~35–42 s (1t) / ~15–20 s (4t) at `n = 32`.
