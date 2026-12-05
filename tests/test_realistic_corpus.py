@@ -9,6 +9,7 @@ tied to these exact rings.
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -81,8 +82,15 @@ class TestRealisticCorpus(unittest.TestCase):
 
     def test_ci_required_check_gates_on_realistic_smoke(self) -> None:
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("needs: [test, realistic-smoke]", ci)
-        self.assertIn("REALISTIC_RESULT: ${{ needs.realistic-smoke.result }}", ci)
+        gate = re.search(r"(?ms)^  full-ctest-suite:\n(.*?)(?=^  \S|\Z)", ci)
+        self.assertIsNotNone(gate, "missing full-ctest-suite job")
+        job = gate.group(1)
+        needs = re.search(r"(?m)^    needs: \[([^\n]+)\]$", job)
+        self.assertIsNotNone(needs, "missing full-ctest-suite dependencies")
+        dependencies = {name.strip() for name in needs.group(1).split(",")}
+        self.assertIn("test", dependencies)
+        self.assertIn("realistic-smoke", dependencies)
+        self.assertIn("REALISTIC_RESULT: ${{ needs.realistic-smoke.result }}", job)
 
 
 if __name__ == "__main__":
