@@ -216,18 +216,14 @@ To produce the release archive from that configuration, run
 
 ## Python package
 
-Prebuilt wheels (`.whl`) and source distributions (`.tar.gz`) will be published on
-[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) and on
-[PyPI](https://pypi.org/project/exact-max-rectangle/) starting with `v0.2.0`. The
-`v0.1.0` release contains only the C++ package. Once `v0.2.0` is published:
+Prebuilt wheels (`.whl`) and source distributions (`.tar.gz`) are available on
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) and
+[PyPI](https://pypi.org/project/exact-max-rectangle/) from `v0.2.0` onward. The
+`v0.1.0` release contains only the C++ package.
 
 ```sh
 pip install exact-max-rectangle
 ```
-
-Until that release is published (or on platforms without a prebuilt wheel), install from a
-source checkout with `pip install .` (requires system FLINT ≥ 3.0, MPFR, GMP/GMPXX,
-CMake ≥ 3.18, and a C++17 compiler).
 
 Prebuilt wheels (Python 3.9–3.13) bundle FLINT 3, MPFR, and GMP dynamically so no C++
 toolchain or math library installation is required on supported platforms:
@@ -246,10 +242,10 @@ CMake `FetchContent`).
 ### Example
 
 ```python
-from fractions import Fraction
 import exact_max_rectangle as emr
 
-r = emr.largest_rectangle([(0, 0), (4, 0), (4, 3), (1, 3)])  # vertices in boundary order
+poly = [(0, 0), (4, 0), (4, 3), (1, 3)]  # vertices in boundary order
+r = emr.largest_rectangle(poly)
 r.type       # "A", "B1", ..., "F"
 r.area       # float approximation (9.0)
 r.corners    # four (x, y) float pairs, counterclockwise
@@ -294,14 +290,36 @@ emr.largest_rectangle(poly, threads=4)  # multi-threaded pruned solver (GIL rele
   Shapely (`MultiPolygon`, hole rejection, collinear cleanup), GeoPandas/GeoJSON (with UTM
   metric projection), and NumPy `(n, 2)` arrays (`pip install "exact-max-rectangle[examples]"`).
 
-![Largest inscribed rectangle in a skewed hexagon](https://raw.githubusercontent.com/DanielJG123/exact-max-rectangle/main/examples/python/figures/largest_rectangle.png)
-
 - **LGPL & third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
   and GMP (LGPL-3.0-or-later), statically link `nanobind` (BSD-3-Clause), and bundle
   OpenBLAS (BSD-3-Clause) and MinGW-w64 runtime DLLs on Windows. Full copies of
   `LGPL-3.0.txt`, `GPL-3.0.txt`, `LICENSE-OpenBLAS.txt`, `LICENSE-nanobind.txt`, bundled
   version inventories, and relinking instructions are shipped inside every wheel in
   `exact_max_rectangle/licenses/` and `.dist-info/licenses/`.
+
+### Plotting with Matplotlib
+
+Install with `python -m pip install exact-max-rectangle matplotlib`, then paste
+the code into a notebook or a Python script.
+
+```python
+import exact_max_rectangle as emr
+import matplotlib.pyplot as plt
+from matplotlib.patches import Polygon
+
+vertices = [(0, 0), (4, 1), (6, 4), (3, 7), (-1, 5), (-2, 2)]
+rectangle = emr.largest_rectangle(vertices)
+
+fig, ax = plt.subplots()
+ax.add_patch(Polygon(vertices, facecolor="none", edgecolor="black", label="Input polygon"))
+ax.add_patch(Polygon(rectangle.corners, facecolor="tab:blue", alpha=0.35, label="Largest rectangle"))
+ax.autoscale_view()
+ax.set_aspect("equal")
+ax.legend()
+plt.show()
+```
+
+![Largest inscribed rectangle in a skewed hexagon](https://raw.githubusercontent.com/DanielJG123/exact-max-rectangle/main/examples/python/figures/largest_rectangle.png)
 
 ### Releasing
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Plotting examples for exact_max_rectangle with matplotlib (#118).
 
-Generates four PNG figures:
+Generates three PNG figures:
 1. largest_rectangle.png  - skewed hexagon with tilted optimal rectangle and labelled corners
 2. tied_optima.png        - symmetric L-shape with all tied optimal rectangles overlaid
 3. largest_by_type.png    - subplot gallery of largest_by_type() across paper types
-4. scaling.png            - log-log runtime scaling against n using tools/benchmark.py rings
+
+Pass --benchmark-tool to also generate scaling.png from the repository's benchmark inputs.
 """
 
 from __future__ import annotations
@@ -26,8 +27,7 @@ from matplotlib.patches import Polygon as MplPolygon  # noqa: E402
 
 import exact_max_rectangle as emr  # noqa: E402
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_OUT = Path(__file__).resolve().parent / "figures"
+DEFAULT_OUT = Path("figures")
 
 SKEWED_HEX = [(0, 0), (4, 1), (6, 4), (3, 7), (-1, 5), (-2, 2)]
 SYM_L = [(0, 0), (5, 0), (5, 2), (2, 2), (2, 5), (0, 5)]
@@ -187,11 +187,12 @@ def plot_largest_by_type(out_path: Path) -> Path:
     return out_path
 
 
-def _generate_rings_from_benchmark_tool(family: str, sizes: Sequence[int], seeds: int) -> dict[int, list[list[tuple[float, float]]]]:
-    bench = REPO_ROOT / "tools" / "benchmark.py"
+def _generate_rings_from_benchmark_tool(
+    benchmark_tool: Path, family: str, sizes: Sequence[int], seeds: int
+) -> dict[int, list[list[tuple[float, float]]]]:
     cmd = [
         sys.executable,
-        str(bench),
+        str(benchmark_tool),
         "rings",
         "--family",
         family,
@@ -213,6 +214,7 @@ def _generate_rings_from_benchmark_tool(family: str, sizes: Sequence[int], seeds
 
 def plot_scaling(
     out_path: Path,
+    benchmark_tool: Path,
     families: Sequence[str] = ("mild", "star", "spiky"),
     sizes: Sequence[int] = (8, 12, 16, 20),
     seeds: int = 2,
@@ -222,7 +224,7 @@ def plot_scaling(
     palette = {"mild": "#2563eb", "star": "#ea580c", "spiky": "#7c3aed"}
 
     for family in families:
-        rings_by_n = _generate_rings_from_benchmark_tool(family, sizes, seeds)
+        rings_by_n = _generate_rings_from_benchmark_tool(benchmark_tool, family, sizes, seeds)
         ns: list[int] = []
         medians: list[float] = []
         for n in sizes:
@@ -273,19 +275,23 @@ def generate_all(
     scaling_sizes: Sequence[int] = (8, 12, 16, 20),
     scaling_seeds: int = 2,
     threads: int = 1,
+    *,
+    benchmark_tool: Path | None = None,
 ) -> dict[str, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     paths = {
         "largest_rectangle": plot_largest_rectangle(output_dir / "largest_rectangle.png"),
         "tied_optima": plot_tied_optima(output_dir / "tied_optima.png"),
         "largest_by_type": plot_largest_by_type(output_dir / "largest_by_type.png"),
-        "scaling": plot_scaling(
+    }
+    if benchmark_tool is not None:
+        paths["scaling"] = plot_scaling(
             output_dir / "scaling.png",
+            benchmark_tool,
             sizes=scaling_sizes,
             seeds=scaling_seeds,
             threads=threads,
-        ),
-    }
+        )
     for name, path in paths.items():
         print(f"wrote {name}: {path}")
     return paths
@@ -293,12 +299,21 @@ def generate_all(
 
 def main(argv: Sequence[str] | None = None) -> dict[str, Path]:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUT, help="directory for PNG outputs")
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUT, help="directory for PNGs (default: ./figures)")
+    parser.add_argument("--benchmark-tool", type=Path, help="path to tools/benchmark.py to also generate scaling.png")
     parser.add_argument("--sizes", type=int, nargs="+", default=[8, 12, 16, 20], help="vertex counts for scaling plot")
     parser.add_argument("--seeds", type=int, default=2, help="seeds per size for scaling plot")
     parser.add_argument("--threads", type=int, default=1, help="solver threads for scaling plot")
     args = parser.parse_args(argv)
-    return generate_all(args.output_dir, scaling_sizes=args.sizes, scaling_seeds=args.seeds, threads=args.threads)
+    if args.benchmark_tool is not None and not args.benchmark_tool.is_file():
+        parser.error(f"benchmark tool does not exist: {args.benchmark_tool}")
+    return generate_all(
+        args.output_dir,
+        scaling_sizes=args.sizes,
+        scaling_seeds=args.seeds,
+        threads=args.threads,
+        benchmark_tool=args.benchmark_tool,
+    )
 
 
 if __name__ == "__main__":
