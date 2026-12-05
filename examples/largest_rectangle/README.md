@@ -18,10 +18,15 @@ its rectangle to `largest_rectangle_plot.txt` for the optional plot.
 ## Build and run against a local install
 
 Install the library and its ray-shooting dependency, then build this directory with
-`CMAKE_PREFIX_PATH` pointing at both prefixes. The library needs FLINT 3 (for
-`flint/qqbar.h`) and MPFR; GMP and GMPXX come through pedestrian-ray-shooting. On
-MSYS2 the development packages are under `mingw64/`; on Debian or Ubuntu install
-`libgmp-dev libmpfr-dev libflint-dev`.
+`CMAKE_PREFIX_PATH` pointing at both prefixes (plus your platform dependency prefix on
+macOS, Windows, or Linux with a separate FLINT installation). The published
+`v0.2.0` headers require FLINT 3.1 or later and MPFR. GMP and GMPXX come through
+`pedestrian-ray-shooting`.
+
+- **Linux (Ubuntu 26.04 / Debian 13):** `sudo apt-get install -y build-essential cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` (leave `DEP_PREFIX` unset).
+- **Ubuntu 24.04:** install the other Linux prerequisites and install [FLINT 3.1 or later](https://flintlib.org/downloads.html) separately for `v0.2.0`. Set `DEP_PREFIX` to that installation's absolute prefix.
+- **macOS (Homebrew):** `brew install cmake ninja gmp mpfr flint`, then `export DEP_PREFIX="$(brew --prefix)"`.
+- **Windows (MSYS2 MINGW64 shell):** `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-flint`, then `export DEP_PREFIX="C:/msys64/mingw64"`.
 
 ```sh
 # 1. pedestrian-ray-shooting v0.2.1 or a later 0.2.x: choi_exact's config requires at
@@ -29,18 +34,22 @@ MSYS2 the development packages are under `mingw64/`; on Debian or Ubuntu install
 git clone --branch v0.2.1 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git \
   "/path/to/pedestrian-ray-shooting"
 cmake -S "/path/to/pedestrian-ray-shooting" -B /tmp/prs-build -G Ninja \
-  -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
+  -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
+  -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
 cmake --install /tmp/prs-build --prefix /tmp/prs-install
 
 # 2. the library itself (tests not needed here); the prefix path reuses step 1's
 # pedestrian-ray-shooting install when the two checkouts are not sibling directories
+git clone https://github.com/DanielJG123/exact-max-rectangle.git "/path/to/exact-max-rectangle"
 cmake -S "/path/to/exact-max-rectangle" -B /tmp/choi-build -G Ninja \
-  -DCHOI_BUILD_TESTS=OFF -DCMAKE_PREFIX_PATH="/tmp/prs-install"
+  -DCMAKE_BUILD_TYPE=Release -DCHOI_BUILD_TESTS=OFF \
+  -DCMAKE_PREFIX_PATH="/tmp/prs-install${DEP_PREFIX:+;$DEP_PREFIX}"
 cmake --install /tmp/choi-build --prefix /tmp/choi-install
 
-# 3. this example
-cmake -S . -B build -G Ninja \
-  -DCMAKE_PREFIX_PATH="/tmp/choi-install;/tmp/prs-install"
+# 3. this example (run from /path/to/exact-max-rectangle/examples/largest_rectangle)
+cd "/path/to/exact-max-rectangle/examples/largest_rectangle"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="/tmp/choi-install;/tmp/prs-install${DEP_PREFIX:+;$DEP_PREFIX}"
 cmake --build build
 ./build/largest_rectangle
 

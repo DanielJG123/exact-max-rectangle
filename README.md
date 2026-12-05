@@ -184,73 +184,118 @@ or fetch its pinned sources.
 
 ## Using it
 
-Header-only, in namespace `choi` (`include/choi/largest.hpp`):
+Header-only C++17 library in namespace `choi` (`#include <choi/largest.hpp>`, CMake target
+`choi::choi`). A complete, self-contained `main.cpp` solving a 6-vertex L-shaped floor plan:
 
-    #include "choi/largest.hpp"
+```cpp
+#include <choi/largest.hpp>
 
-    std::vector<prs::Point> ring = {...};            // simple polygon, exact coordinates
-    const prs::SimplePolygon P(ring);
-    const auto r = choi::largest_rectangle(P);       // std::optional<choi::Rectangle>
-    r->area;                                         // exact real algebraic number (RealRoot)
-    r->corners[i].first, r->corners[i].second;       // exact corners, counterclockwise
-    r->type;                                         // "A", "B1", ..., "F"
-    r->area.approx(); r->angle();                    // doubles, for display
+#include <iostream>
+#include <vector>
 
-`largest_rectangle(P)` uses the pruned solver on one thread: it skips work that provably
-cannot beat the best rectangle found so far (spec/08). For several threads:
+int main() {
+    const std::vector<prs::Point> ring{
+        {0, 0}, {4, 0}, {4, 2}, {2, 2}, {2, 5}, {0, 5},
+    };
+    const prs::SimplePolygon polygon(ring);
+    const auto r = choi::largest_rectangle(polygon);
+    if (!r) {
+        std::cerr << "No inscribed rectangle found\n";
+        return 1;
+    }
 
-    const auto r = choi::largest(P, nullptr, 4);      // 4 threads; 0: all hardware threads
+    std::cout << "type:  " << r->type << "\n";
+    std::cout << "area:  " << r->area.approx()
+              << " (exact == 10: "
+              << (r->area == choi::RealRoot(choi::Rational(10)) ? "true" : "false")
+              << ")\n";
+    std::cout << "angle: " << r->angle() << " rad\n";
+    for (int i = 0; i < 4; ++i) {
+        std::cout << "corner " << i << ": ("
+                  << r->corners[i].first.approx() << ", "
+                  << r->corners[i].second.approx() << ")\n";
+    }
+    return 0;
+}
+```
 
-Both return the same rectangle (area, type and corners) for any number of threads, the first
-of every largest rectangle in canonical order. `largest_rectangle_full(P)` gives the same
-rectangle by the full per-type solver, the reference the tests compare with (issue #53). On
-the test corpus the pruned solver takes about 20 s with one thread, against about 50 s for
-the full one, and about 9 s with 6 threads (spec/03 3.22).
+Expected output (verified from a clean consumer directory against an installed package):
 
-When several rectangles have exactly the largest area, `largest_rectangles(P)` (full solver)
-and `largest_all(P, stats, threads)` (pruned) return all of them, each once, in a canonical
-order: by their corners, listed counterclockwise from the lowest corner. A rectangle found by
-several types is labelled with the earliest of them (A, B1, ..., F). `largest_rectangle` and
-`largest` return the first, so their answer is the same rectangle every time (spec/03 3.23).
+```text
+type:  D
+area:  10 (exact == 10: true)
+angle: 0 rad
+corner 0: (0, 0)
+corner 1: (2, 0)
+corner 2: (2, 5)
+corner 3: (0, 5)
+```
 
-`largest_rectangles_by_type(P)` gives the largest rectangle of each type, and accepts a
-`std::map<std::string, double>*` that receives the seconds spent per type (and `setup`).
-`prs::exact(double)` turns a double into an exact rational. `tests/test_largest.cpp` checks
-the returned corners independently (a rectangle, its area, inside P).
+For a fuller standalone C++ consumer with multiple fixtures, collinear and invalid-input
+handling, CTest verification, and an optional Matplotlib plot, see the primary C++ example
+in [`examples/largest_rectangle/README.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/largest_rectangle/README.md).
 
-A runnable example with build instructions and an optional plot lives in
-[`examples/largest_rectangle/`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/largest_rectangle/README.md)
-(issue #79): it solves the 4x3 rectangle (exact area 12) and an L-shaped floor plan against
-an installed package.
+Key C++ API calls (`include/choi/largest.hpp`):
+- `choi::largest_rectangle(P)` runs the pruned solver on one thread, skipping work that
+  provably cannot beat the best rectangle found so far. For several threads:
+
+  ```cpp
+  const auto r = choi::largest(P, nullptr, 4);  // 4 threads; 0 uses all hardware threads
+  ```
+
+  Both return the same rectangle (area, type, and corners) for any thread count—the first
+  globally largest rectangle in canonical order. `choi::largest_rectangle_full(P)` returns
+  the same rectangle using the unpruned per-type solver.
+- When several rectangles tie for the exact largest area, `choi::largest_rectangles(P)`
+  (full) and `choi::largest_all(P, stats, threads)` (pruned) return all distinct maxima in
+  canonical order (counterclockwise from the lowest corner, labelled with the earliest
+  matching type `A`, `B1`, …, `F`).
+- `choi::largest_rectangles_by_type(P)` returns the largest rectangle of each type and
+  accepts an optional `std::map<std::string, double>*` for per-type timings.
+- `prs::exact(double)` converts a `double` to its exact rational coordinate;
+  `choi::without_straight_angles(ring)` strips consecutive 180-degree vertices before
+  constructing `prs::SimplePolygon`.
 
 ## Installing the C++ package
 
-Versioned `exact-max-rectangle-<version>.tar.gz` archives are published on
-[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) as
-architecture-independent, relocatable CMake packages for C++17 consumers.
+You can consume `exact-max-rectangle` either from a **prebuilt CMake release archive** or
+by **building and installing from source**. Both paths provide the `choi_exact` CMake
+package and `choi::choi` header-only target.
 
 ### Supported platforms & system dependencies
 
-Requires **GMP** (with C++ bindings `gmpxx`), **MPFR**, and **FLINT ≥ 3.0**:
+Both paths below use a C++17 compiler, CMake 3.18 or later, Ninja, GMP with C++
+bindings (`gmpxx`), MPFR, and FLINT 3.1 or later for the published `v0.2.0`
+headers. Several threads require thread-safe FLINT and MPFR, which is the default.
 
-| Platform | Toolchain | System dependencies |
-| --- | --- | --- |
-| **Linux** (Ubuntu 24.04+ / Debian 13+)* | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` |
-| **macOS** (Apple Silicon; Intel untested in CI) | Apple Clang (C++17), CMake ≥ 3.18 | `brew install cmake ninja gmp mpfr flint` |
-| **Windows** (MSYS2 UCRT64 / MinGW64) | MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-mpfr mingw-w64-ucrt-x86_64-flint` |
+| Platform | Shell & toolchain | System dependencies | Dependency prefix |
+| --- | --- | --- | --- |
+| **Linux** (Ubuntu 26.04 / Debian 13)* | GCC / Clang (C++17), CMake ≥ 3.18 | `sudo apt-get install -y build-essential cmake ninja-build libgmp-dev libmpfr-dev libflint-dev` | System default |
+| **macOS** (Apple Silicon; Intel untested in CI) | Xcode Command Line Tools (C++17), CMake ≥ 3.18 | `brew install cmake ninja gmp mpfr flint` | `$(brew --prefix)` (typically `/opt/homebrew`) |
+| **Windows** (MSYS2 **MINGW64**)** | **MSYS2 MINGW64** shell, MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-flint` | `C:/msys64/mingw64` |
 
-\* Ubuntu 22.04 ships FLINT 2.8 and Debian 12 ships FLINT 2.9, which fail `ChoiDependencies.cmake` (FLINT ≥ 3.0 is required). On older Linux releases, build FLINT ≥ 3.0 from source.
+\* Ubuntu 24.04 ships FLINT 3.0.1. To use the `v0.2.0` archive or build that tag on
+Ubuntu 24.04, install [FLINT 3.1 or later](https://flintlib.org/downloads.html)
+separately and set `DEP_PREFIX` to its installation prefix. Install the other
+Linux prerequisites from the table.
 
-You also need a compatible `pedestrian_ray_shooting` CMake package (`0.2.x`, at least `0.2.1`, matching the
-pinned `v0.2.1` release of
+\*\* **MSYS2 subsystem rule:** Use **MSYS2 MINGW64** consistently (shell, `mingw-w64-x86_64-*` packages, and `C:/msys64/mingw64` prefix) so both `exact-max-rectangle` and `pedestrian-ray-shooting` share one validated Windows setup. Keep `/c/msys64/mingw64/bin` on `PATH` when running built binaries—otherwise Windows loads the wrong runtime DLLs and exits with `0xc0000139`. (MSYS2 **UCRT64** with `mingw-w64-ucrt-x86_64-*` and `C:/msys64/ucrt64` is also validated for release archives in `.github/workflows/release.yml`, but never mix MINGW64 and UCRT64 shells, packages, or prefixes.)
+
+### Option 1: Prebuilt CMake release archives
+
+Versioned `exact-max-rectangle-<version>.tar.gz` archives are published on
+[GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases) as
+architecture-independent, relocatable CMake packages. They require a compatible
+`pedestrian_ray_shooting` CMake package (`0.2.x`, at least `0.2.1`, matching the pinned
+`v0.2.1` release of
 [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting/releases)).
-Download its release archive, verify its SHA-256 against the digest pinned in
-[`tools/prs-release.sha256`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tools/prs-release.sha256) (and upstream `SHA256SUMS.txt` on the
-`v0.2.1` release), and extract it. The extracted directory is a CMake prefix:
+
+**1. Download, verify, and extract `pedestrian-ray-shooting` `v0.2.1`** (digest pinned in
+[`tools/prs-release.sha256`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tools/prs-release.sha256)
+and upstream `SHA256SUMS.txt`):
 
 ```sh
-# Linux (and MSYS2). Each step runs only if the previous one succeeded, so nothing is
-# extracted unless the checksum matches. Prefix: ./pedestrian-ray-shooting-0.2.1
+# Linux and MSYS2 MINGW64 (nothing is extracted unless the checksum matches)
 curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/download/v0.2.1/pedestrian-ray-shooting-0.2.1.tar.gz &&
   echo "f32bc49724b58f28f842a79893ede86eb28e01658cde5998e77771070b73005a  pedestrian-ray-shooting-0.2.1.tar.gz" | sha256sum -c &&
   tar -xzf pedestrian-ray-shooting-0.2.1.tar.gz
@@ -263,54 +308,106 @@ curl -fLO https://github.com/DanielJG123/pedestrian-ray-shooting/releases/downlo
   tar -xzf pedestrian-ray-shooting-0.2.1.tar.gz
 ```
 
-This is the archive the release workflow installs in every job
-(`python3 tools/release_helper.py fetch-prs --dest DIR` does the same download, checksum
-verification against both the local pin and upstream `SHA256SUMS.txt`, and extraction), and
-one job checks that it matches the pinned source. To build from source instead, install from
-the `v0.2.1` tag (on macOS with Homebrew, pass `-DCMAKE_PREFIX_PATH="$(brew --prefix)"` so
-CMake finds Homebrew GMP):
+*(From a source checkout, `python3 tools/release_helper.py fetch-prs --dest DIR` automates
+this download, checksum check against both the local pin and upstream `SHA256SUMS.txt`,
+and extraction.)*
+
+**2. Download, verify, and extract the C++ archive.** Run this in the same
+directory as step 1. It verifies the checksum for the named C++ archive before
+extracting it.
 
 ```sh
-git clone --branch v0.2.1 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
-cmake -S prs-src -B prs-build -DCMAKE_BUILD_TYPE=Release -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF
-cmake --install prs-build --prefix /path/to/prs-install
+choi_version=0.2.0
+choi_archive="exact-max-rectangle-${choi_version}.tar.gz"
+choi_release="https://github.com/DanielJG123/exact-max-rectangle/releases/download/v${choi_version}"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  check_sha256() { sha256sum -c "$1"; }
+else
+  check_sha256() { shasum -a 256 -c "$1"; }
+fi
+
+curl -fLO "$choi_release/$choi_archive" &&
+  curl -fLO "$choi_release/SHA256SUMS.txt" &&
+  awk -v file="$choi_archive" '$2 == file' SHA256SUMS.txt > "$choi_archive.sha256" &&
+  test -s "$choi_archive.sha256" &&
+  check_sha256 "$choi_archive.sha256" &&
+  tar -xzf "$choi_archive"
 ```
 
-### Downloading and consuming a release
-
-Download `exact-max-rectangle-<version>.tar.gz` and `SHA256SUMS.txt` from the
-[latest release](https://github.com/DanielJG123/exact-max-rectangle/releases/latest),
-verify the checksum, and extract:
-
-```sh
-sha256sum -c SHA256SUMS.txt --ignore-missing &&   # macOS: shasum -a 256 -c --ignore-missing
-  tar -xzf exact-max-rectangle-<version>.tar.gz
-```
-
-Add both prefixes to `CMAKE_PREFIX_PATH`, along with any nonstandard dependency prefix
-(such as `$(brew --prefix)` on macOS or `C:/msys64/ucrt64` on Windows MSYS2). Both
-packages may also be installed into a single prefix. A minimal consumer `CMakeLists.txt` is:
+**3. Configure, build, and run your consumer program** from a clean directory containing
+`main.cpp` (the complete example in [Using it](#using-it) above) and this `CMakeLists.txt`:
 
 ```cmake
 cmake_minimum_required(VERSION 3.18)
 project(rectangle_example LANGUAGES CXX)
+
 find_package(choi_exact 0.2 CONFIG REQUIRED)
+
 add_executable(rectangle_example main.cpp)
 target_link_libraries(rectangle_example PRIVATE choi::choi)
 ```
 
-Use [`tests/package_consumer/main.cpp`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tests/package_consumer/main.cpp) as
-`main.cpp`. It calls `choi::largest_rectangle` and checks that the area is exactly 12.
+Save both files in the directory containing the two extracted package folders.
+Set `DEP_PREFIX` before building if your dependency libraries are outside the
+system search paths.
+
+- **Linux with system dependencies:** leave `DEP_PREFIX` unset.
+- **Linux with a separate FLINT installation:** set `DEP_PREFIX` to that installation's absolute prefix.
+- **macOS:** `export DEP_PREFIX="$(brew --prefix)"`
+- **Windows (MSYS2 MINGW64 shell):** `export DEP_PREFIX="C:/msys64/mingw64"`
 
 ```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH="/path/to/exact-max-rectangle-<version>;/path/to/prs-install"
+package_root="$PWD"
+if command -v cygpath >/dev/null 2>&1; then
+  package_root="$(cygpath -am "$package_root")"
+fi
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$package_root/exact-max-rectangle-${choi_version:-0.2.0};$package_root/pedestrian-ray-shooting-0.2.1${DEP_PREFIX:+;$DEP_PREFIX}"
 cmake --build build
+./build/rectangle_example
 ```
 
-To install the package from a source checkout, configure with
-`-DCHOI_BUILD_TESTS=OFF` and run `cmake --install build --prefix /path/to/install`.
-To produce the release archive from that configuration, run
-`cpack --config build/CPackConfig.cmake -B dist`.
+### Option 2: Building and installing from source
+
+Clone and install `pedestrian-ray-shooting` (`v0.2.1`) and `exact-max-rectangle` into a
+shared prefix (or separate prefixes):
+
+```sh
+# 1. Clone and install pedestrian-ray-shooting v0.2.1
+git clone --branch v0.2.1 --depth 1 https://github.com/DanielJG123/pedestrian-ray-shooting.git prs-src
+cmake -S prs-src -B prs-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DPRS_BUILD_TESTS=OFF -DPRS_BUILD_TOOLS=OFF \
+  -DCMAKE_PREFIX_PATH="${DEP_PREFIX:-}"
+cmake --install prs-build --prefix /path/to/install
+
+# 2. Clone and install exact-max-rectangle (headers and CMake config only)
+git clone https://github.com/DanielJG123/exact-max-rectangle.git
+cd exact-max-rectangle
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCHOI_BUILD_TESTS=OFF \
+  -DCMAKE_PREFIX_PATH="/path/to/install${DEP_PREFIX:+;$DEP_PREFIX}"
+cmake --install build --prefix /path/to/install
+```
+
+Set `DEP_PREFIX` as shown for your platform in Option 1 before running these commands.
+
+Notes for source builds and developing on the repository:
+- **Ray-shooting discovery:** source builds check `PRS_SOURCE_DIR` (by default
+  `../pedestrian-ray-shooting`) if it points to a local checkout. Without a checkout, a
+  `-DCHOI_BUILD_TESTS=OFF` build uses an installed `pedestrian_ray_shooting` package on
+  `CMAKE_PREFIX_PATH`; otherwise CMake fetches the pinned `v0.2.1` sources from GitHub
+  (tests use fixtures from those sources).
+- **Building the CTest suite:** omit `-DCHOI_BUILD_TESTS=OFF` and run `cmake --build build -j1`
+  (each test is a large, template-heavy translation unit taking ~3 GB of RAM to compile;
+  choose `-j` by available memory). Passing `-DCHOI_FAST_TESTS=ON` compiles tests at `-O1`
+  (about a third faster to build and at most a few percent slower to run; experiments and
+  benchmarks keep the build type's flags).
+- **Packaging a release tarball locally:** from a `-DCHOI_BUILD_TESTS=OFF` build directory,
+  run `cpack --config build/CPackConfig.cmake -B dist`.
+- **Primary runnable C++ example:** once installed, follow
+  [`examples/largest_rectangle/README.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/largest_rectangle/README.md)
+  to build and run the multi-fixture example and optional plot against your install prefix.
 
 ## What it implements
 
@@ -380,38 +477,6 @@ Status and limits:
   have a 1D translation (sliding) continuum of globally largest rectangles; if any
   algebraic family has constant area over an orientation interval, its closed endpoint
   placements are reported.
-
-## Building
-
-Dependencies: a C++17 compiler, GMP (with gmpxx), FLINT 3 (and MPFR, which FLINT needs), CMake 3.18 or later (pedestrian-ray-shooting needs it), and Ninja. Several threads need FLINT and MPFR built thread-safe (with thread-local storage, the default for both); otherwise `largest(..., threads)` runs on one thread. Note: `include/choi/algebraic.hpp` uses FLINT's internal Sturm real-root counter `_fmpz_poly_num_real_roots_sturm` (verified on FLINT 3.0.1 through 3.6.0).
-Source builds use `PRS_SOURCE_DIR` (by default `../pedestrian-ray-shooting`) if it
-points to a checkout. Without a checkout, a build with tests disabled can use the
-installed ray-shooting package. Otherwise CMake fetches the pinned v0.2.1 sources
-from GitHub. The tests use fixtures from those sources.
-
-**Windows (MSYS2).** Install MSYS2's mingw64 toolchain and libraries:
-
-    pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-gmp mingw-w64-x86_64-flint
-
-Any CMake and Ninja work, for example `pip install cmake ninja`. From a Git Bash or MSYS2
-shell:
-
-    export PATH=/c/msys64/mingw64/bin:$PATH
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_CXX_COMPILER=g++ -DCMAKE_PREFIX_PATH=C:/msys64/mingw64
-    ninja -C build -j1
-
-Notes:
-- Keep `/c/msys64/mingw64/bin` on `PATH` when running the binaries too. Without it they
-  load the wrong runtime DLLs and die at start with status 0xc0000139.
-- Each test is one large, template-heavy translation unit: compiling one takes about 3 GB of
-  memory, so choose `-j` by memory (`-j1` when it is short). `-DCHOI_FAST_TESTS=ON` compiles
-  the suite at `-O1`, about a third faster to build and at most a few percent slower to run;
-  the experiments and the benchmark keep the build type's flags.
-- `-DCHOI_BUILD_TESTS=OFF` builds only the header library target `choi::choi`.
-
-**Linux or macOS.** With GMP and FLINT 3 from the system package manager, the same
-`cmake` and `ninja` commands work without the prefix path.
 
 ## Continuous integration
 
