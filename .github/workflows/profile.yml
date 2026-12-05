@@ -3,7 +3,7 @@ name: Profile
 # Profiling workflow (issue #10): manual workflow_dispatch, reusable workflow_call
 # (invoked by release.yml after publish-github-release), and release published
 # (for maintainer-published UI releases). Separate from PR and push CI.
-# - Uses a fixed runner image label (ubuntu-24.04) and full Release builds.
+# - Uses a fixed runner image label (ubuntu-26.04) and full Release builds.
 # - Builds before timing, runs one benchmark process at a time, interleaves modes
 #   across repeats, streams a live progress bar with ETA and 15s heartbeats, and
 #   always uploads raw repeats, summaries, logs, and Markdown report as artifacts.
@@ -160,7 +160,7 @@ permissions:
 jobs:
   profile:
     name: Profile (${{ inputs.workload || 'general-smoke' }}, modes=${{ inputs.modes || 'full 1 4' }}, r=${{ inputs.repeats || '3' }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 360
     permissions:
       contents: read
@@ -248,7 +248,7 @@ jobs:
           CORES="$(nproc)"
           CXX_VER="$(g++ --version | head -n 1)"
           DEPS_VER="$(dpkg-query -W -f='${Package}=${Version} ' libflint-dev libgmp-dev libmpfr-dev | sed 's/ $//')"
-          RUNNER_IMAGE="${ImageOS:-ubuntu-24.04} (${ImageVersion:-unknown})"
+          RUNNER_IMAGE="${ImageOS:-ubuntu-26.04} (${ImageVersion:-unknown})"
           BUILD_DESC="Release (-O3), ${CXX_VER}, ${DEPS_VER}"
 
           {

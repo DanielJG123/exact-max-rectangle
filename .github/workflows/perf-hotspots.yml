@@ -62,7 +62,7 @@ jobs:
   perf:
     name: perf ${{ matrix.case }} @ ${{ matrix.solver.label }}
     needs: plan
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -115,7 +115,7 @@ jobs:
           THREADS: ${{ inputs.threads || '1' }}
         run: |
           OUT="perf-out/perf-${CASE}-t${THREADS}-run${GITHUB_RUN_ID}"
-          BUILD="Release -O3 -fno-omit-frame-pointer, $(g++ --version | head -n 1), $(dpkg-query -W -f='${Package}=${Version} ' libflint-dev libgmp-dev libmpfr-dev), ${ImageOS:-ubuntu-24.04} ${ImageVersion:-}, $(nproc) vCPU"
+          BUILD="Release -O3 -fno-omit-frame-pointer, $(g++ --version | head -n 1), $(dpkg-query -W -f='${Package}=${Version} ' libflint-dev libgmp-dev libmpfr-dev), ${ImageOS:-ubuntu-26.04} ${ImageVersion:-}, $(nproc) vCPU"
           python3 tooling/tools/perf_hotspots.py build/choi_benchmark "$INPUT" --case "$CASE" \
             --threads "$THREADS" --out "$OUT" --solver-rev "$SOLVER_SHA" --build "$BUILD" --perf "$PERF" --top 30
           { echo "--- uname ---"; uname -a; echo "--- lscpu ---"; lscpu; } > "$OUT/environment.txt"

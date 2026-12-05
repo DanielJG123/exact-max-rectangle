@@ -11,6 +11,11 @@ and maintainer-published UI releases trigger `release: [published]` directly.
 Larger stress/scaling workloads and dissertation runs stay strictly manual.
 It stays separate from PR and push CI.
 
+The hosted profiling and hot-spot workflows use Ubuntu 26.04, whose packaged
+FLINT provides the polynomial operations used by the current solver. To
+compare with an archived Ubuntu 24.04 run, profile both solver revisions on
+the same runner configuration.
+
 ## Launching from GitHub Actions
 
 Open **Actions → Profile → Run workflow** (or use `gh workflow run profile.yml`):
@@ -60,7 +65,7 @@ Long profiling runs stream real-time progress in three ways:
 
 Each run uploads `profile-<workload>-<short_sha>-run<run_id>` containing:
 
-- `environment.txt`, `input_sha256.txt`, `run.json`: fixed runner image (`ubuntu-24.04`), CPU model, logical core count, compiler/FLINT/GMP/MPFR versions, solver & ray-shooting SHAs, binary & input SHA-256 hashes, and exact commands.
+- `environment.txt`, `input_sha256.txt`, `run.json`: fixed runner image (`ubuntu-26.04`), CPU model, logical core count, compiler/FLINT/GMP/MPFR versions, solver & ray-shooting SHAs, binary & input SHA-256 hashes, and exact commands.
 - `repeats.jsonl`: raw per-invocation records (wall time, solver time, `LargestStats` stages, F counters, per-type times, area, corners, diagnostics).
 - `summary.csv`: per-case, per-mode median, min, max, spread, stage medians, F pruning percentage, and speedup vs 1 thread.
 - `per_type_summary.csv`: per-case median times across `setup`, `A`, `B1`, `B2`, `B3`, `C`, `D`, `E`, `F`, `total` (when `full` mode is selected).
