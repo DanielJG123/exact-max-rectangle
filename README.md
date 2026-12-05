@@ -402,280 +402,45 @@ Notes for source builds and developing on the repository:
   [`examples/largest_rectangle/README.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/largest_rectangle/README.md)
   to build and run the multi-fixture example and optional plot against your install prefix.
 
-## What it implements
+## Verification and benchmarks
 
-The implementation follows Choi, Lee and Ahn's paper closely:
-- staircases maintained with the event map and event queues;
-- rectangles detected at the paper's events;
-- feasibility checked by ray shooting.
+Every contact type (`A`–`F`), staircase maintenance step, and pruned/multi-threaded
+optimization is verified against independent exact references in the 36-entry CTest suite:
 
-The plan, the paper inventory and every reading or departure from the text are in
-`spec/`, mainly `spec/03_assumptions_and_gaps.md` and `spec/06_types_A_F.md`.
+- **Exact per-type and self-checks:** brute-force reference checks for `A`, `B1`–`B3`, `C`–`E`,
+  and `F`, exact containment/area checks on returned corners (`test_largest`), and
+  ~9,400 coincident-event checks on symmetric and orthogonal polygons.
+- **Independent solver cross-check:** compared against
+  [`ProjectMIR`](https://github.com/DanielJG123/ProjectMIR) (an earlier exact solver by
+  the same author); all 23 comparable corpus cases agree to `1e-12` relative, including
+  all five Type F optima.
+- **Paper-independent convex reference:** checked against a SciPy concave-program
+  reference on 300 seeded convex integer polygons in
+  [`tests/corpus/convex_reference/`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tests/corpus/convex_reference/README.md).
+- **Measured performance:** Release (`-O3`) timings on a 4-vCPU `ubuntu-24.04` runner
+  ([`spec/09_speed_profile.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md)):
+  - Small fixtures (`n = 4–6`): ~0.02–0.09 s (1 thread) / ~0.02–0.05 s (4 threads).
+  - Non-convex `star` / `spiky` / `mild` polygons (pruned solver): ~0.4–0.9 s at `n = 8`,
+    ~2.3–5.9 s at `n = 16`, and ~35–42 s (1t) / ~15–20 s (4t) at `n = 32`.
+  - Convex polygons (pruned solver): ~1.1 s at `n = 16`, ~4.6 s (1t) / ~2.5 s (4t) at
+    `n = 32`, ~19.5 s (1t) / ~13.9 s (4t) at `n = 64`, and ~128 s (1t) / ~114 s (4t) at
+    `n = 128`.
 
-The paper classifies a largest rectangle by its contacts with the polygon. A side contact
-(sc) is a reflex vertex on a side; a corner contact (cc) is a corner on an edge. Each type
-has its own procedure. `largest_rectangles_by_type` (`include/choi/largest.hpp`) runs them
-all and returns the largest rectangle of each type, exactly.
+See [`CONTRIBUTING.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/CONTRIBUTING.md)
+to build and run the test suite, reproduce benchmarks and reference comparisons, or run
+the CI and release workflows.
 
-| Type | Paper | Where | Contacts | Tested against |
-|---|---|---|---|---|
-| A | Section 3 | `type_a.hpp` | ccs on two opposite corners at convex vertices (squares) | brute force (`test_type_a`) |
-| B1, B2 | Sections 4.4, 4.5 | `type_b.hpp` | B1: four scs; B2: three scs and a cc | brute-force reference `tests/b_reference.hpp` (`test_type_b1`, `_b2`) |
-| B3 | Section 4.6, Lemma 14 | `type_b3.hpp`: the paper's per-pair procedure (spec/03 3.19), with the ends where a second vertex reaches the top or right side (3.31), and every corner end where the area falls into the feasible side (3.32); the earlier sweep is `TypeB3Sweep` in `type_b.hpp` | two scs and a cc | the same reference (`test_type_b3`): every interior maximum of the clamped area function is required; other interval ends are each verified: reported by another type, or not a local maximum (3.32) |
-| C, D | Section 5 | `type_cd.hpp`, on `families.hpp` | ccs on two or three corners with one or two scs | brute-force reference `tests/pattern_reference.hpp` (`test_cde_vs_reference`, `test_pattern_reference`); exact self-check (`test_type_cd`); corpus |
-| E | Section 6 | `type_cd.hpp` | an sc on one side, ccs at both ends of the opposite side | brute-force reference `tests/pattern_reference.hpp` (`test_cde_vs_reference`, `test_pattern_reference`); exact self-check (`test_type_cd`); corpus |
-| F | Section 7 | `type_f.hpp` | F1: ccs on three corners; F2: on all four | brute force over every F1 and F2 determining set (`test_type_f`) |
+## Documentation map
 
-The layers below the types:
-
-| Layer | Where | Tested by |
-|---|---|---|
-| Ray shooting and visibility polygons, with rational or algebraic coordinates (`FieldRayShooter`, used for the feasibility checks of types F and B3 in O(log n), spec/06 6.2 and spec/03 3.19) | [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) | its own suite; `test_type_f` cross-checks F's shots against an exact scan |
-| Exact algebraic numbers | `algebraic.hpp` | `test_algebraic`, `test_algebraic_rays` |
-| Staircase at a fixed angle (Section 4.1), O(n) traversal of the boundary of V(u) | `staircase.hpp` | `test_staircase`, `test_staircase_construction` |
-| Event catalogue through the rotation (Section 4.2) | `tests/event_catalogue.hpp` | `test_event_catalogue` |
-| Event map, event queue, maintained staircase (Section 4.2) | `event_map.hpp`, `maintained_staircase.hpp` | `test_maintained_staircase`, `test_coincident_events` |
-| Double staircase (Section 4.3) | `double_staircase.hpp` | `test_double_staircase` |
-| Shared family engine and incremental detection for B2, C, D, E (also `TypeB3Sweep`, now used only for measurements and cross-checks) | `families.hpp` | the B2, C, D and E tests compare incremental and recomputed modes exactly |
-
-Status and limits:
-- C, D and E are compared with a brute-force reference (`tests/pattern_reference.hpp`,
-  spec/07) on three polygons (`test_cde_vs_reference`): every one of the 130 production
-  rectangles is a reference maximum, and of the reference's 134, the 4 not reported are
-  interval ends with an extra contact, classified as hand-overs to another type by that
-  rule, and each is verified: another production type reports it, or it is shown not to
-  be a local maximum (spec/03 3.32). The coverage is small: three polygons of 16, 10
-  and 10 vertices, and D2 occurs once.
-- B3 and C follow the paper's per-candidate O(log n) ray checks (spec/03 3.19, 3.20). C's
-  check at an interval end also isolates roots and scans the n vertices and edges, so it
-  is linear per endpoint candidate (spec/03 3.31). The
-  incremental detection of E still has an O(n^3 log n) upper bound per top contact,
-  above the paper's (spec/03 3.16, 3.18). Families keyed by edge, as the paper counts them,
-  were tried: exact only with extra conditions, and then slower (spec/03 3.36).
-- No test polygon has an interior maximum of B3's midpoint shape. A search suggests the
-  contact conditions exclude them, but that is not proved (spec/03 3.19).
-- Input scope (issues #3, #82, #83; spec/03 3.27, 3.39): every simple polygon accepted by
-  `prs::SimplePolygon` is supported directly by all public entry points in `largest.hpp`,
-  including non-consecutive collinear vertices (such as rectilinear floor plans, rebates,
-  setbacks, and oblique collinear walls). Three consecutive collinear vertices (a 180-degree
-  straight angle) are rejected by `prs::SimplePolygon` and can be stripped with
-  `choi::without_straight_angles(ring)`, which leaves the polygon and its largest rectangle
-  unchanged. `GeneralPositionError` is no longer thrown by any public solver entry point in
-  `largest.hpp`; `choi::collinear_triple(P)` and `choi::require_general_position(P)` remain
-  available in `include/choi/general_position.hpp` for callers that want an explicit
-  general-position check.
-- Output contract for ties and sliding optima (spec/03 3.39): `largest_rectangles` and
-  `largest_all` return distinct globally largest rectangles in canonical order, and
-  `largest_rectangle` / `largest` return the first in that order. A simple polygon cannot
-  have a 1D translation (sliding) continuum of globally largest rectangles; if any
-  algebraic family has constant area over an orientation interval, its closed endpoint
-  placements are reported.
-
-## Continuous integration
-
-The `CI` workflow runs on every pull request update and on pushes to `main`. It runs
-on Ubuntu and macOS in a public repository. In a private repository, automated runs use
-Ubuntu and manual runs still use both platforms. GitHub branch protection requires the
-`Full CTest suite` check on pull requests to `main`. That check requires the test matrix
-to succeed. Each runner executes all registered CTest cases, including the slower reference
-checks, and tests the relocated CMake package.
-
-To rerun the full suite, use **Re-run all jobs** on the workflow run. **Actions → CI →
-Run workflow** starts a fresh run on a selected ref. The **Record tested revision** step
-logs the checkout SHA for each runner, which is the test merge commit on pull requests.
-It also logs the pull request head SHA. Each runner uploads available CTest logs as a
-`ctest-logs-<runner>` artifact.
-
-### Releasing
-
-`.github/workflows/release.yml` automates versioned releases (issues #46 and #48):
-
-1. Update the version in `CMakeLists.txt` (`project(choi_exact VERSION X.Y.Z ...)`) and
-   `CITATION.cff` (and `pyproject.toml` once the Python bindings are added).
-2. Push a matching tag `vX.Y.Z` (or `vX.Y.Z-rc.1` for a prerelease). You can also run a
-   dry-run via **Actions -> Release -> Run workflow** without creating a release.
-3. The workflow checks version parity, runs the full CTest suite, builds and verifies the
-   relocatable `exact-max-rectangle-X.Y.Z.tar.gz` CMake package against standalone
-   consumers on Ubuntu, macOS, and Windows (MSYS2), generates `SHA256SUMS.txt`, and
-   publishes a GitHub Release with install notes and checksums.
-4. Once `pyproject.toml` is present (issue #48), the same workflow automatically builds
-   and tests the Python source distribution and multi-platform wheels (`cibuildwheel`),
-   attaches them to the GitHub Release, and optionally publishes them to PyPI via OIDC
-   Trusted Publishing when the `pypi` GitHub environment is configured and the repository
-   variable `PUBLISH_PYPI` is set to `true`.
-
-## Running the tests
-
-    ctest --test-dir build --output-on-failure --no-tests=error -j 12
-
-The suite has 23 test programs, registered as 36 ctest entries: the heaviest run one entry
-per polygon, the same checks as one run, so that `-j` spreads them over the cores. Running a
-test takes little memory (under 200 MB), so use about as many jobs as the machine has
-threads. On the development laptop (i7-1280P) the whole suite takes about 3.3 minutes with
-`-j 12`, against about 12 minutes serially. `ctest --test-dir build -L quick` runs the quick
-tier (a few seconds per test) while editing. Timings vary a lot between machines and
-sessions (spec/03 3.17, 3.28).
-
-Each test can also be run directly with larger sizes. The first argument is usually the
-number of polygons:
-
-    build/test_type_b1 30          # B1 on 30 polygons
-    build/test_type_f 8 5          # type F on polygon 5 only (ctest runs "7 3")
-    build/test_maintained_staircase
-
-A test prints its counts and ends with a line `<name>: N checks, M failures`; the exit
-status is nonzero on any failure.
-
-Experiments, the benchmark and the references beyond the suite (`experiment_largest`,
-`experiment_largest_f`, `experiment_assembly`, `choi_benchmark`, `test_cde_vs_reference`
-and others) are not in the default build: build them with
-`cmake --build build --target experiments`, or one by name.
-
-## Comparing with an independent solver
-
-The results were also checked against ProjectMIR, an earlier exact solver for the same
-problem by the same author, built on different methods (not public). Its runs recorded
-the largest rectangle (area as a double, and its type) for each polygon of a test corpus.
-`tools/compare_projectmir_results.py` compares those records with `experiment_largest`,
-given the corpus file (`corpus.json`) and the recorded runs (`combined.jsonl`), after
-`cmake --build build --target experiment_largest`:
-
-    python tools/compare_projectmir_results.py rings corpus.json > rings.txt
-    build/experiment_largest rings.txt > ours.txt
-    python tools/compare_projectmir_results.py compare ours.txt corpus.json combined.jsonl
-
-Cases with collinear vertex triples are out of scope and skipped. Our largest area over
-all types must agree with the recorded area to 1e-12 relative. Where ProjectMIR's optimum
-is of type F, our type F area must also agree. The type a rectangle is filed under may
-differ: at a breaking configuration a rectangle satisfies several types at once.
-
-Current result: of 27 cases, 2 have collinear vertices and 2 have no recorded result. The
-other 23 all agree, including all five type F optima.
-
-### A numerical reference for convex polygons
-
-ProjectMIR follows the same paper, so it cannot catch a misreading the two solvers share.
-`tools/convex_reference.py` does not use the paper at all. At a fixed angle, the largest
-rectangle in a convex polygon solves a concave program (maximize log width + log height
-with every corner inside every edge's half-plane); the tool solves it with SciPy at 720
-angles over a quarter turn and refines the best one. The search uses floating-point
-feasibility tolerances and samples orientations. If a reference area exceeds the solver's
-beyond the comparison tolerance, verify a feasible rectangle independently before
-concluding that the solver missed one. The 300 seeded convex integer polygons and their
-reference areas are committed in `tests/corpus/convex_reference/`:
-
-    cmake --build build --target choi_benchmark
-    build/choi_benchmark tests/corpus/convex_reference/rings.txt 1 1 > convex_solver.csv
-    python tools/convex_reference.py compare tests/corpus/convex_reference/reference.csv convex_solver.csv
-
-`python tools/convex_reference.py generate` rebuilds `rings.txt` byte for byte, and
-`python tools/convex_reference.py reference rings.txt reference.csv` recomputes the
-reference (NumPy and SciPy).
-
-## Benchmarking
-
-`choi_benchmark` times the library's own entry point per type on a rings file, and
-`tools/benchmark.py` generates polygons, runs it, and summarises (see its docstring). Build it
-first with `cmake --build build --target choi_benchmark`:
-
-    python tools/benchmark.py rings --family star --sizes 8 16 32 --seeds 3 > rings.txt
-    python tools/benchmark.py run build/choi_benchmark rings.txt --repeats 3 > results.csv
-    python tools/benchmark.py summary results.csv          # median seconds per family and n
-    python tools/benchmark.py run build/choi_benchmark rings.txt --threads 4 > pruned.csv   # largest() only
-    python tools/benchmark.py rings --corpus corpus.json > corpus_rings.txt
-    python tools/benchmark.py run build/choi_benchmark corpus_rings.txt > corpus.csv
-    python tools/benchmark.py projectmir corpus.csv combined.jsonl
-
-The CSV has one row per polygon and part: each type (time and its largest rectangle with
-corners), `setup` (ray shooters, event maps, mirror image) and `total`. Families are random
-star-shaped polygons: `star`, `spiky` (deep notches) and `mild` (nearly convex). The
-`projectmir` step joins the totals with ProjectMIR's recorded exact runs (its solver time,
-area and type). Times from different sessions or machines are not comparable without care
-(spec/03 3.17); run with nothing else heavy on the machine and use `--repeats`.
-
-**In pull requests** (`.github/workflows/pr-performance.yml`, issue #54), CI builds
-`choi_benchmark` for the PR's base and head on one Ubuntu runner, each with its own CMake and so
-its own pinned ray-shooting version. It runs both on `tests/bench/pr_rings.txt`: ten small
-fixtures (random stars, office-style outlines and skewed convex shapes, whose answers cover
-types B1, B2, C, E and F). It runs the full per-type solver and the pruned `largest()` on one
-thread, three times each, interleaved. The run's summary page shows the median seconds per
-fixture, base against head, and per type for the full solver; the raw CSVs are the
-`pr-performance` artifact.
-- **Answers first:** if any fixture's area or type differs between base and head, or between
-  runs, the summary says so first, since the timings then compare different work.
-- **Informational:** the job reports and never blocks. A runner's timings vary by a few percent
-  from run to run, so read a change of a few percent as noise.
-- **To reproduce:** build both revisions' `choi_benchmark`, run
-  `choi_benchmark tests/bench/pr_rings.txt 1` (full) and `... 1 1` (pruned, one thread) as
-  `results/<base|head>-<full|pruned>-<k>.csv`, add `results/environment.txt` with `base <sha>`
-  and `head <sha>` lines, then run `python tools/compare_pr_benchmark.py results`.
-- **Cost:** while the repository is private, each run uses Actions minutes: two builds and about
-  10 minutes of runs per push to a PR.
-
-### Profiling workflow
-
-For repeatable corpus timings, stage breakdowns, F-pruning counters, thread scaling, and
-size-scaling exponents (issue #10), run **Actions → Profile → Run workflow**
-(`.github/workflows/profile.yml`, separate from PR and push CI). Automated tag releases in
-`.github/workflows/release.yml` also invoke its public `general-smoke` baseline via
-`workflow_call` after publishing the GitHub Release (larger and dissertation runs remain
-manual). It streams a live progress bar with ETA and heartbeats, publishes a Markdown
-summary, and uploads raw repeats and CSVs as artifacts. See
-[docs/profiling-workflow.md](https://github.com/DanielJG123/exact-max-rectangle/blob/main/docs/profiling-workflow.md) for inputs, local reproduction via
-`tools/profile_runner.py`, and the realistic corpus (`tests/corpus/realistic/`).
-
-## Deviations from the paper
-
-Every reading is recorded with its evidence in spec/03. Three of them change what the
-paper says, not only how its text is read.
-
-**Lemma 6 is false for the first and last steps; corrected (spec/03 3.6).** The lemma says
-an edge that leaves a step (a, b) by a step event does not reappear on the staircase until
-a_y > u_y. Its proof treats a and b as fixed points. The first and last steps have a foot
-of u's ray as an end, and a foot slides along its edge and jumps at ray events. So the
-edge can return earlier. There is a counterexample checked with the reference staircase
-alone (`star(22, 1008, 0.05)`, u = 11, edge 18).
-- *Correction:* the edge does not reappear until a_y > u_y or, if a or b is a foot, until
-  the next ray event.
-- *Effect:* Lemma 7 still follows, since each rotation has O(n) such resets. So Lemma 10
-  and the O(n^3 log n) bound stand.
-- *Status:* proved for steps between two vertices. Supported by tests, not proved, for
-  steps with a foot end.
-
-**Coincident events (spec/03 3.6).** General position does not keep events apart. A
-step's hinge passes through a vertex whenever an angle a v b is right, which is common in
-orthogonal polygons. In centrally symmetric polygons, a merge can fall on a ray event.
-The paper processes events one by one.
-- *What we do:* every handler writes the staircase as it is just after the event
-  orientation, decided by exact one-sided signs. So repeating an event changes nothing, and
-  events at one orientation can be processed in any order. Steps created at an
-  orientation also take the other candidates at that orientation.
-- *Evidence:* `test_coincident_events` uses symmetric and rotated orthogonal polygons,
-  about 9,400 coincident candidates. Every rotation equals the definition. Under the first
-  reading, 28 of 104 symmetric rotations were wrong.
-- *Assumption dropped:* the unstated assumption A4 (no two events at one orientation) is
-  not needed.
-
-**Foot hinges (spec/03 3.5 and 3.6).** The corner of the first and last steps is built from
-a foot of u's leftward or downward ray. It can hit an edge at an orientation that is a
-cubic or quartic root, not a vertex alignment. The paper's event list covers it only under
-"the hinge of a step hits a polygon edge". Lemma 12's queries for these steps name no
-source for such events.
-- *What we do:* schedule these hinge events. Each query is read as a ray shot that returns
-  the edge the ray hits now, and the hinge event follows from those edges in O(1).
-- *Rays from a foot:* these have no visibility polygon. They are shot with
-  pedestrian-ray-shooting at a rational orientation, in an interval where the hit edge
-  cannot change.
-- *Ties:* hinge candidates are processed first at one orientation.
-- *Evidence:* leaving the foot hinges out gives 12 missed staircase changes in
-  `test_event_catalogue`. Querying only one of the two rays fails on comb polygons.
-
-Other readings worth knowing, also in spec/03 and spec/06:
-- the O(n) staircase traversal uses the boundary of V(u), not the boundary of P (3.5);
-- B1's delegation of pinwheel configurations to other top vertices and types (3.9);
-- sides and areas are reduced by polynomial gcd to remove 0/0 points at axis-aligned
-  optima (3.14);
-- the type F readings F1 to F11 (spec/06 6.2).
+| Document | Contents |
+| --- | --- |
+| [`examples/python/`](https://github.com/DanielJG123/exact-max-rectangle/tree/main/examples/python) | Standalone Python scripts: basics, exact numbers, Matplotlib plots, Shapely, GeoPandas/GeoJSON, NumPy |
+| [`examples/largest_rectangle/README.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/largest_rectangle/README.md) | Standalone C++17 CMake consumer example with collinear/rejection demos and optional plot |
+| [`docs/algorithm-and-implementation.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/docs/algorithm-and-implementation.md) | Paper-to-code mapping (Types A–F and supporting layers), coverage limits, and deviations from Choi, Lee and Ahn (2021) |
+| [`spec/09_speed_profile.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md) | Archived Release benchmark results, scaling exponents, per-type breakdowns, and thread scaling |
+| [`docs/profiling-workflow.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/docs/profiling-workflow.md) | Reproducible profiling workflow, realistic corpus, and `tools/profile_runner.py` |
+| [`spec/README.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/README.md) | Full design specification, assumptions, gaps, and archived profiling evidence (`spec/profile/`) |
+| [`CONTRIBUTING.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/CONTRIBUTING.md) | Building and running CTest, CI, releasing, ProjectMIR/convex-reference checks, and benchmarking |
 
 ## Related repositories
 
@@ -688,11 +453,13 @@ Other readings worth knowing, also in spec/03 and spec/06:
 ## Citing
 
 If you use this library, please cite the paper whose algorithm it implements (above);
-`CITATION.cff` gives both the paper and this software.
+[`CITATION.cff`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/CITATION.cff)
+gives both the paper and this software.
 
 ## License
 
-MIT; see `LICENSE`. Ray shooting comes from
+MIT; see [`LICENSE`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/LICENSE).
+Ray shooting comes from
 [pedestrian-ray-shooting](https://github.com/DanielJG123/pedestrian-ray-shooting) (MIT).
 The arithmetic links against [FLINT](https://flintlib.org) (LGPL-3.0) and GMP (LGPL-3.0
 or GPL-2.0).
