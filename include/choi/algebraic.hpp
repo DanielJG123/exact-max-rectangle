@@ -23,6 +23,7 @@
 
 #include <flint/arb.h>
 #include <flint/arb_fmpz_poly.h>
+#include <flint/flint.h>
 #include <flint/fmpq.h>
 #include <flint/fmpq_poly.h>
 #include <flint/fmpz_poly.h>
@@ -367,7 +368,12 @@ class RealRoot {
             if (fmpz_poly_degree(g) == 0) {
                 fmpz_poly_set(sqf, z);
             } else {
+#if __FLINT_RELEASE >= __FLINT_RELEASE_NUM(3, 1, 0)
                 fmpz_poly_divexact(sqf, z, g);
+#else
+                // On FLINT 3.0 the quotient is exact because g is a gcd of z and z'.
+                fmpz_poly_div(sqf, z, g);
+#endif
                 fmpz_poly_primitive_part(sqf, sqf);
             }
             fmpz_poly_clear(g);
