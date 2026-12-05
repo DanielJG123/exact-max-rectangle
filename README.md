@@ -275,7 +275,7 @@ headers. Several threads require thread-safe FLINT and MPFR, which is the defaul
 | **Windows** (MSYS2 **MINGW64**)** | **MSYS2 MINGW64** shell, MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-flint` | `C:/msys64/mingw64` |
 
 \* Ubuntu 24.04 ships FLINT 3.0.1. To use the `v0.2.0` archive or build that tag on
-Ubuntu 24.04, install [FLINT 3.1 or later](https://flintlib.org/download.html)
+Ubuntu 24.04, install [FLINT 3.1 or later](https://flintlib.org/downloads.html)
 separately and set `DEP_PREFIX` to its installation prefix. Install the other
 Linux prerequisites from the table.
 
