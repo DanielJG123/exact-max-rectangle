@@ -1,8 +1,9 @@
 # Convex numerical reference
 
 An independent check of the largest-rectangle answer on convex polygons, made without
-Choi, Lee and Ahn's algorithm (see `tools/convex_reference.py` and the README section
-"A numerical reference for convex polygons").
+Choi, Lee and Ahn's algorithm (see `tools/convex_reference.py` and the
+[`CONTRIBUTING.md`](../../../CONTRIBUTING.md#a-numerical-reference-for-convex-polygons)
+section "A numerical reference for convex polygons").
 
 | File | What it is |
 | --- | --- |
