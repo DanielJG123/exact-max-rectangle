@@ -298,6 +298,18 @@ class TestProfileRunner(unittest.TestCase):
             self.assertEqual(cohorts["stress"]["timeout_cases"], "1")
             self.assertEqual(cohorts["stress"]["error_cases"], "1")
 
+            # The bounded release gallery can take a timeout as a result. Errors still fail.
+            for case, expected in (("case-timeout", 0), ("case-error", 1)):
+                bounded_dir = root / ("bounded-" + case)
+                command = list(proc.args)
+                command[command.index(str(out_dir))] = str(bounded_dir)
+                bounded = subprocess.run(
+                    [*command, "--allow-timeouts", "--case", case], capture_output=True, text=True
+                )
+                self.assertEqual(bounded.returncode, expected, bounded.stderr)
+                rows = (bounded_dir / "repeats.jsonl").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(json.loads(rows[0])["status"], case.split("-", 1)[1])
+
     def test_scope_policy_classification(self) -> None:
         # #128: a valid polygon with a non-consecutive collinear triple, recorded as out of
         # scope by a pre-#98 manifest (in_scope_expected False).

@@ -1,0 +1,104 @@
+name: Release benchmark gallery
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Already published version tag'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    name: Profile and render the realistic corpus
+    uses: ./.github/workflows/profile.yml
+    with:
+      solver_ref: ${{ inputs.tag }}
+      workload: realistic
+      corpus_tier: all
+      modes: 'full 1 4'
+      repeats: '1'
+      timeout_seconds: '60'
+      run_checks: false
+      include_assembly_counters: false
+      allow_timeouts: true
+      include_gallery: true
+
+  attach:
+    name: Attach the gallery ZIP to the release
+    needs: profile
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: read
+    outputs:
+      pages_enabled: ${{ steps.settings.outputs.enabled }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: benchmark-gallery
+          path: gallery/
+      - name: Upload the gallery archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          asset="gallery-$TAG.zip"
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets)
+          if jq -e --arg name "$asset" '.assets | any(.name == $name)' <<< "$assets" > /dev/null; then
+            echo "Release $TAG already has $asset."
+            exit 0
+          fi
+          python3 -m zipfile -c "$asset" gallery
+          gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY"
+
+      - name: Check the repository's Pages source
+        id: settings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" > pages.json 2> pages-error.txt; then
+            if grep -Fq 'HTTP 404' pages-error.txt; then
+              echo '::notice::Enable GitHub Actions as the Pages source to publish future gallery releases.'
+              exit 0
+            fi
+            cat pages-error.txt >&2
+            exit 1
+          fi
+          if jq -e '.build_type == "workflow"' pages.json > /dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Select GitHub Actions as the Pages publishing source.'
+          fi
+
+  pages:
+    name: Publish the release galleries to GitHub Pages
+    needs: attach
+    if: needs.attach.outputs.pages_enabled == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: benchmark-gallery-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Build the index and versioned galleries from release archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/gallery_site.py "$GITHUB_REPOSITORY" site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deploy

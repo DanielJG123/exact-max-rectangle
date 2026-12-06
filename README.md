@@ -424,6 +424,9 @@ modes. The project also uses external cross-checks.
 - **Numerical convex cross-check** uses SciPy to estimate maximum areas on 300
   seeded convex integer polygons. It samples orientations and uses numerical
   tolerances. [Convex reference procedure and results](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tests/corpus/convex_reference/README.md)
+- **Benchmark gallery.** View the realistic polygons and their tied optima in the
+  [release gallery](https://danieljg123.github.io/exact-max-rectangle/gallery/).
+  Each gallery release also provides an offline ZIP. [Build or regenerate a gallery](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tests/corpus/README.md#visual-gallery).
 - **Historical `v0.1.0` performance** was measured in a Release (`-O3`) build on a
   4-vCPU `ubuntu-24.04` runner. [Benchmark methods and results](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md)
   - Small fixtures (`n = 4–6`): ~0.02–0.09 s (1 thread) / ~0.02–0.05 s (4 threads).

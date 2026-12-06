@@ -54,6 +54,11 @@ on:
         required: false
         default: '120'
         type: string
+      include_gallery:
+        description: 'Render the benchmark gallery using the target solver checkout'
+        required: false
+        default: false
+        type: boolean
       run_checks:
         description: 'Run exact verification checks before timing'
         required: false
@@ -63,6 +68,16 @@ on:
         description: 'Also run experiment_assembly for steady operation counters'
         required: false
         default: true
+        type: boolean
+      corpus_tier:
+        description: 'Profile tier for the committed realistic corpus'
+        required: false
+        default: 'smoke'
+        type: string
+      allow_timeouts:
+        description: 'Keep bounded runs successful when some profile invocations time out'
+        required: false
+        default: false
         type: boolean
       release_tag:
         description: 'Release tag to attach the packed profile bundle to (empty: do not attach)'
@@ -115,6 +130,11 @@ on:
         required: true
         default: '120'
         type: string
+      include_gallery:
+        description: 'Render the benchmark gallery using the target solver checkout'
+        required: false
+        default: false
+        type: boolean
       run_checks:
         description: 'Run exact verification checks (and ProjectMIR area checks if present)'
         required: false
@@ -498,6 +518,7 @@ jobs:
           BUILD_DESC: ${{ steps.env.outputs.build_desc }}
           CHECK_RC: ${{ steps.checks.outputs.exit_code }}
           CHECK_CSV: ${{ steps.checks.outputs.results_csv }}
+          ALLOW_TIMEOUTS: ${{ inputs.allow_timeouts || false }}
         run: |
           set +e
           set -o pipefail
@@ -513,6 +534,9 @@ jobs:
           fi
           if [ -n "$CHECK_CSV" ] && [ -f "$CHECK_CSV" ]; then
             EXTRA_ARGS+=(--check-results-csv "$CHECK_CSV")
+          fi
+          if [ "$ALLOW_TIMEOUTS" = "true" ]; then
+            EXTRA_ARGS+=(--allow-timeouts)
           fi
           # shellcheck disable=SC2086
           python3 -u tooling/tools/profile_runner.py \
@@ -549,6 +573,30 @@ jobs:
             cat profile-output/progress.json >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - uses: actions/setup-python@v5
+        if: inputs.include_gallery && steps.bench.outputs.exit_code != ''
+        with:
+          python-version: '3.12'
+
+      - name: Render the standalone benchmark gallery
+        if: inputs.include_gallery && steps.bench.outputs.exit_code != ''
+        env:
+          INPUT_FILE: ${{ steps.workload.outputs.input_file }}
+        run: |
+          python -m venv gallery-venv
+          CMAKE_ARGS="-DPRS_SOURCE_DIR=$PWD/build-solver/_deps/prs-src" \
+            gallery-venv/bin/python -m pip install ./solver
+          gallery-venv/bin/python -c 'import exact_max_rectangle'
+          gallery-venv/bin/python tooling/tools/gallery.py "$INPUT_FILE" \
+            --profile-dir profile-output --output profile-output/gallery
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.include_gallery && hashFiles('profile-output/gallery/index.html') != ''
+        with:
+          name: benchmark-gallery
+          path: profile-output/gallery/
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -1287,6 +1287,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--modes", nargs="+", default=["full", "1", "4"], help="modes to interleave ('full' or thread count)")
     parser.add_argument("--repeats", type=int, default=3, help="interleaved repeats per case/mode (default: 3)")
     parser.add_argument("--timeout", type=float, default=120.0, help="timeout in seconds per invocation")
+    parser.add_argument("--allow-timeouts", action="store_true", help="keep timing runs successful with timeouts")
     parser.add_argument("--case", action="append", help="restrict to specific case ID(s)")
     parser.add_argument("--no-stats", action="store_true", help="do not pass --stats to choi_benchmark in pruned modes")
     parser.add_argument("--progress", choices=("auto", "line", "tty", "none"), default="auto")
@@ -1467,7 +1468,7 @@ def main(argv: list[str] | None = None) -> int:
                     all_records.append(full_rec)
                     raw_fh.write(json.dumps(full_rec, allow_nan=False) + "\n")
                     raw_fh.flush()
-                    if rec["status"] in ("error", "timeout"):
+                    if rec["status"] == "error" or (rec["status"] == "timeout" and not args.allow_timeouts):
                         failures = True
                     progress.update(case["id"], mode, rep + 1, args.repeats, full_rec)
             # Flush partial summaries after every case so timeouts/cancellations keep complete tables.
