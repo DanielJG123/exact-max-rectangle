@@ -74,3 +74,38 @@ python tools/benchmark.py summary build/general-corpus/benchmark.csv
 
 Report the general-purpose results alongside, but separately from, the office/dissertation
 corpus of issue #11.
+
+## Visual gallery
+
+Download `gallery-<tag>.zip` from the [GitHub release](https://github.com/DanielJG123/exact-max-rectangle/releases)
+when that release includes a gallery.
+Open `gallery/index.html` after extraction. The page uses inline SVG and CSS, with stand-alone diagrams in
+`gallery/svg/` alongside the reusable `gallery/gallery.json`.
+
+To render a profile, install the Python package from the same solver revision as the run. Pass the original
+input and the directory with `run.json`, `summary.csv`, and `repeats.jsonl`. Archived profile bundles include the
+input under `inputs/`.
+
+```sh
+python tools/gallery.py profile/inputs/corpus.json --profile-dir profile --output gallery
+python tools/gallery.py rings.txt --output gallery
+python tools/gallery.py gallery/gallery.json --output restyled-gallery
+```
+
+A manifest works in place of `rings.txt`. Use `--timeout` for the per-case solve limit and `--threads` for the
+number of solver threads. A plain input has no profile timings. For a profile, the generator recomputes all
+ties only for cases that solved in at least one mode. Failed or timed-out modes remain visible on the card.
+
+Tilt is the smallest angle between the first rectangle side and any polygon edge direction modulo 90°.
+A difference below `1e-7` radians is treated as aligned. A case counts as aligned if any tied optimum
+is aligned. This calculation uses the display corners.
+
+To render a CI profile, enable **Render the benchmark gallery** when dispatching `Profile`. Release tags use
+the committed realistic corpus, with one timing run each in full, one-thread pruned, and four-thread pruned
+modes and a 60-second limit per invocation. PDFs and presentation figures can reuse the individual SVGs.
+
+For Pages publishing, set **Settings → Pages → Source** to **GitHub Actions** and allow version tags
+(`v*`) in the `github-pages` deployment environment if it has deployment restrictions. The release ZIP
+is attached independently. To publish an archive already attached to a release, run
+**Deploy benchmark galleries** from `main` in Actions. The deployment builds the Pages index at
+`/gallery/` from the archives on published releases.

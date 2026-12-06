@@ -433,6 +433,9 @@ modes. The project also uses external cross-checks.
     `n = 32`, ~19.5 s (1t) / ~13.9 s (4t) at `n = 64`, and ~128 s (1t) / ~114 s (4t) at
     `n = 128`.
 
+**Benchmark gallery.** Gallery ZIPs on [GitHub Releases](https://github.com/DanielJG123/exact-max-rectangle/releases)
+show the realistic polygons and their tied optima. [Build or regenerate a gallery](https://github.com/DanielJG123/exact-max-rectangle/blob/main/tests/corpus/README.md#visual-gallery).
+
 See [`CONTRIBUTING.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/CONTRIBUTING.md)
 to build and run the test suite, reproduce benchmarks and reference comparisons, or run
 the CI and release workflows.

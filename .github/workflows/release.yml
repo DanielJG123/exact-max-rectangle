@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
+      - '.github/workflows/gallery-release.yml'
+      - '.github/workflows/gallery-pages.yml'
       - 'tools/release_helper.py'
       - 'tools/python/**'
       - 'tools/prs-release.sha256'
@@ -604,6 +606,24 @@ jobs:
       run_checks: true
       include_assembly_counters: true
       release_tag: ${{ needs.prepare.outputs.tag }}
+
+  release-gallery:
+    name: Build the realistic benchmark gallery (#153)
+    needs: [prepare, publish-github-release]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.publish-github-release.result == 'success' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.prepare.outputs.has_python == 'true'
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/gallery-release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
 
   publish-pypi:
     name: Publish Python packages to PyPI (#48)
