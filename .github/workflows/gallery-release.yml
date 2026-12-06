@@ -13,6 +13,9 @@ permissions:
 jobs:
   profile:
     name: Profile and render the realistic corpus
+    # Profile declares a conditional release-attachment job. Its benchmark job uses read access.
+    permissions:
+      contents: write
     uses: ./.github/workflows/profile.yml
     with:
       solver_ref: ${{ inputs.tag }}
