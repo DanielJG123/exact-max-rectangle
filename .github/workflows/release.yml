@@ -12,6 +12,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
+      - '.github/workflows/gallery-release.yml'
+      - '.github/workflows/gallery-pages.yml'
       - 'tools/release_helper.py'
       - 'tools/python/**'
       - 'tools/prs-release.sha256'

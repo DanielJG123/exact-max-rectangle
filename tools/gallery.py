@@ -174,7 +174,7 @@ def collect(input_path, profile_dir, tier, timeout, threads):
                        "modes": mode_results, **outcome})
     return {"schema": SCHEMA, "solver_revision": metadata.get("solver_rev"),
             "ray_revision": metadata.get("ray_rev"), "profile_timeout": metadata.get("timeout"),
-            "modes": modes, "cases": result}
+            "profile_repeats": metadata.get("repeats"), "modes": modes, "cases": result}
 
 
 def fmt_area(rectangle):
@@ -323,11 +323,19 @@ def write_gallery(data, output):
             'Distinct outlines identify tied optima when a case has several answers.</p>',
             '<p class="note">Tilt is the angle to the nearest parallel or perpendicular wall direction. '
             'Differences below 10⁻⁷ radians are shown as zero. A case counts as aligned when at least '
-            'one optimum is aligned. Times are medians of completed profile runs.</p>']
+            'one optimum is aligned.</p>']
     if data["solver_revision"]:
         html.append(f'<p class="note">Solver revision <code>{escape(data["solver_revision"])}</code></p>')
     if data["profile_timeout"]:
-        html.append(f'<p class="note">Profile time limit {data["profile_timeout"]:g} s per invocation.</p>')
+        profile_note = f'Profile time limit {data["profile_timeout"]:g} s per invocation.'
+        repeats = data.get("profile_repeats")
+        if repeats == 1:
+            profile_note += " One run per case and mode. Displayed times are single-run values."
+        elif repeats:
+            profile_note += f" {repeats} repeats per case and mode. Times are medians of completed runs."
+        else:
+            profile_note += " Times are medians of completed runs."
+        html.append(f'<p class="note">{profile_note}</p>')
     html.append('<table class="summary"><caption>Results by cohort</caption><thead><tr>'
                 '<th scope="col">Cohort</th><th scope="col">Cases</th><th scope="col">Solved</th>'
                 '<th scope="col">Timeouts</th><th scope="col">Aligned</th></tr></thead><tbody>')

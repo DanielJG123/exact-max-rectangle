@@ -48,7 +48,7 @@ class GalleryTests(unittest.TestCase):
         path = self.root / "profile"
         path.mkdir()
         (path / "run.json").write_text(json.dumps({
-            "solver_rev": "tested", "modes": ["full", "1"], "timeout": 60,
+            "solver_rev": "tested", "modes": ["full", "1"], "timeout": 60, "repeats": 1,
             "cases": ["axis<&", "timeout", "rejected", "error"],
             "corpus_sha256": sha256(input_path.read_bytes()).hexdigest(),
         }), encoding="utf-8")
@@ -77,7 +77,8 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(page.count('<article class="card">'), len(report["cases"]))
         self.assertEqual(len(list((self.output / "svg").glob("*.svg"))), len(report["cases"]))
         for expected in ("axis&lt;&amp;", "&lt;control&gt;", "Timeout (60 s limit)", "bad &lt;input&gt;",
-                         "bad &lt;output&gt;", "0.125 s", "1 timed out"):
+                         "bad &lt;output&gt;", "0.125 s", "1 timed out",
+                         "Profile time limit 60 s per invocation. One run per case and mode."):
             self.assertIn(expected, page)
         for unwanted in ("<script", "<iframe", 'href="https:', "@import", 'src="'):
             self.assertNotIn(unwanted, page)
@@ -88,6 +89,13 @@ class GalleryTests(unittest.TestCase):
         original = {p.relative_to(self.output): p.read_bytes() for p in self.output.rglob("*") if p.is_file()}
         repeat = {p.relative_to(rendered): p.read_bytes() for p in rendered.rglob("*") if p.is_file()}
         self.assertEqual(original, repeat)
+        self.assertEqual(report["profile_repeats"], 1)
+        self.assertNotIn("medians", page)
+
+        report["profile_repeats"] = 3
+        gallery.write_gallery(report, rendered)
+        repeated_page = (rendered / "index.html").read_text(encoding="utf-8")
+        self.assertIn("3 repeats per case and mode. Times are medians of completed runs.", repeated_page)
 
     def test_rings_and_golden_svg_structure(self):
         cases = [("axis", AXIS, [solution(AXIS, "12")]),

@@ -77,8 +77,8 @@ corpus of issue #11.
 
 ## Visual gallery
 
-Browse published versions in the [benchmark gallery](https://danieljg123.github.io/exact-max-rectangle/gallery/),
-or download `gallery-<tag>.zip` from the corresponding [GitHub release](https://github.com/DanielJG123/exact-max-rectangle/releases).
+Download `gallery-<tag>.zip` from the [GitHub release](https://github.com/DanielJG123/exact-max-rectangle/releases)
+when that release includes a gallery.
 Open `gallery/index.html` after extraction. The page uses inline SVG and CSS, with stand-alone diagrams in
 `gallery/svg/` alongside the reusable `gallery/gallery.json`.
 
@@ -106,4 +106,6 @@ modes and a 60-second limit per invocation. PDFs and presentation figures can re
 
 For Pages publishing, set **Settings → Pages → Source** to **GitHub Actions** and allow version tags
 (`v*`) in the `github-pages` deployment environment if it has deployment restrictions. The release ZIP
-is attached independently. Pages rebuilds the version index from the gallery archives on published releases.
+is attached independently. To publish an archive already attached to a release, run
+**Deploy benchmark galleries** from `main` in Actions. The deployment builds the Pages index at
+`/gallery/` from the archives on published releases.
