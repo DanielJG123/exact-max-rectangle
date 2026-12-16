@@ -129,6 +129,52 @@ ax.legend()
 plt.show()
 ```
 
+### Random polygon demo and interactive explorer
+
+To generate a repeatable random polygon, solve it, and plot the result without a source
+checkout, paste this snippet or run the full standalone script
+[`examples/python/06_random_polygon.py`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/python/06_random_polygon.py):
+
+```python
+import math, random, time
+import exact_max_rectangle as emr
+import matplotlib.pyplot as plt
+from matplotlib.patches import Polygon
+
+seed = 42  # change or generate a fresh integer seed to replay any shape
+rng = random.Random(seed)
+n = 10
+angles = [i * math.tau / n + rng.uniform(-0.3, 0.3) * math.tau / n for i in range(n)]
+poly = [(10 * math.cos(a), 10 * math.sin(a)) for a in angles]
+
+t0 = time.perf_counter()
+rect = emr.largest_rectangle(poly)
+dt = time.perf_counter() - t0
+print(f"seed={seed}, type={rect.type}, area={rect.area:.4f}, time={dt:.3f}s")
+
+fig, ax = plt.subplots()
+ax.add_patch(Polygon(poly, facecolor="#eef3f8", edgecolor="black", label=f"Convex {n}-gon"))
+ax.add_patch(Polygon(rect.corners, facecolor="tab:blue", alpha=0.3, label=f"Largest rectangle ({rect.type})"))
+ax.autoscale_view()
+ax.margins(0.14)
+ax.set_aspect("equal")
+ax.set_title(f"seed={seed} | area={rect.area:.4f} | {dt:.3f}s (float64 display)")
+ax.legend(loc="upper right")
+plt.show()
+```
+
+For both convex and single-notch concave polygons, headless `--save` output, replayable
+random seeds, and an optional Matplotlib widget explorer, download
+[`06_random_polygon.py`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/python/06_random_polygon.py)
+and run:
+
+```sh
+python -m pip install exact-max-rectangle matplotlib
+python 06_random_polygon.py --vertices 10 --shape concave --seed 42
+python 06_random_polygon.py --vertices 12 --shape convex --seed 17 --save preview.png
+python 06_random_polygon.py --interactive
+```
+
 ### Prebuilt wheels & Python details
 
 Prebuilt wheels (Python 3.9–3.13) bundle FLINT 3, MPFR, and GMP dynamically so no C++
@@ -173,6 +219,7 @@ or fetch its pinned sources.
   GeoJSON, as shown in the GeoPandas example.
 - **Runnable Python examples & plots:** see [`examples/python/`](https://github.com/DanielJG123/exact-max-rectangle/tree/main/examples/python) for
   end-to-end scripts covering basics and exact algebraic numbers, Matplotlib plotting,
+  a repeatable random-polygon demo and interactive explorer,
   Shapely (`MultiPolygon`, hole rejection, collinear cleanup), GeoPandas/GeoJSON (with UTM
   metric projection), and NumPy `(n, 2)` arrays (`pip install "exact-max-rectangle[examples]"`).
 - **LGPL & third-party licenses:** prebuilt binary wheels dynamically bundle FLINT 3, MPFR,
@@ -444,7 +491,7 @@ the CI and release workflows.
 
 | Document | Contents |
 | --- | --- |
-| [`examples/python/`](https://github.com/DanielJG123/exact-max-rectangle/tree/main/examples/python) | Standalone Python scripts: basics, exact numbers, Matplotlib plots, Shapely, GeoPandas/GeoJSON, NumPy |
+| [`examples/python/`](https://github.com/DanielJG123/exact-max-rectangle/tree/main/examples/python) | Standalone Python scripts: basics, exact numbers, Matplotlib plots, random-polygon demo & interactive explorer, Shapely, GeoPandas/GeoJSON, NumPy |
 | [`examples/largest_rectangle/README.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/examples/largest_rectangle/README.md) | Standalone C++17 CMake consumer example with collinear/rejection demos and optional plot |
 | [`docs/algorithm-and-implementation.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/docs/algorithm-and-implementation.md) | Paper-to-code mapping (Types A–F and supporting layers), coverage limits, and deviations from Choi, Lee and Ahn (2021) |
 | [`spec/09_speed_profile.md`](https://github.com/DanielJG123/exact-max-rectangle/blob/main/spec/09_speed_profile.md) | Archived Release benchmark results, scaling exponents, per-type breakdowns, and thread scaling |
