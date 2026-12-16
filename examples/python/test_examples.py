@@ -116,7 +116,7 @@ def test_05_numpy():
     assert res["corners_arr"].shape == (4, 2)
 
 
-def test_06_random_polygon_generation_and_minimums():
+def test_06_random_polygon_generation_and_minimums(capsys: pytest.CaptureFixture[str]):
     mod = _load_example("06_random_polygon.py")
 
     # Convex shape: exact vertex count, strict convexity, repeatability, and 3-vertex minimum.
@@ -167,6 +167,11 @@ def test_06_random_polygon_generation_and_minimums():
         mod.main(["--vertices", "3", "--shape", "concave"])
     with pytest.raises(SystemExit):
         mod.main(["--interactive", "--save", "unused.png"])
+    with pytest.raises(SystemExit) as exc:
+        mod.main(["--interactive", "--vertices", "21", "--shape", "convex"])
+    assert exc.value.code == 2
+    assert "interactive mode supports at most 20 vertices" in capsys.readouterr().err
+    assert len(mod.generate_polygon(21, "convex", seed=17)) == 21
 
 
 def test_06_random_polygon_standalone_save_and_replay(tmp_path: Path):
@@ -175,8 +180,8 @@ def test_06_random_polygon_standalone_save_and_replay(tmp_path: Path):
     env = os.environ.copy()
     env["MPLBACKEND"] = "Agg"
 
-    # Run without --seed: chooses a fresh seed, prints it, and saves a valid PNG headlessly.
-    auto_png = tmp_path / "auto.png"
+    # Run without --seed or a file extension and save the PNG at the exact requested path.
+    auto_png = tmp_path / "auto"
     proc_auto = subprocess.run(
         [sys.executable, str(script), "--vertices", "6", "--shape", "concave", "--save", str(auto_png)],
         cwd=tmp_path,
@@ -186,6 +191,7 @@ def test_06_random_polygon_standalone_save_and_replay(tmp_path: Path):
         text=True,
     )
     _assert_plot(auto_png)
+    assert f"Saved:     {auto_png}" in proc_auto.stdout.splitlines()
     seed_match = re.search(r"seed=(\d+)", proc_auto.stdout)
     assert seed_match is not None, f"expected printed seed in stdout:\n{proc_auto.stdout}"
     chosen_seed = int(seed_match.group(1))
@@ -263,8 +269,14 @@ def test_06_random_polygon_interactive_explorer(monkeypatch: pytest.MonkeyPatch)
     import matplotlib.pyplot as plt
 
     mod = _load_example("06_random_polygon.py")
-    explorer = mod.RandomPolygonExplorer(initial_vertices=6, initial_shape="concave", initial_seed=42)
+    monkeypatch.setattr(mod.RandomPolygonExplorer, "show", lambda self: None)
+    explorer = mod.main(["--interactive", "--vertices", "6", "--shape", "concave", "--seed", "42"])
     try:
+        assert explorer.current_result is None
+        assert len(explorer.ax_plot.patches) == 0
+        assert explorer.vertices_slider.valmax == 20
+
+        explorer._on_generate_clicked(None)
         initial = explorer.current_result
         assert initial is not None
         assert (initial.vertices_count, initial.shape, initial.seed) == (6, "concave", 42)
@@ -326,8 +338,29 @@ def test_06_random_polygon_interactive_explorer(monkeypatch: pytest.MonkeyPatch)
         assert "integer" in explorer.last_error
         assert explorer.current_result is second_random
 
-        # Fixing the error and clicking again recovers cleanly.
+        # A solver failure restores the visible button label and keeps the current plot.
         explorer.seed_box.set_val("7")
+        painted_button_labels = []
+        callback_id = explorer.fig.canvas.mpl_connect(
+            "draw_event", lambda _event: painted_button_labels.append(explorer.generate_button.label.get_text())
+        )
+
+        def fail_solve(*args, **kwargs):
+            raise RuntimeError("test solver failure")
+
+        try:
+            with monkeypatch.context() as failed_solve:
+                failed_solve.setattr(mod, "solve_random_polygon", fail_solve)
+                explorer._on_generate_clicked(None)
+        finally:
+            explorer.fig.canvas.mpl_disconnect(callback_id)
+
+        assert painted_button_labels[0] == "Solving..."
+        assert painted_button_labels[-1] == "Generate and solve"
+        assert "test solver failure" in explorer.status_text.get_text()
+        assert explorer.current_result is second_random
+
+        # Retrying after the failure recovers cleanly.
         explorer._on_generate_clicked(None)
         recovered = explorer.current_result
         assert recovered is not None

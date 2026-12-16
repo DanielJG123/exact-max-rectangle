@@ -52,8 +52,8 @@ python 06_random_polygon.py --interactive
 
 Minimum supported vertex counts are `3` for `--shape convex` and `4` for `--shape concave`
 (built by inserting one inward notch into a convex `(n - 1)`-gon). In `--interactive`
-mode, changing controls leaves the current plot in place until **Generate and solve** is
-pressed; leaving the seed box blank generates and displays a fresh seed on each click.
+mode, press **Generate and solve** to draw the first polygon or apply new settings.
+Leaving the seed box blank generates and displays a fresh seed on each click.
 Displayed rectangle corners are float64 approximations of the solver's exact algebraic result.
 
 ## Generated figures

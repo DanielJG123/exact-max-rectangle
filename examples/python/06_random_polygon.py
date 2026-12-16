@@ -55,7 +55,7 @@ class DemoResult(NamedTuple):
     threads: int = 1
 
 
-def validate_parameters(vertices: int, shape: str) -> None:
+def validate_parameters(vertices: int, shape: str, *, interactive: bool = False) -> None:
     """Validate requested vertex count and shape name."""
     if shape not in MIN_VERTICES_BY_SHAPE:
         choices = ", ".join(VALID_SHAPES)
@@ -65,6 +65,8 @@ def validate_parameters(vertices: int, shape: str) -> None:
     minimum = MIN_VERTICES_BY_SHAPE[shape]
     if vertices < minimum:
         raise ValueError(f"{shape} polygons require at least {minimum} vertices (got {vertices})")
+    if interactive and vertices > SLIDER_MAX_VERTICES:
+        raise ValueError(f"interactive mode supports at most {SLIDER_MAX_VERTICES} vertices (got {vertices})")
 
 
 def choose_seed() -> int:
@@ -348,7 +350,8 @@ def plot_result(
 
     if save_path is not None:
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(save_path, dpi=150)
+        save_format = save_path.suffix[1:] or plt.rcParams["savefig.format"]
+        fig.savefig(save_path, format=save_format, dpi=150)
         plt.close(fig)
         return save_path
     if show:
@@ -379,9 +382,8 @@ class RandomPolygonExplorer:
         initial_shape: str = DEFAULT_SHAPE,
         initial_seed: int | None = None,
         threads: int = 1,
-        solve_on_init: bool = True,
     ) -> None:
-        validate_parameters(initial_vertices, initial_shape)
+        validate_parameters(initial_vertices, initial_shape, interactive=True)
         if isinstance(threads, bool) or not isinstance(threads, int) or threads < 0:
             raise ValueError(f"threads must be a non-negative integer (got {threads!r})")
 
@@ -419,14 +421,15 @@ class RandomPolygonExplorer:
 
         self.fig.text(panel_x, 0.915, "Controls", fontsize=11.5, fontweight="bold", color="#0f172a")
 
-        slider_max = max(SLIDER_MAX_VERTICES, initial_vertices)
-        self.fig.text(panel_x, 0.87, f"Vertices ({SLIDER_MIN_VERTICES}–{slider_max})", fontsize=9.5, color="#334155")
+        self.fig.text(
+            panel_x, 0.87, f"Vertices ({SLIDER_MIN_VERTICES}–{SLIDER_MAX_VERTICES})", fontsize=9.5, color="#334155"
+        )
         ax_slider = self.fig.add_axes((panel_x, 0.82, panel_w, 0.038))
         self.vertices_slider = Slider(
             ax=ax_slider,
             label="",
             valmin=SLIDER_MIN_VERTICES,
-            valmax=slider_max,
+            valmax=SLIDER_MAX_VERTICES,
             valinit=initial_vertices,
             valstep=1,
             valfmt="%d",
@@ -502,9 +505,6 @@ class RandomPolygonExplorer:
         # Prevent garbage collection of widgets while the figure is alive.
         self.fig._explorer = self  # type: ignore[attr-defined]
 
-        if solve_on_init:
-            self.generate_and_solve(seed_override=initial_seed)
-
     @property
     def selected_vertices(self) -> int:
         return int(round(float(self.vertices_slider.val)))
@@ -558,7 +558,7 @@ class RandomPolygonExplorer:
         )
         self.result_text.set_text(card)
 
-    def generate_and_solve(self, *, seed_override: int | None = None) -> DemoResult | None:
+    def generate_and_solve(self) -> DemoResult | None:
         """Validate controls, show a working state, solve, and update the plot and result."""
         if self._busy:
             return None
@@ -566,8 +566,8 @@ class RandomPolygonExplorer:
         vertices = self.selected_vertices
         shape = self.selected_shape
         try:
-            validate_parameters(vertices, shape)
-            seed = parse_optional_seed(self.seed_box.text) if seed_override is None else seed_override
+            validate_parameters(vertices, shape, interactive=True)
+            seed = parse_optional_seed(self.seed_box.text)
         except ValueError as exc:
             self.last_error = str(exc)
             self._set_status(f"Input error: {exc}", color="#b91c1c", flush=False)
@@ -590,18 +590,21 @@ class RandomPolygonExplorer:
         except Exception as exc:
             self.last_error = str(exc)
             self._set_status(f"Error: {exc}", color="#b91c1c", flush=False)
-            self._redraw(flush_events=False)
-            return None
+            result = None
         finally:
             self._busy = False
             self.generate_button.label.set_text("Generate and solve")
             self.generate_button.color = "#2563eb"
             self.generate_button.ax.set_facecolor("#2563eb")
 
+        if result is None:
+            self._redraw(flush_events=False)
+            return None
+
         self.current_result = result
         draw_result(self.ax_plot, result, show_metrics_in_title=False)
         self._update_result_card(result)
-        seed_note = "random" if (seed_override is None and not self.seed_box.text.strip()) else "fixed"
+        seed_note = "random" if seed is None else "fixed"
         self._set_status(
             f"Solved {result.shape} {result.vertices_count}-gon (seed {result.seed}, {seed_note}) "
             f"in {result.elapsed_seconds:.3f} s.",
@@ -656,7 +659,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--interactive",
         action="store_true",
-        help="launch the local Matplotlib widget explorer",
+        help=f"launch the local Matplotlib widget explorer (up to {SLIDER_MAX_VERTICES} vertices)",
     )
     return parser
 
@@ -668,7 +671,7 @@ def main(argv: Sequence[str] | None = None) -> DemoResult | RandomPolygonExplore
     if args.interactive and args.save is not None:
         parser.error("--save cannot be combined with --interactive")
     try:
-        validate_parameters(args.vertices, args.shape)
+        validate_parameters(args.vertices, args.shape, interactive=args.interactive)
     except ValueError as exc:
         parser.error(str(exc))
     if args.threads < 0:
