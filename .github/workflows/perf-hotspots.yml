@@ -20,6 +20,10 @@ on:
         description: 'Solver threads'
         required: true
         default: '1'
+      cases:
+        description: 'Space-separated case IDs: star-n32-s1, g2-* (general stress tier), or any realistic corpus ID (tests/corpus/realistic, e.g. R11-office-long-facade36)'
+        required: true
+        default: 'star-n32-s1 g2-convex-n128-s0'
 
 permissions:
   contents: read
@@ -29,13 +33,24 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       solvers: ${{ steps.p.outputs.solvers }}
+      cases: ${{ steps.p.outputs.cases }}
     steps:
       - name: Resolve solver refs to commits, once each
         id: p
         env:
           GH_TOKEN: ${{ github.token }}
           REFS: ${{ inputs.solver_refs || '3aed5238628063a8dfb73d2dc490761b0ec39c7a main' }}
+          CASES: ${{ inputs.cases || 'star-n32-s1 g2-convex-n128-s0' }}
         run: |
+          for c in $CASES; do
+            if ! [[ "$c" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::case '$c' has characters outside [A-Za-z0-9._-]"; exit 1
+            fi
+          done
+          cases="$(printf '%s
+' $CASES | jq -R . | jq -cs 'unique')"
+          [ "$(echo "$cases" | jq length)" -gt 0 ] || { echo "::error::no cases given"; exit 1; }
+          echo "cases=$cases" >> "$GITHUB_OUTPUT"
           declare -A label
           order=()
           for r in $REFS; do
@@ -69,7 +84,7 @@ jobs:
       matrix:
         # Distinct commits (plan job) x cases: every job has its own artifact name.
         solver: ${{ fromJSON(needs.plan.outputs.solvers) }}
-        case: [star-n32-s1, g2-convex-n128-s0]
+        case: ${{ fromJSON(needs.plan.outputs.cases) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,6 +119,9 @@ jobs:
                     echo "INPUT=input/rings.txt" >> "$GITHUB_ENV" ;;
             g2-*)   python3 tooling/tools/general_corpus.py rings --tier stress --output input
                     echo "INPUT=input/general_manifest.json" >> "$GITHUB_ENV" ;;
+            *)      # A realistic corpus case, from the committed corpus at the tooling revision.
+                    python3 tooling/tools/realistic_corpus.py --committed tooling/tests/corpus/realistic                       --case "$CASE" --output input
+                    echo "INPUT=input/rings.txt" >> "$GITHUB_ENV" ;;
           esac
       - name: Record and report
         env:
