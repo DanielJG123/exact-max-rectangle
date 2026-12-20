@@ -9,6 +9,9 @@ and writes, into OUT:
   perf-self.txt          perf report --no-children (self share per symbol)
   perf-children.txt      perf report --children (inclusive share per symbol)
   perf-dso.txt           share per shared object (solver vs GMP / FLINT / MPFR / libc)
+  perf-edges.txt         from perf script: cycle share per (solver function, its solver caller,
+                         library entry point it called), so GMP/FLINT time is charged to the
+                         solver code that asked for it (#165)
   hotspots.md            the tables below, the exact commands, and the run's identity
   run.json               identity fields (workload_name, solver_rev, hashes) so the bundle can
                          be archived with tools/profile_archive.py (#116)
@@ -138,6 +141,68 @@ def table(rows: list[dict], top: int, children: bool) -> str:
     return "\n".join(lines)
 
 
+# A perf script call-chain frame: "\t    7f0c12345678 symbol (/path/to/object)".
+FRAME_RE = re.compile(r"^\s+[0-9a-f]+\s+(.*?)\s+\((.*)\)$")
+SOLVER_SELF = "(self)"
+
+
+def call_edges(script_text: str) -> tuple[dict[tuple[str, str, str], int], int]:
+    """Sum sample periods per (solver function, its solver caller, library entry).
+
+    Each sample's chain is leaf first. The solver function is the first frame in the solver
+    binary; the library entry is the frame just below it (the GMP/FLINT/libc function the
+    solver called), or SOLVER_SELF when the sample landed in the solver itself. Inlined
+    functions are charged to the function they were inlined into."""
+    edges: dict[tuple[str, str, str], int] = {}
+    total = 0
+    period, frames = None, []
+
+    def flush() -> None:
+        nonlocal total
+        if period is None:
+            return
+        total += period
+        k = next((i for i, (_, dso) in enumerate(frames) if os.path.basename(dso) == SOLVER_DSO), None)
+        if k is None:
+            key = ("(outside the solver)", "", os.path.basename(frames[0][1]) if frames else "?")
+        else:
+            caller = next((sym for sym, dso in frames[k + 1:] if os.path.basename(dso) == SOLVER_DSO
+                           and short_symbol(sym) != short_symbol(frames[k][0])), "")
+            entry = SOLVER_SELF if k == 0 else short_symbol(frames[k - 1][0])
+            key = (short_symbol(frames[k][0]), short_symbol(caller), entry)
+        edges[key] = edges.get(key, 0) + period
+
+    for line in script_text.splitlines():
+        if not line.strip():
+            continue
+        m = FRAME_RE.match(line)
+        if m and line[0].isspace():
+            frames.append((m.group(1).split("+0x")[0], m.group(2)))
+            continue
+        flush()
+        nums = re.findall(r"\b(\d+)\b", line)
+        period, frames = (int(nums[-1]) if nums else 1), []
+    flush()
+    return edges, total
+
+
+def write_edges(edges: dict[tuple[str, str, str], int], total: int, path: pathlib.Path) -> None:
+    rows = sorted(edges.items(), key=lambda kv: -kv[1])
+    lines = ["# share\tsolver function\tits solver caller\tlibrary entry (or (self))"]
+    lines += [f"{100.0 * w / max(total, 1):.3f}%\t{f}\t{c}\t{e}" for (f, c, e), w in rows]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def read_edges(path: pathlib.Path) -> list[tuple[float, str, str, str]]:
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            continue
+        pct, f, c, e = line.split("\t")
+        out.append((float(pct.rstrip("%")), f, c, e))
+    return out
+
+
 def benchmark_row(out: pathlib.Path) -> dict:
     """The benchmark's CSV row: case, n, ..., 'largest', seconds, area, corners..., type."""
     path = out / "benchmark-output.txt"
@@ -194,6 +259,17 @@ def render(out: pathlib.Path, top: int) -> str:
     md += [f"## All functions by self cycle share (top {top})", "",
            "Where the cycles land. Almost all of it is arbitrary-precision arithmetic and allocation "
            "called from the solver functions above.", "", table(self_rows, top, False), ""]
+    if (out / "perf-edges.txt").is_file():
+        edge_rows = read_edges(out / "perf-edges.txt")
+        md += [f"## Call edges into the libraries (top {top})", "",
+               "Cycle share per solver function (nearest solver frame of each sample), the solver "
+               "function that called it, and the library entry point it called, from `perf script` "
+               "(`perf-edges.txt`). `(self)` is time in the solver's own code. Inlined functions are "
+               "charged to their caller.", "",
+               "| # | Share | Solver function | Called from | Library entry |", "| ---: | ---: | --- | --- | --- |"]
+        md += [f"| {i} | {p:.2f}% | `{f}` | {f'`{c}`' if c else '—'} | `{e}` |"
+               for i, (p, f, c, e) in enumerate(edge_rows[:top], 1)]
+        md += [""]
     text = "\n".join(md)
     (out / "hotspots.md").write_text(text, encoding="utf-8", newline="\n")
     return text
@@ -249,6 +325,8 @@ def main(argv: list[str] | None = None) -> int:
     run(report + ["--children", "--sort", "dso,symbol", "-g", "none"], out / "perf-children.txt")
     run([args.perf, "report", "-i", str(out / "perf.data"), "--stdio", "--no-children", "--sort", "dso"],
         out / "perf-dso.txt")
+    script = run([args.perf, "script", "-i", str(out / "perf.data"), "-F", "period,ip,sym,dso"])
+    write_edges(*call_edges(script), out / "perf-edges.txt")
 
     meta = {
         "workload_name": f"perf-{args.case}-t{args.threads}",
