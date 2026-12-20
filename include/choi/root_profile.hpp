@@ -26,7 +26,7 @@ enum Counter : std::size_t {
     QuadNegDisc,     // append_quad_roots: no real roots
     QuadZeroDisc,    //   a double rational root
     QuadSquareDisc,  //   two rational roots
-    QuadIrrational,  //   irrational roots, by qqbar_roots_fmpz_poly (timed)
+    QuadIrrational,  //   irrational roots, from the quadratic formula in Arb (timed)
     HighSturmSkip,   // degree >= 3: no (nonnegative) real root by Descartes or Sturm
     HighFactor,      // degree >= 3: fmpz_poly_factor (timed)
     HighQqbar,       // degree >= 3: qqbar_roots_fmpz_poly on a factor of degree >= 3 (timed)

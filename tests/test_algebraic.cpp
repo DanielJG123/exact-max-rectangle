@@ -153,6 +153,49 @@ int main() {
             if (k % 5 == 0) p = poly_mul(p, poly_pow({0, 1}, 1 + static_cast<int>(g() % 2)));
             check_root_diff("structured random " + std::to_string(k), p);
         }
+        // 8. Issue #148: irrational quadratic roots are built from the quadratic formula, not by
+        // qqbar_roots_fmpz_poly. They must equal its roots, be valid qqbars (degree 2, real,
+        // usable in exact arithmetic), and survive close roots, roots near 0 and huge
+        // coefficients, also as a quadratic factor of a higher-degree polynomial.
+        auto check_quad = [&](const std::string& label, const std::vector<Rational>& c) {
+            check_root_diff(label, c);
+            check_root_diff(label + " times (x^3-2)", poly_mul(c, {-2, 0, 0, 1}));
+            const auto got = RealRoot::real_roots(c);
+            check(got.size() == 2, label + ": two real roots");
+            for (const auto& r : got) {
+                check(r.degree() == 2 && qqbar_is_real(r.raw()), label + ": a real quadratic irrational");
+                check(FieldValue::polynomial(c, r) == FieldValue(0), label + ": f(r) = 0 exactly");
+                check(FieldValue::poly_sign(c, r) == 0, label + ": poly_sign(f, r) = 0");
+            }
+            if (got.size() == 2) {
+                // Vieta, in qqbar arithmetic: r1 + r2 = -c1/c2 and r1 r2 = c0/c2.
+                RealRoot s, p;
+                qqbar_add(s.raw(), got[0].raw(), got[1].raw());
+                qqbar_mul(p.raw(), got[0].raw(), got[1].raw());
+                check(s == RealRoot(-c[1] / c[2]), label + ": r1 + r2 = -c1/c2");
+                check(p == RealRoot(c[0] / c[2]), label + ": r1 r2 = c0/c2");
+                check(got[0] < got[1], label + ": roots sorted and distinct");
+            }
+        };
+        const mpz_class big30("1000000000000000000000000000000");
+        check_quad("quad x^2-2", {-2, 0, 1});
+        check_quad("quad 3x^2-5x-7", {-7, -5, 3});
+        check_quad("quad close roots 10^30 +- sqrt2",
+                   {Rational(big30 * big30 - 2), -Rational(2) * Rational(big30), Rational(1)});
+        check_quad("quad root near 0: x^2 + 10^30 x - 1", {Rational(-1), Rational(big30), Rational(1)});
+        check_quad("quad huge leading 10^30 x^2 - 3", {Rational(-3), Rational(0), Rational(big30)});
+        check_quad("quad negative roots x^2+5x+3", {3, 5, 1});
+        check_quad("quad rational coefficients", {Rational(-7, 3), Rational(1, 5), Rational(2, 9)});
+        for (int k = 0; k < 60; ++k) {
+            // Dyadic coefficients like those from double coordinates; keep the irrational cases.
+            std::vector<Rational> c{Rational(std::ldexp(static_cast<double>(coef(g)), -20) - 0.1 * k - 0.05),
+                                    Rational(std::ldexp(static_cast<double>(coef(g)), -30) - 0.37),
+                                    Rational(1 + std::ldexp(static_cast<double>(g() % 1000), -10))};
+            const Rational disc = c[1] * c[1] - 4 * c[0] * c[2];
+            if (disc <= 0 || (mpz_perfect_square_p(disc.get_num_mpz_t()) && mpz_perfect_square_p(disc.get_den_mpz_t())))
+                continue;
+            check_quad("quad dyadic random " + std::to_string(k), c);
+        }
     }
     // Issue #102 exact-versus-ball sign, compare_filtered, and poly_sign differential tests:
     // build random expression trees in Q(r) with +, -, *, /, including exact cancellations to 0

@@ -257,20 +257,63 @@ class RealRoot {
             fmpz_clear(tmp);
             return;
         }
-        fmpz_clear(disc);
         fmpz_clear(tmp);
-        if (nonneg_only && poly_has_same_sign_coeffs(f)) return;
+        if (nonneg_only && poly_has_same_sign_coeffs(f)) {
+            fmpz_clear(disc);
+            return;
+        }
         CHOI_RP_SCOPE(QuadIrrational);
-        qqbar_ptr r = _qqbar_vec_init(2);
-        qqbar_roots_fmpz_poly(r, f, QQBAR_ROOTS_IRREDUCIBLE | QQBAR_ROOTS_UNSORTED);
-        for (slong i = 0; i < 2; ++i) {
-            if (!qqbar_is_real(r + i)) continue;
-            if (nonneg_only && qqbar_sgn_re(r + i) < 0) continue;
+        append_irrational_quad_roots(f, disc, nonneg_only, out);
+        fmpz_clear(disc);
+    }
+
+    // The two roots (-c1 -+ sqrt(disc)) / (2 c2) of f = c0 + c1 x + c2 x^2: primitive, c2 > 0,
+    // disc = c1^2 - 4 c0 c2 > 0 and not a square, so f is irreducible and is the minimal
+    // polynomial of both roots, which are real, irrational and nonzero. A qqbar is its minimal
+    // polynomial and a complex ball isolating it among that polynomial's roots, so each root is
+    // built directly from the quadratic formula in Arb (issue #148): two disjoint real balls,
+    // each excluding 0, with imaginary part exactly 0 as qqbar_roots_fmpz_poly gives real roots.
+    // The general complex root isolation of qqbar_roots_fmpz_poly is not needed.
+    static void append_irrational_quad_roots(const fmpz_poly_t f, const fmpz_t disc, bool nonneg_only,
+                                             std::vector<RealRoot>& out) {
+        arb_t s, den, lo, hi;
+        arb_init(s);
+        arb_init(den);
+        arb_init(lo);
+        arb_init(hi);
+        for (slong prec = 64;; prec *= 2) {
+            arb_sqrt_fmpz(s, disc, prec);
+            arb_set_fmpz(den, f->coeffs + 2);
+            arb_mul_2exp_si(den, den, 1);
+            arb_set_fmpz(lo, f->coeffs + 1);
+            arb_neg(lo, lo);
+            arb_add(hi, lo, s, prec);
+            arb_sub(lo, lo, s, prec);
+            arb_div(lo, lo, den, prec);
+            arb_div(hi, hi, den, prec);
+            if (!arb_overlaps(lo, hi) && !arb_contains_zero(lo) && !arb_contains_zero(hi)) break;
+            if (prec > (1L << 20)) {
+                arb_clear(s);
+                arb_clear(den);
+                arb_clear(lo);
+                arb_clear(hi);
+                throw std::runtime_error("choi: quadratic roots not separated");
+            }
+        }
+        for (arb_srcptr b : {static_cast<arb_srcptr>(lo), static_cast<arb_srcptr>(hi)}) {
+            if (nonneg_only && arb_is_negative(b)) continue;
             RealRoot x;
-            qqbar_set(x.x_, r + i);
+            fmpz_poly_set(QQBAR_POLY(x.x_), f);
+            // The minimal polynomial has a positive leading coefficient (f has one from every
+            // caller; normalised here so a negative one cannot make an invalid qqbar).
+            if (fmpz_sgn(fmpz_poly_lead(QQBAR_POLY(x.x_))) < 0) fmpz_poly_neg(QQBAR_POLY(x.x_), QQBAR_POLY(x.x_));
+            acb_set_arb(QQBAR_ENCLOSURE(x.x_), b);
             out.push_back(std::move(x));
         }
-        _qqbar_vec_clear(r, 2);
+        arb_clear(s);
+        arb_clear(den);
+        arb_clear(lo);
+        arb_clear(hi);
     }
 
     static std::vector<RealRoot> real_roots_impl(const std::vector<Rational>& c, bool nonneg_only) {
