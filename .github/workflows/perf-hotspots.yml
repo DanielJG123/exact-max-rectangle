@@ -47,8 +47,7 @@ jobs:
               echo "::error::case '$c' has characters outside [A-Za-z0-9._-]"; exit 1
             fi
           done
-          cases="$(printf '%s
-' $CASES | jq -R . | jq -cs 'unique')"
+          cases="$(for c in $CASES; do echo "$c"; done | jq -R . | jq -cs 'unique')"
           [ "$(echo "$cases" | jq length)" -gt 0 ] || { echo "::error::no cases given"; exit 1; }
           echo "cases=$cases" >> "$GITHUB_OUTPUT"
           declare -A label
