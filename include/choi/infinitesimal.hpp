@@ -75,8 +75,50 @@ class Infinitesimal {
             if (c != 0) return sgn(c);
         return 0;
     }
-    // Make D monic-ish (lowest nonzero coefficient 1) and, when D is a monomial, divide it out.
+    // Divide N and D by their monic gcd, so N/D is in lowest terms (issue #165). The value
+    // is the same element of Q(epsilon), so every sign and comparison is unchanged; without
+    // it the degrees and coefficients of N and D multiply at each sum or comparison of values
+    // with different denominators: the initial staircase of one top vertex of a traced
+    // outline (R11-traced-outline32, a 15-digit t*) took 19 s instead of under a millisecond.
+    static void cancel_common_factor(Poly& N, Poly& D) {
+        if (N.size() < 2 || D.size() < 2) return;  // a constant shares no factor of positive degree
+        fmpq_poly_t n, d, g;
+        fmpq_poly_init(n);
+        fmpq_poly_init(d);
+        fmpq_poly_init(g);
+        fmpq_t c;
+        fmpq_init(c);
+        auto to = [&](fmpq_poly_t out, const Poly& p) {
+            for (size_t i = 0; i < p.size(); ++i) {
+                detail::to_fmpq(c, p[i]);
+                fmpq_poly_set_coeff_fmpq(out, static_cast<slong>(i), c);
+            }
+        };
+        auto from = [&](Poly& out, const fmpq_poly_t p) {
+            out.assign(static_cast<size_t>(fmpq_poly_length(p)), Rational(0));
+            for (slong i = 0; i < fmpq_poly_length(p); ++i) {
+                fmpq_poly_get_coeff_fmpq(c, p, i);
+                out[static_cast<size_t>(i)] = detail::from_fmpq(c);
+            }
+        };
+        to(n, N);
+        to(d, D);
+        fmpq_poly_gcd(g, n, d);
+        if (fmpq_poly_degree(g) > 0) {
+            fmpq_poly_div(n, n, g);  // exact: g divides both
+            fmpq_poly_div(d, d, g);
+            from(N, n);
+            from(D, d);
+        }
+        fmpq_clear(c);
+        fmpq_poly_clear(g);
+        fmpq_poly_clear(d);
+        fmpq_poly_clear(n);
+    }
+    // Put N/D in lowest terms, make D monic-ish (lowest nonzero coefficient 1) and, when D is
+    // a monomial, divide it out.
     void reduce() {
+        cancel_common_factor(N_, D_);
         size_t k = 0;
         while (D_[k] == 0) ++k;
         size_t j = 0;

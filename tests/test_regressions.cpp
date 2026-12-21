@@ -405,6 +405,43 @@ int main() {
             }
         }
     }
+    // Issue #165: Infinitesimal kept N/D unreduced, so their degrees and coefficients
+    // multiplied at every sum of values with different denominators. On this traced outline
+    // (R11-traced-outline32, coordinates snapped to 1e-4, so 15-digit rationals), the right
+    // staircase of the mirror image's top vertices 14 and 27, built just after the start of
+    // the rotation, took about 20 s each (the case timed out in the v0.2.0 release); in lowest
+    // terms it takes milliseconds. It must equal the staircase at a rational just after t*.
+    {
+        const std::vector<std::pair<double, double>> xy{
+            {26.16, 0.0}, {26.0853, 3.0267}, {23.2253, 5.6118}, {19.0408, 7.4215}, {15.4826, 9.0315},
+            {12.4086, 10.8329}, {8.7092, 12.2651}, {4.417, 12.9533}, {0.0, 13.524}, {-4.8852, 14.3265},
+            {-10.2366, 14.4161}, {-14.7625, 12.888}, {-17.6426, 10.2915}, {-19.7415, 7.6947}, {-21.6979, 5.2428},
+            {-22.5623, 2.618}, {-21.84, 0.0}, {-20.9924, -2.4358}, {-21.1209, -5.1033}, {-20.8698, -8.1344},
+            {-18.4586, -10.7675}, {-14.2588, -12.4482}, {-9.6596, -13.6035}, {-4.9473, -14.5086}, {-0.0, -14.476},
+            {4.4791, -13.1355}, {8.1322, -11.4525}, {11.9048, -10.3932}, {16.2986, -9.5075}, {20.169, -7.8613},
+            {22.6483, -5.4724}, {24.5154, -2.8446}};
+        std::vector<prs::Point> pts;
+        for (const auto& [x, y] : xy) pts.emplace_back(prs::exact(x), prs::exact(y));
+        const prs::SimplePolygon P(pts);
+        const choi::Mirror Mi(P);
+        const prs::SimplePolygon& Q2 = Mi.polygon();
+        const choi::EventMap M(Q2, 1, choi::collinear_triple(P).has_value(), nullptr);
+        for (const int u : {14, 27}) {
+            const auto I = choi::DoubleStaircase::tangent_range(Q2, u);
+            check(I.has_value(), "issue #165: traced outline top vertex " + std::to_string(u) + " has a tangent range");
+            if (!I) continue;
+            const choi::Angle s2(I->first.q + 1, I->first.t);  // the right staircase's start
+            const Q t = s2.t.rational_value();
+            const auto inf = choi::staircase(Q2, M.V(u), u, s2.quadrant(), choi::Infinitesimal::after(t));
+            const auto rat = choi::staircase(Q2, M.V(u), u, s2.quadrant(), Q(t + Q(1, mpz_class(1) << 60)));
+            bool same = inf.left_edge == rat.left_edge && inf.down_edge == rat.down_edge && inf.steps.size() == rat.steps.size();
+            for (size_t i = 0; same && i < inf.steps.size(); ++i)
+                same = inf.steps[i].a == rat.steps[i].a && inf.steps[i].b == rat.steps[i].b;
+            check(same, "issue #165: traced outline staircase just after t* at top vertex " + std::to_string(u));
+            const choi::DoubleStaircase ds(M, u);  // the double staircase built on it
+            check(ds.start() == I->first, "issue #165: traced outline double staircase at top vertex " + std::to_string(u));
+        }
+    }
     // Review 4: the angle of a rectangle far from the origin.
     {
         choi::Rectangle r;
