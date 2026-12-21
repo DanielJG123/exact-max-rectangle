@@ -4,6 +4,7 @@
 // and the same order between roots of different polynomials. Without ProjectMIR, the
 // self-consistency checks still run.
 #include "choi/algebraic.hpp"
+#include "choi/rotation.hpp"
 
 #ifdef CHOI_CROSSCHECK_PROJECTMIR
 #include "event_angle.hpp"
@@ -11,6 +12,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <random>
 #include <string>
 
@@ -196,6 +198,49 @@ int main() {
                 continue;
             check_quad("quad dyadic random " + std::to_string(k), c);
         }
+    }
+    // Issue #165: sign_before from the derivatives at x equals the earlier sampling of p at a
+    // rational between x and the nearest real root of p below it, on products with repeated
+    // roots at x (rational and irrational), at 0 and nowhere near x.
+    {
+        auto poly_mul = [](const choi::Poly& a, const choi::Poly& b) {
+            choi::Poly out(a.size() + b.size() - 1, Rational(0));
+            for (size_t i = 0; i < a.size(); ++i)
+                for (size_t j = 0; j < b.size(); ++j) out[i + j] += a[i] * b[j];
+            return out;
+        };
+        auto sampled_sign_before = [](const choi::Poly& p, const RealRoot& x) {
+            std::optional<RealRoot> lo;
+            for (const auto& r : RealRoot::real_roots(p))
+                if (r < x && (!lo || r > *lo)) lo = r;
+            const RealRoot a = lo ? *lo : RealRoot(choi::rational_strictly_below(x));
+            Rational v = 0;
+            const Rational t = choi::rational_between(a, x);
+            for (auto it = p.rbegin(); it != p.rend(); ++it) v = v * t + *it;
+            return v > 0 ? 1 : v < 0 ? -1 : 0;
+        };
+        const choi::Poly sqrt2_min{-2, 0, 1};  // x^2 - 2
+        const RealRoot sqrt2 = RealRoot::real_roots(sqrt2_min)[1];
+        const std::vector<std::pair<RealRoot, choi::Poly>> points{
+            {RealRoot(Rational(0)), {0, 1}}, {RealRoot(Rational(3, 7)), {-3, 7}}, {sqrt2, sqrt2_min}};
+        std::uniform_int_distribution<int> small(-4, 4);
+        long cases = 0;
+        for (int k = 0; k < 120; ++k) {
+            const auto& [x, factor] = points[static_cast<size_t>(k) % points.size()];
+            choi::Poly p{Rational(1 + std::abs(small(g)))};
+            if (k % 2) p[0] = -p[0];
+            const int mult = k % 4;  // x is a root of multiplicity 0..3
+            for (int m = 0; m < mult; ++m) p = poly_mul(p, factor);
+            const int extra = 1 + static_cast<int>(g() % 3);
+            for (int e = 0; e < extra; ++e) p = poly_mul(p, {Rational(small(g)), Rational(1 + std::abs(small(g)))});
+            if (k % 5 == 0) p = poly_mul(p, {1, 0, 1});  // no real roots
+            const int got = choi::sign_before(p, x), want = sampled_sign_before(p, x);
+            check(got == want && got != 0, "sign_before by derivatives at x, case " + std::to_string(k));
+            ++cases;
+        }
+        check(choi::sign_before(choi::Poly{}, RealRoot(Rational(1))) == 0, "sign_before of the zero polynomial");
+        check(choi::sign_before(choi::Poly{Rational(-5)}, sqrt2) == -1, "sign_before of a constant");
+        check(cases == 120, "sign_before cases ran");
     }
     // Issue #102 exact-versus-ball sign, compare_filtered, and poly_sign differential tests:
     // build random expression trees in Q(r) with +, -, *, /, including exact cancellations to 0

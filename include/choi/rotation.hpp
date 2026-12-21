@@ -144,6 +144,18 @@ inline int sign_after(Poly p, const RealRoot& t) {
     return 0;
 }
 inline int sign_after(const Frac& f, const RealRoot& t) { return sign_after(f.N, t) * sign_after(f.D, t); }
+// Sign of p on (t* - epsilon, t*): by Taylor's theorem at t*, (-1)^k times the sign of the
+// first nonzero derivative p^(k)(t*). No roots of p are needed (issue #165): this replaces
+// sampling p at a rational between t* and the nearest root below it, which gives the same
+// sign. A polynomial in t extends past its chart, so this also holds at t* = 0.
+inline int sign_before(Poly p, const RealRoot& t) {
+    for (int k = 0; !p.empty(); ++k) {
+        const int s = sign_at(p, t);
+        if (s != 0) return k % 2 == 0 ? s : -s;
+        p = derivative(p);
+    }
+    return 0;
+}
 
 // Local coordinates of a fixed point in quadrant q: X = x0 + x1 t, Y = y0 + y1 t.
 struct LocalLin {

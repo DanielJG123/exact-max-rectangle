@@ -25,18 +25,9 @@ inline Rational eval_poly(const Poly& p, const Rational& t) {
     for (auto it = p.rbegin(); it != p.rend(); ++it) v = v * t + *it;
     return v;
 }
-// Sign of p just before the root (or point) x, from a rational between x and the next
-// smaller root of p. The chart's parametrisation extends to t < 0, so this also works at
-// t = 0.
-inline int sign_before(const Poly& p, const RealRoot& x) {
-    if (p.empty()) return 0;
-    std::optional<RealRoot> lo;
-    if (p.size() >= 2)
-        for (const auto& r : RealRoot::real_roots(p))
-            if (r < x && (!lo || r > *lo)) lo = r;
-    const RealRoot a = lo ? *lo : RealRoot(rational_strictly_below(x));
-    return sgn(eval_poly(p, rational_between(a, x)));
-}
+// Sign of p just before the root (or point) x (choi::sign_before, from the derivatives at x).
+// The chart's parametrisation extends to t < 0, so this also works at t = 0.
+inline int sign_before(const Poly& p, const RealRoot& x) { return choi::sign_before(p, x); }
 // A rational strictly above x.
 inline Rational rational_above(const RealRoot& x) {
     return rational_between(x, RealRoot(rational_strictly_above(x)));
