@@ -31,6 +31,8 @@
 #include <flint/qqbar.h>
 #include <gmpxx.h>
 
+#include "choi/root_profile.hpp"
+
 #include <algorithm>
 #include <array>
 #include <map>
@@ -141,6 +143,7 @@ class RealRoot {
         size_t len = c.size();
         while (len > 0 && c[len - 1] == 0) --len;
         if (len == 0) throw std::invalid_argument("choi: roots of the zero polynomial");
+        if (len <= 2) CHOI_RP_BUMP(NonnegPrefilter);
         if (len == 1) return {};
         if (len == 2) {
             const Rational r = -c[0] / c[1];
@@ -159,7 +162,10 @@ class RealRoot {
                     break;
                 }
             }
-            if (same_sign) return {};
+            if (same_sign) {
+                CHOI_RP_BUMP(NonnegPrefilter);
+                return {};
+            }
         }
         if (len == 3) {
             Rational a = c[0], b = c[1], cc = c[2];
@@ -169,6 +175,7 @@ class RealRoot {
                 cc = -cc;
             }
             const Rational disc = b * b - Rational(4) * a * cc;
+            if (disc <= 0) CHOI_RP_BUMP(NonnegPrefilter);
             if (disc < 0) return {};
             if (disc == 0) {
                 const Rational r = -b / (Rational(2) * cc);
@@ -202,11 +209,13 @@ class RealRoot {
         fmpz_sub(disc, disc, tmp);
         const int sd = fmpz_sgn(disc);
         if (sd < 0) {
+            CHOI_RP_BUMP(QuadNegDisc);
             fmpz_clear(disc);
             fmpz_clear(tmp);
             return;
         }
         if (sd == 0) {
+            CHOI_RP_BUMP(QuadZeroDisc);
             fmpq_t r;
             fmpq_init(r);
             fmpz_neg(fmpq_numref(r), f->coeffs + 1);
@@ -223,6 +232,7 @@ class RealRoot {
             return;
         }
         if (fmpz_is_square(disc)) {
+            CHOI_RP_BUMP(QuadSquareDisc);
             fmpz_sqrt(tmp, disc);
             fmpz_t den;
             fmpz_init(den);
@@ -247,22 +257,67 @@ class RealRoot {
             fmpz_clear(tmp);
             return;
         }
-        fmpz_clear(disc);
         fmpz_clear(tmp);
-        if (nonneg_only && poly_has_same_sign_coeffs(f)) return;
-        qqbar_ptr r = _qqbar_vec_init(2);
-        qqbar_roots_fmpz_poly(r, f, QQBAR_ROOTS_IRREDUCIBLE | QQBAR_ROOTS_UNSORTED);
-        for (slong i = 0; i < 2; ++i) {
-            if (!qqbar_is_real(r + i)) continue;
-            if (nonneg_only && qqbar_sgn_re(r + i) < 0) continue;
+        if (nonneg_only && poly_has_same_sign_coeffs(f)) {
+            fmpz_clear(disc);
+            return;
+        }
+        CHOI_RP_SCOPE(QuadIrrational);
+        append_irrational_quad_roots(f, disc, nonneg_only, out);
+        fmpz_clear(disc);
+    }
+
+    // The two roots (-c1 -+ sqrt(disc)) / (2 c2) of f = c0 + c1 x + c2 x^2: primitive, c2 > 0,
+    // disc = c1^2 - 4 c0 c2 > 0 and not a square, so f is irreducible and is the minimal
+    // polynomial of both roots, which are real, irrational and nonzero. A qqbar is its minimal
+    // polynomial and a complex ball isolating it among that polynomial's roots, so each root is
+    // built directly from the quadratic formula in Arb (issue #148): two disjoint real balls,
+    // each excluding 0, with imaginary part exactly 0 as qqbar_roots_fmpz_poly gives real roots.
+    // The general complex root isolation of qqbar_roots_fmpz_poly is not needed.
+    static void append_irrational_quad_roots(const fmpz_poly_t f, const fmpz_t disc, bool nonneg_only,
+                                             std::vector<RealRoot>& out) {
+        arb_t s, den, lo, hi;
+        arb_init(s);
+        arb_init(den);
+        arb_init(lo);
+        arb_init(hi);
+        for (slong prec = 64;; prec *= 2) {
+            arb_sqrt_fmpz(s, disc, prec);
+            arb_set_fmpz(den, f->coeffs + 2);
+            arb_mul_2exp_si(den, den, 1);
+            arb_set_fmpz(lo, f->coeffs + 1);
+            arb_neg(lo, lo);
+            arb_add(hi, lo, s, prec);
+            arb_sub(lo, lo, s, prec);
+            arb_div(lo, lo, den, prec);
+            arb_div(hi, hi, den, prec);
+            if (!arb_overlaps(lo, hi) && !arb_contains_zero(lo) && !arb_contains_zero(hi)) break;
+            if (prec > (1L << 20)) {
+                arb_clear(s);
+                arb_clear(den);
+                arb_clear(lo);
+                arb_clear(hi);
+                throw std::runtime_error("choi: quadratic roots not separated");
+            }
+        }
+        for (arb_srcptr b : {static_cast<arb_srcptr>(lo), static_cast<arb_srcptr>(hi)}) {
+            if (nonneg_only && arb_is_negative(b)) continue;
             RealRoot x;
-            qqbar_set(x.x_, r + i);
+            fmpz_poly_set(QQBAR_POLY(x.x_), f);
+            // The minimal polynomial has a positive leading coefficient (f has one from every
+            // caller; normalised here so a negative one cannot make an invalid qqbar).
+            if (fmpz_sgn(fmpz_poly_lead(QQBAR_POLY(x.x_))) < 0) fmpz_poly_neg(QQBAR_POLY(x.x_), QQBAR_POLY(x.x_));
+            acb_set_arb(QQBAR_ENCLOSURE(x.x_), b);
             out.push_back(std::move(x));
         }
-        _qqbar_vec_clear(r, 2);
+        arb_clear(s);
+        arb_clear(den);
+        arb_clear(lo);
+        arb_clear(hi);
     }
 
     static std::vector<RealRoot> real_roots_impl(const std::vector<Rational>& c, bool nonneg_only) {
+        CHOI_RP_SCOPE(nonneg_only ? RootsNonneg : RootsAll);
         fmpq_poly_t q;
         fmpq_poly_init(q);
         fmpq_t f;
@@ -290,6 +345,7 @@ class RealRoot {
             return {};
         }
         if (d == 1) {  // a z1 x + z0: the rational root -z0 / z1, without qqbar root finding
+            CHOI_RP_BUMP(Deg1);
             fmpq_t r;
             fmpq_init(r);
             fmpz_neg(fmpq_numref(r), z->coeffs + 0);
@@ -316,6 +372,7 @@ class RealRoot {
                 if (auto it = memo.find(key); it != memo.end()) hit = it->second;
             }
             if (hit) {
+                CHOI_RP_BUMP(MemoHit);
                 fmpz_poly_clear(z);
                 if (!nonneg_only) return *hit;
                 std::vector<RealRoot> out;
@@ -333,10 +390,12 @@ class RealRoot {
                 if (auto it = memo.find(key); it != memo.end()) hit = it->second;
             }
             if (hit) {
+                CHOI_RP_BUMP(MemoHit);
                 fmpz_poly_clear(z);
                 return *hit;
             }
         }
+        CHOI_RP_BUMP(d == 2 ? Deg2 : d == 3 ? Deg3 : d == 4 ? Deg4 : Deg5Plus);
         auto remember = [&key, nonneg_only](const std::vector<RealRoot>& roots) {
             auto shared = std::make_shared<const std::vector<RealRoot>>(roots);
             if (nonneg_only) {
@@ -407,10 +466,14 @@ class RealRoot {
                     _fmpz_poly_num_real_roots_sturm(&n_neg, &n_pos, sqf->coeffs, fmpz_poly_length(sqf));
                     skip_all = nonneg_only ? (n_pos == 0) : (n_neg + n_pos == 0);
                 }
+                if (skip_all) CHOI_RP_BUMP(HighSturmSkip);
                 if (!skip_all) {
                     fmpz_poly_factor_t fac;
                     fmpz_poly_factor_init(fac);
-                    fmpz_poly_factor(fac, sqf);
+                    {
+                        CHOI_RP_SCOPE(HighFactor);
+                        fmpz_poly_factor(fac, sqf);
+                    }
                     for (slong fi = 0; fi < fac->num; ++fi) {
                         fmpz_poly_struct* fp = fac->p + fi;
                         const slong fd = fmpz_poly_degree(fp);
@@ -434,6 +497,7 @@ class RealRoot {
                             slong fn = 0, fpos = 0;
                             _fmpz_poly_num_real_roots_sturm(&fn, &fpos, fp->coeffs, fmpz_poly_length(fp));
                             if (nonneg_only ? (fpos == 0) : (fn + fpos == 0)) continue;
+                            CHOI_RP_SCOPE(HighQqbar);
                             qqbar_ptr r = _qqbar_vec_init(fd);
                             qqbar_roots_fmpz_poly(r, fp, QQBAR_ROOTS_IRREDUCIBLE | QQBAR_ROOTS_UNSORTED);
                             for (slong i = 0; i < fd; ++i) {
@@ -459,6 +523,17 @@ class RealRoot {
     }
 
    public:
+#ifdef CHOI_ROOT_PROFILE
+    // Empties both roots memos, so that a profiled run starts cold (issue #165).
+    static void clear_memos_for_profiling() {
+        {
+            const std::lock_guard<std::mutex> lock(roots_memo_mutex());
+            roots_memo().clear();
+        }
+        const std::lock_guard<std::mutex> lock(nonneg_memo_mutex());
+        nonneg_memo().clear();
+    }
+#endif
 
     int degree() const { return static_cast<int>(qqbar_degree(x_)); }
     bool is_rational() const { return degree() == 1; }
@@ -484,13 +559,19 @@ class RealRoot {
     const qqbar_struct* raw() const { return x_; }
     qqbar_struct* raw() { return x_; }
 
-    friend int compare(const RealRoot& a, const RealRoot& b) { return qqbar_cmp_re(a.x_, b.x_); }
+    friend int compare(const RealRoot& a, const RealRoot& b) {
+        CHOI_RP_SCOPE(RootCompare);
+        return qqbar_cmp_re(a.x_, b.x_);
+    }
     friend bool operator<(const RealRoot& a, const RealRoot& b) { return compare(a, b) < 0; }
     friend bool operator>(const RealRoot& a, const RealRoot& b) { return compare(a, b) > 0; }
     friend bool operator<=(const RealRoot& a, const RealRoot& b) { return compare(a, b) <= 0; }
     friend bool operator>=(const RealRoot& a, const RealRoot& b) { return compare(a, b) >= 0; }
-    friend bool operator==(const RealRoot& a, const RealRoot& b) { return qqbar_equal(a.x_, b.x_); }
-    friend bool operator!=(const RealRoot& a, const RealRoot& b) { return !qqbar_equal(a.x_, b.x_); }
+    friend bool operator==(const RealRoot& a, const RealRoot& b) {
+        CHOI_RP_SCOPE(RootEqual);
+        return qqbar_equal(a.x_, b.x_);
+    }
+    friend bool operator!=(const RealRoot& a, const RealRoot& b) { return !(a == b); }
 
    private:
     static std::map<std::vector<mpz_class>, std::shared_ptr<const std::vector<RealRoot>>>& roots_memo() {
@@ -644,6 +725,7 @@ class FieldValue {
     // The result is the remainder of c modulo r's minimal polynomial, as the earlier Horner
     // scheme (a reduction after every multiplication) gave: the remainder is unique.
     static FieldValue polynomial(const std::vector<Rational>& c, const RealRoot& r) {
+        CHOI_RP_SCOPE(FvPolynomial);
         if (c.empty()) return FieldValue(0);
         if (c.size() == 1) return FieldValue(c[0]);
         if (r.is_rational()) {
@@ -710,6 +792,7 @@ class FieldValue {
         arb_clear(acc);
         arb_clear(coeff);
         if (decided != 0) return decided;
+        CHOI_RP_BUMP(PolySignExact);
         return sgn(polynomial(c, r));
     }
     bool is_rational() const { return !K_ || fmpq_poly_degree(v_) <= 0; }
@@ -730,6 +813,7 @@ class FieldValue {
         if (arb_is_positive(a.ball_)) return 1;
         if (arb_is_negative(a.ball_)) return -1;
         // Nonzero element of Q(r) whose 64-bit propagated ball contains 0: refine until it excludes 0.
+        CHOI_RP_SCOPE(FvSgnRefine);
         fmpz_poly_t num;
         fmpz_poly_init(num);
         fmpq_poly_get_numerator(num, a.v_);  // the denominator is positive
@@ -752,6 +836,7 @@ class FieldValue {
 
     // The value as a real algebraic number (exact; slower than sgn).
     RealRoot to_root() const {
+        CHOI_RP_SCOPE(FvToRoot);
         if (is_rational()) return RealRoot(rational_value());
         RealRoot out;
         qqbar_evaluate_fmpq_poly(out.raw(), v_, K_->root.raw());
@@ -813,6 +898,7 @@ class FieldValue {
         return r;
     }
     friend FieldValue operator*(const FieldValue& a, const FieldValue& b) {
+        CHOI_RP_SCOPE(FvMul);
         FieldValue r;
         r.K_ = common(a, b);
         fmpq_poly_mul(r.v_, a.v_, b.v_);
@@ -822,6 +908,7 @@ class FieldValue {
     }
     // Division by a nonzero value: b is inverted modulo the minimal polynomial (extended gcd).
     friend FieldValue operator/(const FieldValue& a, const FieldValue& b) {
+        CHOI_RP_SCOPE(FvDiv);
         if (fmpq_poly_is_zero(b.v_)) throw std::domain_error("choi: division by zero");
         FieldValue inv;
         inv.K_ = b.K_;
@@ -891,6 +978,7 @@ class FieldValue {
                 return cache[0];
             }
         }
+        CHOI_RP_SCOPE(FieldNew);
         auto f = std::make_shared<Field>(r);
         for (size_t i = cache.size() - 1; i > 0; --i) cache[i] = std::move(cache[i - 1]);
         cache[0] = f;

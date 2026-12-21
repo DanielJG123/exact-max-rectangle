@@ -74,6 +74,37 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("below_cut", md)  # inclusive rows under 1% are not tabled
         self.assertIn("choi::TypeF::generate<...>()", md)  # long symbols parsed whole
         self.assertNotIn("samples per object", md.lower())
+        self.assertNotIn("Call edges", md)  # bundles recorded before perf-edges.txt still render
+
+    def test_call_edges_charge_library_time_to_the_nearest_solver_frame(self):
+        script = (
+            "    3000\n"
+            "\t    7f01 __gmpn_hgcd2+0x55 (/usr/lib/x86_64-linux-gnu/libgmp.so.10.5.0)\n"
+            "\t    7f02 __gmpz_gcd+0x10 (/usr/lib/x86_64-linux-gnu/libgmp.so.10.5.0)\n"
+            "\t    5501 choi::operator*(std::vector<__gmp_expr<__mpq_struct [1], __mpq_struct [1]> > const&)+0x9"
+            " (/home/r/build/choi_benchmark)\n"
+            "\t    5502 choi::TypeB3::build_chart() const+0x1 (/home/r/build/choi_benchmark)\n"
+            "\n"
+            "    1000\n"
+            "\t    5503 choi::TypeF::run()+0x4 (/home/r/build/choi_benchmark)\n"
+            "\t    5504 main+0x2 (/home/r/build/choi_benchmark)\n"
+            "\n"
+            "    5\n"
+            "\t    7f03 [unknown] ([unknown])\n"
+        )
+        edges, total = ph.call_edges(script)
+        self.assertEqual(total, 4005)
+        self.assertEqual(edges, {
+            ("choi::operator*()", "choi::TypeB3::build_chart() const", "__gmpz_gcd"): 3000,
+            ("choi::TypeF::run()", "main", ph.SOLVER_SELF): 1000,
+            ("(outside the solver)", "", "[unknown]"): 5,
+        })
+        d = make_perf_dir(self.tmp / "out", SOLVERS[0])
+        ph.write_edges(edges, total, d / "perf-edges.txt")
+        md = ph.render(d, 25)
+        self.assertIn("| 1 | 74.91% | `choi::operator*()` | `choi::TypeB3::build_chart() const` | `__gmpz_gcd` |", md)
+        self.assertIn("| 2 | 24.97% | `choi::TypeF::run()` | `main` | `(self)` |", md)
+        self.assertIn("| — | `[unknown]` |", md)
 
 
 class ArchiveMatrixRunTests(unittest.TestCase):

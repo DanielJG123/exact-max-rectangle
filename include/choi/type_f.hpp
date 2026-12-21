@@ -873,17 +873,9 @@ class TypeF {
         }
         return out;
     }
-    static int sign_before(const Poly& g, const RealRoot& t) { return sign_before(g, t, RealRoot::real_roots(g)); }
-    // roots: RealRoot::real_roots(g).
-    // The sample is between t and the nearest root below it, or below t when there is none
-    // (possibly t < 0: the chart's formulas extend past its start).
-    static int sign_before(const Poly& g, const RealRoot& t, const std::vector<RealRoot>& roots) {
-        std::optional<RealRoot> lo;
-        for (const auto& x : roots)
-            if (x < t && (!lo || x > *lo)) lo = x;
-        const RealRoot a = lo ? *lo : RealRoot(rational_strictly_below(t));
-        return sgn(fdetail::eval(g, rational_between(a, t)));
-    }
+    // Sign of g just before t, from the derivatives of g at t (choi::sign_before); t may be 0,
+    // since the chart's formulas extend past its start.
+    static int sign_before(const Poly& g, const RealRoot& t) { return choi::sign_before(g, t); }
 
     // --- the events ----------------------------------------------------------------
     struct Stats {

@@ -205,6 +205,14 @@ if(CHOI_BUILD_TESTS)
     target_include_directories(experiment_largest PRIVATE ${PRS_SOURCE_DIR}/tests)
     add_executable(experiment_assembly EXCLUDE_FROM_ALL tests/experiment_assembly.cpp)
     target_link_libraries(experiment_assembly PRIVATE choi::choi)
+    # Issue #165: where root finding and exact algebraic arithmetic spend their time, per type.
+    add_executable(experiment_root_profile EXCLUDE_FROM_ALL tests/experiment_root_profile.cpp)
+    target_link_libraries(experiment_root_profile PRIVATE choi::choi)
+    target_compile_definitions(experiment_root_profile PRIVATE CHOI_ROOT_PROFILE)
+    # Issues #152, #165: the pruned solver started from a lower bound on the largest area.
+    add_executable(experiment_lower_bound EXCLUDE_FROM_ALL tests/experiment_lower_bound.cpp)
+    target_link_libraries(experiment_lower_bound PRIVATE choi::choi)
+    target_compile_definitions(experiment_lower_bound PRIVATE CHOI_ROOT_PROFILE)  # cold memos per run
     add_executable(experiment_type_bounds EXCLUDE_FROM_ALL tests/experiment_type_bounds.cpp)
     target_link_libraries(experiment_type_bounds PRIVATE choi::choi)
     target_include_directories(experiment_type_bounds PRIVATE ${PRS_SOURCE_DIR}/tests)
