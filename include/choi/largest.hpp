@@ -427,7 +427,13 @@ struct LargestStats {
 // threads). The result is the same for every value (spec/03 3.22, 3.23): pruning only ever
 // removes areas strictly below one already found, and the result is put in canonical order.
 // Only LargestStats (how much was pruned) can differ.
-inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
+// lower_bound (optional): an area known to be at most the largest area in P, such as that of
+// a rectangle verified to lie in P. It is the area floor from the start, so every solver
+// prunes against it at once; the result is unchanged, since only areas strictly below it are
+// dropped (issue #152). A bound above the largest area loses the answer: callers must
+// guarantee it.
+inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1,
+                                          const RealRoot* lower_bound = nullptr) {
     const bool has_collinear = collinear_triple(P).has_value();
     using largest_detail::corners;
     using Corners = std::array<std::pair<RealRoot, RealRoot>, 4>;
@@ -441,8 +447,9 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         RealRoot area;
         std::function<Corners()> corners;
     };
-    const AreaFloorScope floor_scope(nullptr);
+    const AreaFloorScope floor_scope(lower_bound);
     Incumbent incumbent;
+    if (lower_bound) incumbent.offer(*lower_bound);
     prs::Options opt;
     opt.check_simple = false;
     const bool convex = P.strictly_convex();
@@ -638,6 +645,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     std::vector<Found> found_f;
     {
         std::optional<RealRoot> seed = top;
+        if (lower_bound && (!seed || *lower_bound > *seed)) seed = *lower_bound;
         if (const auto cs = largest_detail::convex_seed_area(P); cs && (!seed || *cs > *seed)) seed = cs;
         // With no rectangle of A to E, the lower bound 0 prunes nothing but still runs F's
         // evaluation on the threads (review 4); the result is put in canonical order below.
@@ -671,8 +679,9 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
 
 // The largest rectangle in P by the pruned solver: the first of largest_all(P) in canonical
 // order, the same as largest_rectangle(P), for any number of threads.
-inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1) {
-    auto all = largest_all(P, stats, threads);
+inline std::optional<Rectangle> largest(const prs::SimplePolygon& P, LargestStats* stats = nullptr, int threads = 1,
+                                        const RealRoot* lower_bound = nullptr) {
+    auto all = largest_all(P, stats, threads, lower_bound);
     if (all.empty()) return std::nullopt;
     return std::move(all.front());
 }

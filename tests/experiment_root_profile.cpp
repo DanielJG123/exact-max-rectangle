@@ -1,13 +1,17 @@
 // Experiment (issue #165): where root finding and exact algebraic arithmetic spend their time.
 // Built with CHOI_ROOT_PROFILE (include/choi/root_profile.hpp); not part of the suite.
 //
-//   experiment_root_profile <rings file> [case ...]
+//   experiment_root_profile [--stream] <rings file> [case ...]
 //
 // For each polygon (or only the named cases), with cold root memos and field caches:
 // - mode "pruned": the pruned solver largest(P) on one thread, as users call it;
 // - mode "full": the per-type solvers in the order of largest_rectangles_by_type_all, each
 //   timed with its own counters. The memos are shared across types, as in the library, so a
 //   later type can reuse roots that an earlier one found.
+//
+// --stream: full mode only, type F last, and one set of rows per (type, pass, top vertex) as
+// soon as it finishes (mode "stream", part e.g. "B3@p0u7"), so a run stopped by a time limit
+// still shows where its time went.
 //
 // Output, CSV: case,n,reflex,mode,part,part_seconds,counter,count,counter_seconds
 // One row per (part, counter) with a nonzero count, plus a row with counter "total" per part.
@@ -57,9 +61,12 @@ void emit(const std::string& name, int n, int k, const char* mode, const std::st
 }
 
 // The per-type solvers, timed and counted one type at a time (as largest_rectangles_by_type_all).
+bool stream = false;
+
 void full_mode(const std::string& name, const prs::SimplePolygon& P, int k) {
     using namespace choi;
     cold();
+    std::string where;  // the pass and top vertex of the current call, in stream mode
     const bool has_collinear = collinear_triple(P).has_value();
     std::map<std::string, double> secs;
     std::map<std::string, std::array<long long, rp::NumCounters>> cnt, ns;
@@ -67,8 +74,10 @@ void full_mode(const std::string& name, const prs::SimplePolygon& P, int k) {
         const Snapshot a = take();
         const auto t0 = Clock::now();
         body();
-        secs[type] += std::chrono::duration<double>(Clock::now() - t0).count();
+        const double dt = std::chrono::duration<double>(Clock::now() - t0).count();
+        secs[type] += dt;
         const Snapshot b = take();
+        if (stream) emit(name, P.size(), k, "stream", type + where, dt, a, b);
         auto& c = cnt[type];
         auto& t = ns[type];
         for (std::size_t i = 0; i < rp::NumCounters; ++i) {
@@ -81,10 +90,14 @@ void full_mode(const std::string& name, const prs::SimplePolygon& P, int k) {
     std::optional<prs::RayShooter> R;
     run("setup", [&] { R.emplace(P.vertices(), opt); });
     run("A", [&] { (void)type_a(*R); });
-    run("F", [&] {
-        TypeF f(*R, has_collinear);
-        (void)f.run();
-    });
+    auto run_f = [&] {
+        where.clear();
+        run("F", [&] {
+            TypeF f(*R, has_collinear);
+            (void)f.run();
+        });
+    };
+    if (!stream) run_f();
     if (!P.strictly_convex()) {
         std::optional<Mirror> Mi;
         run("setup", [&] { Mi.emplace(P); });
@@ -94,6 +107,7 @@ void full_mode(const std::string& name, const prs::SimplePolygon& P, int k) {
             run("setup", [&] { M.emplace(*Q, 1, has_collinear, mirror ? nullptr : &*R); });
             for (int u = 0; u < Q->size(); ++u) {
                 if (!Q->is_reflex(u) || !DoubleStaircase::tangent_range(*Q, u)) continue;
+                where = "@p" + std::to_string(mirror ? 1 : 0) + "u" + std::to_string(u);
                 if (!mirror) {
                     run("B1", [&] { (void)TypeB1(*M, u).maxima(); });
                     run("D", [&] { (void)TypeD(*M, u).maxima(); });
@@ -103,8 +117,10 @@ void full_mode(const std::string& name, const prs::SimplePolygon& P, int k) {
                 run("B3", [&] { (void)TypeB3(*M, u).maxima(); });
                 run("C", [&] { (void)TypeC(*M, u).maxima(); });
             }
+            where.clear();
         }
     }
+    if (stream) run_f();
     for (const auto& [type, s] : secs) {
         Snapshot a, b;
         for (std::size_t i = 0; i < rp::NumCounters; ++i) {
@@ -127,8 +143,13 @@ void pruned_mode(const std::string& name, const prs::SimplePolygon& P, int k) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--stream") {
+        stream = true;
+        ++argv;
+        --argc;
+    }
     if (argc < 2) {
-        std::fprintf(stderr, "usage: experiment_root_profile <rings file> [case ...]\n");
+        std::fprintf(stderr, "usage: experiment_root_profile [--stream] <rings file> [case ...]\n");
         return 2;
     }
     const std::set<std::string> only(argv + 2, argv + argc);
@@ -160,7 +181,7 @@ int main(int argc, char** argv) {
             const prs::SimplePolygon P(pts);
             int k = 0;
             for (int i = 0; i < P.size(); ++i) k += P.is_reflex(i);
-            pruned_mode(name, P, k);
+            if (!stream) pruned_mode(name, P, k);
             full_mode(name, P, k);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "%s: %s\n", name.c_str(), e.what());
