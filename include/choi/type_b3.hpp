@@ -367,18 +367,15 @@ class TypeB3 {
             const Sides& r = cd.sides[static_cast<int>(sh)];
             for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
                 if (sign_at(f->D, th.t) == 0) return;
-            // w strictly inside the side.
+            // w strictly inside the side (the sides' denominators are nonzero at th, above).
             if (top) {
-                const FieldValue wx = value_at(W.X, th.t);
-                if (!(sgn(wx - value_at(r.L, th.t)) > 0 && sgn(value_at(r.R, th.t) - wx) > 0)) return;
+                if (!(sign_poly_minus_frac(W.X, r.L, th.t) > 0 && sign_poly_minus_frac(W.X, r.R, th.t) < 0)) return;
             } else {
-                const FieldValue wy = value_at(W.Y, th.t);
-                if (!(sgn(wy - value_at(r.B, th.t)) > 0 && sgn(value_at(r.T, th.t) - wy) > 0)) return;
+                if (!(sign_poly_minus_frac(W.Y, r.B, th.t) > 0 && sign_poly_minus_frac(W.Y, r.T, th.t) < 0)) return;
             }
             // In pruned mode, drop before check() if the exact piece area is strictly below floor.
             if (const RealRoot* floor = area_floor()) {
-                const Frac& Ak = cd.A[static_cast<int>(sh)];
-                if (sign_at(Ak.D, th.t) != 0 && value_at(Ak, th.t).below(*floor)) return;
+                if (frac_below(cd.A[static_cast<int>(sh)], th.t, *floor)) return;
             }
             check(e, v, th, true, cache, sh);
         };
