@@ -323,6 +323,51 @@ int main() {
             }
         }
     }
+    // poly_sign at rational points (issue #160): its double-precision screen must agree with
+    // exact rational evaluation, also at exact roots, within 10^-40 of a root, and with
+    // coefficients or points outside the range of a double.
+    {
+        auto exact_sign = [](const std::vector<Rational>& c, const Rational& x) {
+            Rational acc = 0;
+            for (size_t i = c.size(); i-- > 0;) acc = acc * x + c[i];
+            return sgn(acc);
+        };
+        auto times_linear = [](const std::vector<Rational>& c, const Rational& x) {  // c(t) (t - x)
+            std::vector<Rational> out(c.size() + 1, Rational(0));
+            for (size_t i = 0; i < c.size(); ++i) {
+                out[i + 1] += c[i];
+                out[i] -= c[i] * x;
+            }
+            return out;
+        };
+        mpz_class big = 1, tiny_den = 1;
+        for (int i = 0; i < 40; ++i) tiny_den *= 10;
+        for (int i = 0; i < 400; ++i) big *= 10;
+        const std::vector<Rational> scales{Rational(1), Rational(1, 1000), Rational(997, 3), Rational(big),
+                                           Rational(mpz_class(1), big)};
+        int cases = 0;
+        for (int trial = 0; trial < 400; ++trial) {
+            const Rational scale = scales[static_cast<size_t>(trial) % scales.size()];
+            const Rational x = Rational(coef(g), static_cast<int>(1 + g() % 7)) *
+                               (trial % 3 == 0 ? scale : Rational(1));
+            const int d = 1 + static_cast<int>(g() % 6);
+            std::vector<Rational> c(static_cast<size_t>(d + 1));
+            for (int i = 0; i <= d; ++i)
+                c[static_cast<size_t>(i)] = Rational(coef(g), static_cast<int>(1 + g() % 5)) * (trial % 3 == 1 ? scale : Rational(1));
+            if (c.back() == 0) c.back() = 1;
+            const RealRoot rx(x);
+            check(FieldValue::poly_sign(c, rx) == exact_sign(c, x), "poly_sign at a rational: random polynomial");
+            const std::vector<Rational> root = times_linear(c, x);
+            check(FieldValue::poly_sign(root, rx) == 0, "poly_sign at a rational: exact root");
+            for (int s : {-1, 1}) {
+                std::vector<Rational> near = root;
+                near[0] += Rational(mpz_class(s), tiny_den);
+                check(FieldValue::poly_sign(near, rx) == s, "poly_sign at a rational: 10^-40 from a root");
+            }
+            ++cases;
+        }
+        check(cases == 400, "poly_sign at a rational: cases ran");
+    }
     // Field arithmetic: (a + b r)(c + d r) evaluated two ways; distributivity; sign of r^2 - r*r.
     for (const auto& p : polys) {
         for (const auto& r : p.roots) {
