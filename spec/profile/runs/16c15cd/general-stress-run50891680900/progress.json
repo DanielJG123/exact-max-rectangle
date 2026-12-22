@@ -1,0 +1,17 @@
+{
+  "completed": 139,
+  "total": 267,
+  "percent": 52.06,
+  "elapsed_s": 10626.121,
+  "eta_s": 9785.205,
+  "counts": {
+    "solved": 117,
+    "scope_rejection": 0,
+    "timeout": 22,
+    "error": 0
+  },
+  "last_case": "g2-mild-n128-s1",
+  "last_mode": "1",
+  "last_status": "timeout",
+  "running": true
+}

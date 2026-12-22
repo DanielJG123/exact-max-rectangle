@@ -1,0 +1,17 @@
+{
+  "completed": 531,
+  "total": 531,
+  "percent": 100.0,
+  "elapsed_s": 1602.543,
+  "eta_s": 0.0,
+  "counts": {
+    "solved": 531,
+    "scope_rejection": 0,
+    "timeout": 0,
+    "error": 0
+  },
+  "last_case": "R11-traced-outline60",
+  "last_mode": "1",
+  "last_status": "solved",
+  "running": false
+}

@@ -1,0 +1,10 @@
+cohort,mode,cases,solved_cases,scope_rejection_cases,error_cases,timeout_cases,total_median_s,median_case_s,max_case_s,mean_f_pruned_pct,median_speedup_vs_1t
+convex,1,12,12,0,0,0,180.5285,5.6830,48.3356,89.66,1.000
+mild,1,12,9,0,0,1,326.8189,15.2594,101.8748,92.26,1.000
+near-collinear,1,9,0,0,0,0,,,,,
+near-rectilinear,1,9,0,0,0,0,,,,,
+rectilinear,1,9,0,0,0,0,,,,,
+rotated,1,6,0,0,0,0,,,,,
+scale,1,8,0,0,0,0,,,,,
+spiky,1,12,9,0,0,3,388.3020,17.9920,115.1304,60.67,1.000
+star,1,12,9,0,0,3,439.6474,17.2002,125.8750,75.57,1.000

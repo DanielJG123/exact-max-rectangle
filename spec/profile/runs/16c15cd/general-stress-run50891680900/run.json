@@ -1,0 +1,579 @@
+{
+  "workload_name": "general-stress",
+  "source_kind": "general_manifest",
+  "tier": "all",
+  "corpus_schema": "general-corpus-manifest-v1",
+  "corpus_profile": "",
+  "projectmir_revision": null,
+  "scope_policy": "current",
+  "in_scope_cases": 89,
+  "reference_cases": 0,
+  "reference_in_scope_cases": 0,
+  "reference_file_cases": 0,
+  "reference_jsonl": "",
+  "verification": {
+    "exit_code": 1,
+    "csv": "profile-output/check-results-stress.csv",
+    "summary": {
+      "present": true,
+      "rows": 89,
+      "unexpected": [
+        {
+          "case": "g2-convex-n16-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n16-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n16-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n32-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n32-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n32-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n64-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n64-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n64-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n128-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n128-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-convex-n128-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n16-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n16-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n16-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n32-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n32-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n32-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n64-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n64-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n64-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n128-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n128-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-star-n128-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n16-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n16-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n16-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n32-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n32-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n32-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n64-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n64-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n64-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n128-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n128-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-spiky-n128-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n16-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n16-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n16-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n32-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n32-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n32-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n64-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n64-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n64-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n128-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n128-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-mild-n128-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t12-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t12-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t12-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t12-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t12-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t12-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t24-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t24-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t24-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t24-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t24-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t24-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t48-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t48-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t48-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t48-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-stairs-t48-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-jittered-t48-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n16-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n16-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n16-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n32-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n32-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n32-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n64-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n64-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-parabola-n64-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-rotated-n16-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-rotated-n16-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-rotated-n16-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-rotated-n32-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-rotated-n32-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-rotated-n32-s2",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-scaledtiny-n32-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-scaledhuge-n32-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-scaledtiny-n32-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-scaledhuge-n32-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-scaledtiny-n64-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-scaledhuge-n64-s0",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-scaledtiny-n64-s1",
+          "status": "unknown",
+          "detail": ""
+        },
+        {
+          "case": "g2-scaledhuge-n64-s1",
+          "status": "unknown",
+          "detail": ""
+        }
+      ]
+    }
+  },
+  "solver_rev": "16c15cd443dddd88709f01bde5c683a022c0e1bf",
+  "ray_rev": "8c4e5962b5a4efffa617d3fba3e7f15522e2a6d9",
+  "build": "Release (-O3), g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0, libflint-dev=3.4.0-1 libgmp-dev=2:6.3.0+dfsg-5ubuntu2 libmpfr-dev=4.2.2-3",
+  "runner_image": "ubuntu26 (20261214.36.1)",
+  "binary": "/home/runner/work/exact-max-rectangle/exact-max-rectangle/build-solver/choi_benchmark",
+  "binary_sha256": "f1f04da2309fd7b0b484a53d702315a2047c33c09dab46dfc41fae43e3762231",
+  "corpus": "/home/runner/work/exact-max-rectangle/exact-max-rectangle/workload-input/general_manifest.json",
+  "corpus_sha256": "11108cfdaf3de5f3f5228a9e8a6fac244d979645d126f302305a536d51c2dbfe",
+  "machine": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "cpu": "unknown",
+  "logical_cpus": 4,
+  "modes": [
+    "1"
+  ],
+  "repeats": 3,
+  "timeout": 300.0,
+  "use_stats": true,
+  "case_count": 89,
+  "cases": [
+    "g2-convex-n16-s0",
+    "g2-convex-n16-s1",
+    "g2-convex-n16-s2",
+    "g2-convex-n32-s0",
+    "g2-convex-n32-s1",
+    "g2-convex-n32-s2",
+    "g2-convex-n64-s0",
+    "g2-convex-n64-s1",
+    "g2-convex-n64-s2",
+    "g2-convex-n128-s0",
+    "g2-convex-n128-s1",
+    "g2-convex-n128-s2",
+    "g2-star-n16-s0",
+    "g2-star-n16-s1",
+    "g2-star-n16-s2",
+    "g2-star-n32-s0",
+    "g2-star-n32-s1",
+    "g2-star-n32-s2",
+    "g2-star-n64-s0",
+    "g2-star-n64-s1",
+    "g2-star-n64-s2",
+    "g2-star-n128-s0",
+    "g2-star-n128-s1",
+    "g2-star-n128-s2",
+    "g2-spiky-n16-s0",
+    "g2-spiky-n16-s1",
+    "g2-spiky-n16-s2",
+    "g2-spiky-n32-s0",
+    "g2-spiky-n32-s1",
+    "g2-spiky-n32-s2",
+    "g2-spiky-n64-s0",
+    "g2-spiky-n64-s1",
+    "g2-spiky-n64-s2",
+    "g2-spiky-n128-s0",
+    "g2-spiky-n128-s1",
+    "g2-spiky-n128-s2",
+    "g2-mild-n16-s0",
+    "g2-mild-n16-s1",
+    "g2-mild-n16-s2",
+    "g2-mild-n32-s0",
+    "g2-mild-n32-s1",
+    "g2-mild-n32-s2",
+    "g2-mild-n64-s0",
+    "g2-mild-n64-s1",
+    "g2-mild-n64-s2",
+    "g2-mild-n128-s0",
+    "g2-mild-n128-s1",
+    "g2-mild-n128-s2",
+    "g2-stairs-t12-s0",
+    "g2-jittered-t12-s0",
+    "g2-stairs-t12-s1",
+    "g2-jittered-t12-s1",
+    "g2-stairs-t12-s2",
+    "g2-jittered-t12-s2",
+    "g2-stairs-t24-s0",
+    "g2-jittered-t24-s0",
+    "g2-stairs-t24-s1",
+    "g2-jittered-t24-s1",
+    "g2-stairs-t24-s2",
+    "g2-jittered-t24-s2",
+    "g2-stairs-t48-s0",
+    "g2-jittered-t48-s0",
+    "g2-stairs-t48-s1",
+    "g2-jittered-t48-s1",
+    "g2-stairs-t48-s2",
+    "g2-jittered-t48-s2",
+    "g2-parabola-n16-s0",
+    "g2-parabola-n16-s1",
+    "g2-parabola-n16-s2",
+    "g2-parabola-n32-s0",
+    "g2-parabola-n32-s1",
+    "g2-parabola-n32-s2",
+    "g2-parabola-n64-s0",
+    "g2-parabola-n64-s1",
+    "g2-parabola-n64-s2",
+    "g2-rotated-n16-s0",
+    "g2-rotated-n16-s1",
+    "g2-rotated-n16-s2",
+    "g2-rotated-n32-s0",
+    "g2-rotated-n32-s1",
+    "g2-rotated-n32-s2",
+    "g2-scaledtiny-n32-s0",
+    "g2-scaledhuge-n32-s0",
+    "g2-scaledtiny-n32-s1",
+    "g2-scaledhuge-n32-s1",
+    "g2-scaledtiny-n64-s0",
+    "g2-scaledhuge-n64-s0",
+    "g2-scaledtiny-n64-s1",
+    "g2-scaledhuge-n64-s1"
+  ],
+  "command_line": "/usr/bin/python3 tooling/tools/profile_runner.py build-solver/choi_benchmark workload-input/general_manifest.json profile-output --overwrite --workload-name general-stress --scope-policy current --solver-rev 16c15cd443dddd88709f01bde5c683a022c0e1bf --ray-rev 8c4e5962b5a4efffa617d3fba3e7f15522e2a6d9 --build 'Release (-O3), g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0, libflint-dev=3.4.0-1 libgmp-dev=2:6.3.0+dfsg-5ubuntu2 libmpfr-dev=4.2.2-3' --runner-image 'ubuntu26 (20261214.36.1)' --modes 1 --repeats 3 --timeout 300 --progress line --heartbeat 15 --assembly-binary build-solver/experiment_assembly --check-exit-code 1 --check-results-csv profile-output/check-results-stress.csv"
+}
