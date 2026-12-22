@@ -16,6 +16,7 @@
 #include "prs/polygon.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <ostream>
 #include <utility>
 #include <vector>
@@ -253,6 +254,45 @@ inline bool segment_box_meets_disk(const prs::Point& E1, const prs::Point& E2, c
     return box_meets_disk(E1.x < E2.x ? E1.x : E2.x, E1.x > E2.x ? E1.x : E2.x, E1.y < E2.y ? E1.y : E2.y,
                           E1.y > E2.y ? E1.y : E2.y, A, B);
 }
+
+// segment_box_meets_disk for polygon vertices, screened in floating point first (issue #160): the
+// exact test runs only when the double result is within tol of the boundary. The doubles are
+// within an ulp of the vertices, all of magnitude at most M, and every quantity below is at most
+// 4M, so the rounding error of lhs - rhs is far below 1e-12 M^2 and tol = 1e-9 M^2 is safe.
+class ThalesScreen {
+public:
+    explicit ThalesScreen(const prs::SimplePolygon& P) : P_(P), x_(P.size()), y_(P.size()) {
+        double M = 0;
+        for (int i = 0; i < P.size(); ++i) {
+            x_[i] = P.vertex(i).x.get_d();
+            y_[i] = P.vertex(i).y.get_d();
+            M = std::max({M, std::abs(x_[i]), std::abs(y_[i])});
+        }
+        usable_ = M > 1e-100 && M < 1e100;
+        tol_ = 1e-9 * M * M;
+    }
+    // Does the box of edge (e, e2) meet the closed disk with diameter (a, b)?
+    bool edge_meets_disk(int e, int e2, int a, int b) const {
+        if (usable_) {
+            const double x0 = 2 * std::min(x_[e], x_[e2]), x1 = 2 * std::max(x_[e], x_[e2]);
+            const double y0 = 2 * std::min(y_[e], y_[e2]), y1 = 2 * std::max(y_[e], y_[e2]);
+            const double mx = x_[a] + x_[b], my = y_[a] + y_[b];
+            const double dx = mx < x0 ? x0 - mx : (mx > x1 ? mx - x1 : 0.0);
+            const double dy = my < y0 ? y0 - my : (my > y1 ? my - y1 : 0.0);
+            const double abx = x_[a] - x_[b], aby = y_[a] - y_[b];
+            const double diff = (dx * dx + dy * dy) - (abx * abx + aby * aby);
+            if (diff > tol_) return false;
+            if (diff < -tol_) return true;
+        }
+        return segment_box_meets_disk(P_.vertex(e), P_.vertex(e2), P_.vertex(a), P_.vertex(b));
+    }
+
+private:
+    const prs::SimplePolygon& P_;
+    std::vector<double> x_, y_;
+    double tol_ = 0;
+    bool usable_ = false;
+};
 
 // Corner (X, Y) on the line through the edge from E1 to E2 (all in local coordinates):
 // (E2.X - E1.X)(Y - E1.Y) - (E2.Y - E1.Y)(X - E1.X) = 0, cleared of denominators.
