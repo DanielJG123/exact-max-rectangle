@@ -183,6 +183,11 @@ uploaded as the `pr-performance` artifact.
   runs, the summary flags that first.
 - **Informational:** the job reports and does not block merges; expect a few percent of
   run-to-run runner noise.
+- **Any two revisions on chosen cases:** run **Actions → PR performance → Run workflow** with
+  `base_ref`, `head_ref`, `cases` (space-separated `g2-*` stress-tier or realistic corpus IDs),
+  `modes` (`full`, `pruned` or both) and `repeats`. This times changes for large polygons on
+  one runner, where perf-hotspots jobs may land on different CPUs. The fixtures are assembled by
+  `tools/select_cases.py` from the workflow's own revision.
 - **Local reproduction:** build both revisions' `choi_benchmark`, run
   `choi_benchmark tests/bench/pr_rings.txt 1` (full) and `... 1 1` (pruned, 1 thread) into
   `results/<base|head>-<full|pruned>-<k>.csv`, write `results/environment.txt` with
