@@ -361,6 +361,19 @@ class RealRoot {
             fmpz_poly_clear(z);
             return out;
         }
+        if (d == 2) {
+            // The quadratic formula costs less than the memo: building the key, the lock, the
+            // lookup and the insertion. Quadratics are also the most common polynomials, and
+            // the memo is cleared when it is full: kept out of it, they no longer evict the
+            // higher-degree roots it is there for.
+            CHOI_RP_BUMP(Deg2);
+            std::vector<RealRoot> out;
+            append_quad_roots(z, nonneg_only, out);
+            fmpz_poly_clear(z);
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+            return out;
+        }
         std::vector<mpz_class> key(static_cast<size_t>(fmpz_poly_length(z)));
         for (slong i = 0; i < fmpz_poly_length(z); ++i) fmpz_get_mpz(key[static_cast<size_t>(i)].get_mpz_t(), z->coeffs + i);
         {
@@ -395,7 +408,7 @@ class RealRoot {
                 return *hit;
             }
         }
-        CHOI_RP_BUMP(d == 2 ? Deg2 : d == 3 ? Deg3 : d == 4 ? Deg4 : Deg5Plus);
+        CHOI_RP_BUMP(d == 3 ? Deg3 : d == 4 ? Deg4 : Deg5Plus);
         auto remember = [&key, nonneg_only](const std::vector<RealRoot>& roots) {
             auto shared = std::make_shared<const std::vector<RealRoot>>(roots);
             if (nonneg_only) {
@@ -411,9 +424,7 @@ class RealRoot {
             }
         };
         std::vector<RealRoot> out;
-        if (d == 2) {
-            append_quad_roots(z, nonneg_only, out);
-        } else {
+        {  // degree >= 3
             // Squarefree decomposition + Sturm root-count filtering so factors with no
             // real (or no positive real) roots skip qqbar complex root isolation entirely.
             // Portable squarefree part: sqf = z / gcd(z, z') (fmpz_poly_squarefree_part
