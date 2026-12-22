@@ -1293,6 +1293,13 @@ class TypeF {
                 const Frac X = fdetail::x_at(V(e, qq), V(P_.next(e), qq), frac(V(u, qq).Y));
                 for (int p = 0; p < n_; ++p) {
                     if (p == u || p == e || p == P_.next(e)) continue;
+                    // A root puts p straight below or above the foot, which is level with u:
+                    // the foot sees u and p at a right angle, so it is on the circle with
+                    // diameter up (Thales). The roots are used only where the foot is on the
+                    // closed edge e, so p is skipped if e's box misses that disk.
+                    if (!reference_generation_ &&
+                        !segment_box_meets_disk(P_.vertex(e), P_.vertex(P_.next(e)), P_.vertex(u), P_.vertex(p)))
+                        continue;
                     const Poly h = trim((X.N - V(p, qq).X * X.D));
                     if (reference_generation_) {
                         for (auto& r : roots_in_quadrant(h, qq)) out.push_back({r.t, p});

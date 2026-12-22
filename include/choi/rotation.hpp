@@ -235,6 +235,25 @@ inline Angle alignment_angle(const prs::Point& p, const prs::Point& w, Dir d) {
     throw std::logic_error("choi: no alignment angle (coincident points?)");
 }
 
+// Exact: does the box [x0, x1] x [y0, y1] meet the closed disk with diameter AB? A point C
+// with a right angle ACB lies on that circle (Thales), so if the box misses the disk, no such
+// C lies in the box at any orientation.
+inline bool box_meets_disk(const Rational& x0, const Rational& x1, const Rational& y0, const Rational& y1,
+                           const prs::Point& A, const prs::Point& B) {
+    const Rational mx2 = A.x + B.x, my2 = A.y + B.y;
+    const Rational ex0 = x0 * 2, ex1 = x1 * 2, ey0 = y0 * 2, ey1 = y1 * 2;
+    const Rational dx = mx2 < ex0 ? (ex0 - mx2) : (mx2 > ex1 ? (mx2 - ex1) : Rational(0));
+    const Rational dy = my2 < ey0 ? (ey0 - my2) : (my2 > ey1 ? (my2 - ey1) : Rational(0));
+    const Rational abx = A.x - B.x, aby = A.y - B.y;
+    return dx * dx + dy * dy <= abx * abx + aby * aby;
+}
+// The same test for the bounding box of the segment E1E2.
+inline bool segment_box_meets_disk(const prs::Point& E1, const prs::Point& E2, const prs::Point& A,
+                                   const prs::Point& B) {
+    return box_meets_disk(E1.x < E2.x ? E1.x : E2.x, E1.x > E2.x ? E1.x : E2.x, E1.y < E2.y ? E1.y : E2.y,
+                          E1.y > E2.y ? E1.y : E2.y, A, B);
+}
+
 // Corner (X, Y) on the line through the edge from E1 to E2 (all in local coordinates):
 // (E2.X - E1.X)(Y - E1.Y) - (E2.Y - E1.Y)(X - E1.X) = 0, cleared of denominators.
 inline Poly corner_on_line(const Frac& X, const Frac& Y, const LocalLin& E1, const LocalLin& E2) {
