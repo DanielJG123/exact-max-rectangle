@@ -223,11 +223,14 @@ class EventMap {
     bool edge_box_meets_disk(int e, const prs::Point& A, const prs::Point& B) const {
         const prs::Point& E1 = P_.vertex(e);
         const prs::Point& E2 = P_.vertex(P_.next(e));
+        return box_meets_disk(E1.x < E2.x ? E1.x : E2.x, E1.x > E2.x ? E1.x : E2.x, E1.y < E2.y ? E1.y : E2.y,
+                              E1.y > E2.y ? E1.y : E2.y, A, B);
+    }
+    // The same test for the box [x0, x1] x [y0, y1].
+    static bool box_meets_disk(const Rational& x0, const Rational& x1, const Rational& y0, const Rational& y1,
+                               const prs::Point& A, const prs::Point& B) {
         const Rational mx2 = A.x + B.x, my2 = A.y + B.y;
-        const Rational ex0 = (E1.x < E2.x ? E1.x : E2.x) * 2;
-        const Rational ex1 = (E1.x > E2.x ? E1.x : E2.x) * 2;
-        const Rational ey0 = (E1.y < E2.y ? E1.y : E2.y) * 2;
-        const Rational ey1 = (E1.y > E2.y ? E1.y : E2.y) * 2;
+        const Rational ex0 = x0 * 2, ex1 = x1 * 2, ey0 = y0 * 2, ey1 = y1 * 2;
         const Rational dx = mx2 < ex0 ? (ex0 - mx2) : (mx2 > ex1 ? (mx2 - ex1) : Rational(0));
         const Rational dy = my2 < ey0 ? (ey0 - my2) : (my2 > ey1 ? (my2 - ey1) : Rational(0));
         const Rational abx = A.x - B.x, aby = A.y - B.y;
@@ -320,22 +323,39 @@ class EventMap {
             for (auto& [key, list] : row) C_.emplace(key, std::move(list));
     }
 
+    // L(p, e) only records orientations at which the corner c is the foot of a ray from p on
+    // e: the list is read for the edge holding that foot (MaintainedStaircase), and its next
+    // entry bounds the orientations over which the foot stays on e. The foot is the first point
+    // the ray meets, so it is visible from p, and an entry whose c is not on a piece of e
+    // visible from p can never be one. Only edges with a visible piece are scanned, against
+    // the bounding box of their visible pieces, and each entry's c must lie on one.
+    // t itself need not be visible from p: the ray down from the foot can pass a vertex that
+    // p does not see.
     void build_L() {
         L_.assign(n_, {});
         std::vector<std::pair<int, int>> work;
         for (int p = 0; p < n_; ++p) {
             if (!P_.is_reflex(p)) continue;
             L_[p].assign(n_, {});
-            for (int e = 0; e < n_; ++e) work.emplace_back(p, e);
+            for (int e : vis_edges_[p]) work.emplace_back(p, e);
         }
         parallel_for(work.size(), threads_, [&](size_t idx, int) {
             const auto [p, e] = work[idx];
             const prs::Point& Pp = P_.vertex(p);
             auto& lists = L_[p][e];
+            const auto& pieces = pieces_[p][e];
+            Rational bx0 = pieces[0].first.x, bx1 = bx0, by0 = pieces[0].first.y, by1 = by0;
+            for (const auto& [s, f] : pieces)
+                for (const prs::Point* x : {&s, &f}) {
+                    if (x->x < bx0) bx0 = x->x;
+                    if (x->x > bx1) bx1 = x->x;
+                    if (x->y < by0) by0 = x->y;
+                    if (x->y > by1) by1 = x->y;
+                }
             for (int t = 0; t < n_; ++t) {
                 if (t == p) continue;
                 const prs::Point& Pt = P_.vertex(t);
-                if (!edge_box_meets_disk(e, Pp, Pt)) continue;
+                if (!box_meets_disk(bx0, bx1, by0, by1, Pp, Pt)) continue;
                 const Rational tpx = Pt.x - Pp.x, tpy = Pt.y - Pp.y;
                 for (int q = 0; q < 4; ++q) {
                     // t lower-left of p needs (dx + dy*t < 0) and (dy - dx*t < 0) for some
@@ -353,6 +373,7 @@ class EventMap {
                             if (!on_closed_segment(local_at(P_.vertex(e), th),
                                                    local_at(P_.vertex(P_.next(e)), th), c))
                                 continue;
+                            if (!sees_point_on_edge(p, e, c, th)) continue;
                             lists[left ? 0 : 1].push_back({th, t, left});
                         }
                     }

@@ -1,0 +1,10 @@
+cohort,mode,cases,solved_cases,scope_rejection_cases,error_cases,timeout_cases,total_median_s,median_case_s,max_case_s,mean_f_pruned_pct,median_speedup_vs_1t
+control,full,9,9,0,0,0,3.6758,0.2547,1.4891,,
+control,1,9,9,0,0,0,1.3635,0.1184,0.3488,49.21,1.000
+control,4,9,9,0,0,0,0.6396,0.0563,0.1380,49.21,1.714
+non_office,full,15,15,0,0,0,223.5317,4.5820,91.9616,,
+non_office,1,15,15,0,0,0,50.1596,1.2964,18.0869,79.49,1.000
+non_office,4,15,15,0,0,0,21.1185,0.5275,7.8269,79.49,2.394
+office,full,35,35,0,0,0,151.5988,0.9542,32.1570,,
+office,1,35,35,0,0,0,54.3837,0.3028,12.0811,74.84,1.000
+office,4,35,35,0,0,0,21.0786,0.1277,4.5794,74.84,2.233
