@@ -271,7 +271,7 @@ class TypeF {
    public:
     explicit TypeF(const prs::RayShooter& R, bool has_collinear = false)
         : R_(R), FR_(R), FR_rat_(R), walker_arb_(R.mesh()), P_(R.polygon()), n_(P_.size()),
-          convex_(P_.strictly_convex()), has_collinear_(has_collinear) {}
+          convex_(P_.strictly_convex()), has_collinear_(has_collinear), thales_(P_) {}
     // Tests: also run feasible_by_scan at every feasibility check and verify every ArbFilterFT
     // rejection against the exact FieldValue path, counting disagreements.
     void set_cross_check(bool on) { cross_check_ = on; }
@@ -1293,6 +1293,13 @@ class TypeF {
                 const Frac X = fdetail::x_at(V(e, qq), V(P_.next(e), qq), frac(V(u, qq).Y));
                 for (int p = 0; p < n_; ++p) {
                     if (p == u || p == e || p == P_.next(e)) continue;
+                    // A root puts p straight below or above the foot, which is level with u:
+                    // the foot sees u and p at a right angle, so it is on the circle with
+                    // diameter up (Thales). The roots are used only where the foot is on the
+                    // closed edge e, so p is skipped if e's box misses that disk.
+                    if (!reference_generation_ &&
+                        !thales_.edge_meets_disk(e, P_.next(e), u, p))
+                        continue;
                     const Poly h = trim((X.N - V(p, qq).X * X.D));
                     if (reference_generation_) {
                         for (auto& r : roots_in_quadrant(h, qq)) out.push_back({r.t, p});
@@ -1851,6 +1858,7 @@ class TypeF {
     int n_;
     bool convex_;
     bool has_collinear_ = false;
+    ThalesScreen thales_;
     mutable Stats stats_;
     bool cross_check_ = false;
     bool reference_generation_ = false;

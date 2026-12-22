@@ -16,6 +16,7 @@
 #include "prs/polygon.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <ostream>
 #include <utility>
 #include <vector>
@@ -113,9 +114,30 @@ inline bool eval_frac_arb(arb_t out, const Frac& f, const arb_t x, slong prec = 
     arb_clear(d);
     return ok;
 }
-// Arb-filtered check of whether f(t) is defined and strictly below `bound` (exact fallback on overlap).
+// Sign of p(t) - f(t), where f.D(t) != 0: arb-filtered, exact when the ball contains 0.
+inline int sign_poly_minus_frac(const Poly& p, const Frac& f, const RealRoot& t) {
+    arb_t x, a, v;
+    arb_init(x);
+    arb_init(a);
+    arb_init(v);
+    t.enclosure(x, 64);
+    int decided = 0;
+    if (eval_frac_arb(v, f, x, 64)) {
+        eval_poly_arb(a, p, x, 64);
+        arb_sub(a, a, v, 64);
+        if (arb_is_positive(a)) decided = 1;
+        else if (arb_is_negative(a)) decided = -1;
+    }
+    arb_clear(x);
+    arb_clear(a);
+    arb_clear(v);
+    if (decided != 0) return decided;
+    return sgn(value_at(p, t) - value_at(f, t));
+}
+// Arb-filtered check of whether f(t) is defined and strictly below `bound` (exact fallback on
+// overlap). Rational t takes the same filter (issue #160).
 inline bool frac_below(const Frac& f, const RealRoot& t, const RealRoot& bound) {
-    if (!t.is_rational()) {
+    {
         arb_t x, val, b;
         arb_init(x);
         arb_init(val);
@@ -234,6 +256,64 @@ inline Angle alignment_angle(const prs::Point& p, const prs::Point& w, Dir d) {
     }
     throw std::logic_error("choi: no alignment angle (coincident points?)");
 }
+
+// Exact: does the box [x0, x1] x [y0, y1] meet the closed disk with diameter AB? A point C
+// with a right angle ACB lies on that circle (Thales), so if the box misses the disk, no such
+// C lies in the box at any orientation.
+inline bool box_meets_disk(const Rational& x0, const Rational& x1, const Rational& y0, const Rational& y1,
+                           const prs::Point& A, const prs::Point& B) {
+    const Rational mx2 = A.x + B.x, my2 = A.y + B.y;
+    const Rational ex0 = x0 * 2, ex1 = x1 * 2, ey0 = y0 * 2, ey1 = y1 * 2;
+    const Rational dx = mx2 < ex0 ? (ex0 - mx2) : (mx2 > ex1 ? (mx2 - ex1) : Rational(0));
+    const Rational dy = my2 < ey0 ? (ey0 - my2) : (my2 > ey1 ? (my2 - ey1) : Rational(0));
+    const Rational abx = A.x - B.x, aby = A.y - B.y;
+    return dx * dx + dy * dy <= abx * abx + aby * aby;
+}
+// The same test for the bounding box of the segment E1E2.
+inline bool segment_box_meets_disk(const prs::Point& E1, const prs::Point& E2, const prs::Point& A,
+                                   const prs::Point& B) {
+    return box_meets_disk(E1.x < E2.x ? E1.x : E2.x, E1.x > E2.x ? E1.x : E2.x, E1.y < E2.y ? E1.y : E2.y,
+                          E1.y > E2.y ? E1.y : E2.y, A, B);
+}
+
+// segment_box_meets_disk for polygon vertices, screened in floating point first (issue #160): the
+// exact test runs only when the double result is within tol of the boundary. The doubles are
+// within an ulp of the vertices, all of magnitude at most M, and every quantity below is at most
+// 4M, so the rounding error of lhs - rhs is far below 1e-12 M^2 and tol = 1e-9 M^2 is safe.
+class ThalesScreen {
+public:
+    explicit ThalesScreen(const prs::SimplePolygon& P) : P_(P), x_(P.size()), y_(P.size()) {
+        double M = 0;
+        for (int i = 0; i < P.size(); ++i) {
+            x_[i] = P.vertex(i).x.get_d();
+            y_[i] = P.vertex(i).y.get_d();
+            M = std::max({M, std::abs(x_[i]), std::abs(y_[i])});
+        }
+        usable_ = M > 1e-100 && M < 1e100;
+        tol_ = 1e-9 * M * M;
+    }
+    // Does the box of edge (e, e2) meet the closed disk with diameter (a, b)?
+    bool edge_meets_disk(int e, int e2, int a, int b) const {
+        if (usable_) {
+            const double x0 = 2 * std::min(x_[e], x_[e2]), x1 = 2 * std::max(x_[e], x_[e2]);
+            const double y0 = 2 * std::min(y_[e], y_[e2]), y1 = 2 * std::max(y_[e], y_[e2]);
+            const double mx = x_[a] + x_[b], my = y_[a] + y_[b];
+            const double dx = mx < x0 ? x0 - mx : (mx > x1 ? mx - x1 : 0.0);
+            const double dy = my < y0 ? y0 - my : (my > y1 ? my - y1 : 0.0);
+            const double abx = x_[a] - x_[b], aby = y_[a] - y_[b];
+            const double diff = (dx * dx + dy * dy) - (abx * abx + aby * aby);
+            if (diff > tol_) return false;
+            if (diff < -tol_) return true;
+        }
+        return segment_box_meets_disk(P_.vertex(e), P_.vertex(e2), P_.vertex(a), P_.vertex(b));
+    }
+
+private:
+    const prs::SimplePolygon& P_;
+    std::vector<double> x_, y_;
+    double tol_ = 0;
+    bool usable_ = false;
+};
 
 // Corner (X, Y) on the line through the edge from E1 to E2 (all in local coordinates):
 // (E2.X - E1.X)(Y - E1.Y) - (E2.Y - E1.Y)(X - E1.X) = 0, cleared of denominators.

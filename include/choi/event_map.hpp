@@ -221,20 +221,7 @@ class EventMap {
     // strictly outside the closed disk D(AB) with diameter AB (so no right-angle corner on the
     // circle of diameter AB can lie on closed segment e in any orientation).
     bool edge_box_meets_disk(int e, const prs::Point& A, const prs::Point& B) const {
-        const prs::Point& E1 = P_.vertex(e);
-        const prs::Point& E2 = P_.vertex(P_.next(e));
-        return box_meets_disk(E1.x < E2.x ? E1.x : E2.x, E1.x > E2.x ? E1.x : E2.x, E1.y < E2.y ? E1.y : E2.y,
-                              E1.y > E2.y ? E1.y : E2.y, A, B);
-    }
-    // The same test for the box [x0, x1] x [y0, y1].
-    static bool box_meets_disk(const Rational& x0, const Rational& x1, const Rational& y0, const Rational& y1,
-                               const prs::Point& A, const prs::Point& B) {
-        const Rational mx2 = A.x + B.x, my2 = A.y + B.y;
-        const Rational ex0 = x0 * 2, ex1 = x1 * 2, ey0 = y0 * 2, ey1 = y1 * 2;
-        const Rational dx = mx2 < ex0 ? (ex0 - mx2) : (mx2 > ex1 ? (mx2 - ex1) : Rational(0));
-        const Rational dy = my2 < ey0 ? (ey0 - my2) : (my2 > ey1 ? (my2 - ey1) : Rational(0));
-        const Rational abx = A.x - B.x, aby = A.y - B.y;
-        return dx * dx + dy * dy <= abx * abx + aby * aby;
+        return segment_box_meets_disk(P_.vertex(e), P_.vertex(P_.next(e)), A, B);
     }
 
     // Rotate vector (dx, dy) clockwise by q quarter turns (matches local_lin).

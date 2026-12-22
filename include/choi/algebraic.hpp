@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -361,6 +362,19 @@ class RealRoot {
             fmpz_poly_clear(z);
             return out;
         }
+        if (d == 2) {
+            // The quadratic formula costs less than the memo: building the key, the lock, the
+            // lookup and the insertion. Quadratics are also the most common polynomials, and
+            // the memo is cleared when it is full: kept out of it, they no longer evict the
+            // higher-degree roots it is there for.
+            CHOI_RP_BUMP(Deg2);
+            std::vector<RealRoot> out;
+            append_quad_roots(z, nonneg_only, out);
+            fmpz_poly_clear(z);
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+            return out;
+        }
         std::vector<mpz_class> key(static_cast<size_t>(fmpz_poly_length(z)));
         for (slong i = 0; i < fmpz_poly_length(z); ++i) fmpz_get_mpz(key[static_cast<size_t>(i)].get_mpz_t(), z->coeffs + i);
         {
@@ -395,7 +409,7 @@ class RealRoot {
                 return *hit;
             }
         }
-        CHOI_RP_BUMP(d == 2 ? Deg2 : d == 3 ? Deg3 : d == 4 ? Deg4 : Deg5Plus);
+        CHOI_RP_BUMP(d == 3 ? Deg3 : d == 4 ? Deg4 : Deg5Plus);
         auto remember = [&key, nonneg_only](const std::vector<RealRoot>& roots) {
             auto shared = std::make_shared<const std::vector<RealRoot>>(roots);
             if (nonneg_only) {
@@ -411,9 +425,7 @@ class RealRoot {
             }
         };
         std::vector<RealRoot> out;
-        if (d == 2) {
-            append_quad_roots(z, nonneg_only, out);
-        } else {
+        {  // degree >= 3
             // Squarefree decomposition + Sturm root-count filtering so factors with no
             // real (or no positive real) roots skip qqbar complex root isolation entirely.
             // Portable squarefree part: sqf = z / gcd(z, z') (fmpz_poly_squarefree_part
@@ -753,6 +765,31 @@ class FieldValue {
         fmpq_poly_rem(out.v_, out.v_, out.K_->modulus);
         return out;
     }
+    // Sign of c(x) at a rational x by Horner's rule in double precision (issue #160), or 0 when
+    // that cannot decide it. mpq_get_d truncates, so x (kept in the normal range) and every
+    // coefficient that converts to a normal double are within 2^-52 of the exact value,
+    // relatively. With d = len - 1, the computed value is then within about (4d + 3) 2^-53 S of
+    // c(x), where S is the Horner sum of |c_i| |x|^i, plus underflow: at most 3 len conversions
+    // or steps lose up to 2^-1022 each, which later steps grow by at most max(1, |x|)^d. err is
+    // about twice that, so a value beyond err has the sign of c(x). Non-finite values give 0.
+    static int rational_poly_sign_screen(const std::vector<Rational>& c, size_t len, const Rational& x) {
+        const double xd = x.get_d(), ax = std::abs(xd);
+        if (!(ax < 1e100) || (ax < 1e-280 && sgn(x) != 0)) return 0;
+        double acc = c[len - 1].get_d(), sum = std::abs(acc), grow = 1;
+        const double g = ax > 1 ? ax : 1;
+        for (size_t i = len - 1; i-- > 0;) {
+            const double ci = c[i].get_d();
+            acc = acc * xd + ci;
+            sum = sum * ax + std::abs(ci);
+            grow *= g;
+        }
+        if (!(sum < 1e300) || !(grow < 1e300)) return 0;  // also rejects NaN
+        const double n = static_cast<double>(len);
+        const double err = (4 * n + 8) * 0x1p-52 * sum + 8 * n * grow * 0x1p-1022;
+        if (acc > err) return 1;
+        if (acc < -err) return -1;
+        return 0;
+    }
     // Arb-ball filtered sign of c(r): evaluates c on a 64-bit enclosure of r directly without
     // modular polynomial reduction, falling back to exact FieldValue::polynomial only when the
     // enclosure contains 0.
@@ -763,6 +800,7 @@ class FieldValue {
         if (len == 1) return sgn(c[0]);
         if (r.is_rational()) {
             const Rational x = r.rational_value();
+            if (const int s = rational_poly_sign_screen(c, len, x)) return s;
             Rational acc = 0;
             for (size_t i = len; i-- > 0;) acc = acc * x + c[i];
             return sgn(acc);
