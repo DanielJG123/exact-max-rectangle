@@ -11,8 +11,9 @@ It writes a Markdown summary to $GITHUB_STEP_SUMMARY (or stdout): per fixture, t
 seconds of the full solve and of the pruned solve, base against head, and the change. Before
 the timings it checks the answers: per fixture and part, the area and type of every run of
 both revisions must agree. A difference is reported first, in bold, since then the timings
-compare different work. The comparison is informational: the exit code is 0 unless the
-results are missing or malformed.
+compare different work. A mode with no results for either revision was not run (the
+workflow's `modes` input) and is left out. The comparison is informational: the exit code is
+0 unless the results are missing or malformed.
 """
 
 import csv
@@ -36,7 +37,10 @@ def main():
     times = defaultdict(lambda: defaultdict(list))
     answers = defaultdict(lambda: defaultdict(set))
     errors = []
-    for mode in ("full", "pruned"):
+    modes = [m for m in ("full", "pruned") if any(d.glob(f"*-{m}-*.csv"))]
+    if not modes:
+        errors.append("no results")
+    for mode in modes:
         for rev in ("base", "head"):
             files = sorted(d.glob(f"{rev}-{mode}-*.csv"))
             if not files:
@@ -57,7 +61,7 @@ def main():
         out.append("\n**Missing results:** " + "; ".join(errors))
     # Answers first.
     diffs = []
-    for mode in ("full", "pruned"):
+    for mode in modes:
         keys = set(answers[(mode, "base")]) | set(answers[(mode, "head")])
         for key in sorted(keys):
             a, b = answers[(mode, "base")].get(key), answers[(mode, "head")].get(key)
@@ -70,6 +74,8 @@ def main():
         out.append("\nResults: every fixture's area and type agree between base and head, in every run.")
     for mode, part, title in (("full", "total", "Full per-type solver (largest_rectangles_by_type)"),
                               ("pruned", "largest", "Pruned solver, one thread (largest)")):
+        if mode not in modes:
+            continue
         out.append(f"\n### {title}\n")
         out.append("| Fixture | Base (s) | Head (s) | Change |")
         out.append("|---|---:|---:|---:|")
@@ -88,9 +94,10 @@ def main():
         if tb > 0:
             out.append(f"| **all** | **{tb:.3f}** | **{th:.3f}** | **{100 * (th / tb - 1):+.1f}%** |")
     # Per-type medians of the full solver, summed over fixtures.
-    out.append("\n### Full solver by part, summed over fixtures\n")
-    out.append("| Part | Base (s) | Head (s) | Change |")
-    out.append("|---|---:|---:|---:|")
+    if "full" in modes:
+        out.append("\n### Full solver by part, summed over fixtures\n")
+        out.append("| Part | Base (s) | Head (s) | Change |")
+        out.append("|---|---:|---:|---:|")
     parts = sorted({p for (c, p) in times[("full", "base")]} | {p for (c, p) in times[("full", "head")]})
     for part in parts:
         if part == "total":

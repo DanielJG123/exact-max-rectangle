@@ -115,9 +115,30 @@ inline bool eval_frac_arb(arb_t out, const Frac& f, const arb_t x, slong prec = 
     arb_clear(d);
     return ok;
 }
-// Arb-filtered check of whether f(t) is defined and strictly below `bound` (exact fallback on overlap).
+// Sign of p(t) - f(t), where f.D(t) != 0: arb-filtered, exact when the ball contains 0.
+inline int sign_poly_minus_frac(const Poly& p, const Frac& f, const RealRoot& t) {
+    arb_t x, a, v;
+    arb_init(x);
+    arb_init(a);
+    arb_init(v);
+    t.enclosure(x, 64);
+    int decided = 0;
+    if (eval_frac_arb(v, f, x, 64)) {
+        eval_poly_arb(a, p, x, 64);
+        arb_sub(a, a, v, 64);
+        if (arb_is_positive(a)) decided = 1;
+        else if (arb_is_negative(a)) decided = -1;
+    }
+    arb_clear(x);
+    arb_clear(a);
+    arb_clear(v);
+    if (decided != 0) return decided;
+    return sgn(value_at(p, t) - value_at(f, t));
+}
+// Arb-filtered check of whether f(t) is defined and strictly below `bound` (exact fallback on
+// overlap). Rational t takes the same filter (issue #160).
 inline bool frac_below(const Frac& f, const RealRoot& t, const RealRoot& bound) {
-    if (!t.is_rational()) {
+    {
         arb_t x, val, b;
         arb_init(x);
         arb_init(val);
