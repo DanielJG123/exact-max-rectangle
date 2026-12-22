@@ -51,6 +51,7 @@ class TypeB3 {
    public:
     struct Stats {
         long pairs = 0, theta_z = 0, searches = 0, checks = 0, shots = 0, faces = 0, max_faces = 0;
+        long root_skips = 0;  // shape derivatives with no root in I, not isolated (#150)
     };
 
     class Top;
@@ -455,8 +456,17 @@ class TypeB3 {
             const Frac& s = cd.s;
             const Frac& s1 = cd.s1;
             std::set<RealRoot> seen;
+            // Only roots in I are used: a shape whose derivative provably has none in a closed
+            // rational interval around I's part in this chart skips root isolation (issue #150).
+            const Rational root_lo = lo.is_rational() ? lo.rational_value() : rational_below(lo);
+            const std::optional<Rational> root_hi =
+                last ? std::optional<Rational>(rational_above(top_->I.second.t)) : std::nullopt;
             for (int k = 0; k < 3; ++k) {
                 if (cd.g[k].size() < 2) continue;
+                if (no_root_in(cd.g[k], root_lo, root_hi)) {
+                    ++stats_->root_skips;
+                    continue;
+                }
                 for (const auto& x : RealRoot::real_roots(cd.g[k])) {
                     if (first ? !(x > lo) : !(x >= lo)) continue;  // the open interval I
                     if (last && !(x < top_->I.second.t)) continue;
