@@ -24,6 +24,7 @@
 #include "prs/visibility.hpp"
 
 #include <array>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -88,6 +89,12 @@ class EventMap {
     // L(p, e), split by kind: delta(eta-bar(p)) meets t / eta(delta-bar(p)) meets t.
     const std::vector<LEntry>& L_left(int p, int e) const { return L_[p][e][0]; }
     const std::vector<LEntry>& L_down(int p, int e) const { return L_[p][e][1]; }
+    // Whether build_C and build_L screen their quadratics' roots with balls first (on by
+    // default; the tests compare the maps built both ways). Same map either way.
+    static std::atomic<bool>& ball_screen() {
+        static std::atomic<bool> on{true};
+        return on;
+    }
     // Edges with a visible piece from p.
     const std::vector<int>& visible_edges(int p) const { return vis_edges_[p]; }
     // The point x on edge e (local coordinates at angle a) lies in a piece of e visible from p.
@@ -264,6 +271,65 @@ class EventMap {
         return roots_in_quadrant(p, q);
     }
 
+    // As fast_quad_roots, but a quadratic with certified distinct real roots of certified
+    // signs (64-bit balls) has its roots t >= 0 enclosed first, and a root is made exact only
+    // if maybe(ball) holds. maybe returns false only when the root certainly fails the
+    // caller's exact tests, so the caller sees the same roots, in the same order, minus some
+    // that it would have rejected. Anything else is solved by fast_quad_roots.
+    template <class Maybe>
+    static std::vector<Angle> screened_quad_roots(const Poly& p0, int q, Maybe&& maybe) {
+        const Poly p = trim(p0);
+        if (p.size() != 3 || !ball_screen().load(std::memory_order_relaxed)) return fast_quad_roots(p, q);
+        Rational a = p[0], b = p[1], c = p[2];
+        if (c < 0) {
+            a = -a;
+            b = -b;
+            c = -c;
+        }
+        if (a > 0 && b >= 0) return {};  // no root t >= 0
+        if (b * b - Rational(4) * a * c <= 0) return fast_quad_roots(p, q);  // none, or a double root
+        ArbFilterFT A, B, C;
+        {
+            fmpq_t f;
+            fmpq_init(f);
+            detail::to_fmpq(f, a);
+            arb_set_fmpq(A.v, f, ArbFilterFT::prec);
+            detail::to_fmpq(f, b);
+            arb_set_fmpq(B.v, f, ArbFilterFT::prec);
+            detail::to_fmpq(f, c);
+            arb_set_fmpq(C.v, f, ArbFilterFT::prec);
+            fmpq_clear(f);
+        }
+        ArbFilterFT S = B * B - ArbFilterFT(4) * A * C;
+        if (!arb_is_positive(S.v)) return fast_quad_roots(p, q);
+        arb_sqrt(S.v, S.v, ArbFilterFT::prec);
+        const ArbFilterFT two_c = ArbFilterFT(2) * C;
+        const ArbFilterFT r[2] = {(-B - S) / two_c, (-B + S) / two_c};  // ascending: c > 0
+        for (const ArbFilterFT& x : r)
+            if (!arb_is_positive(x.v) && !arb_is_negative(x.v)) return fast_quad_roots(p, q);
+        std::vector<Angle> out;
+        std::vector<RealRoot> exact;  // RealRoot::real_roots(p): both roots, ascending
+        for (int k = 0; k < 2; ++k) {
+            if (arb_is_negative(r[k].v) || !maybe(r[k])) continue;
+            if (exact.empty()) exact = RealRoot::real_roots(p);
+            out.emplace_back(q, exact[static_cast<size_t>(k)]);
+        }
+        return out;
+    }
+    static ArbFilterFT eval_ball(const Poly& f, const ArbFilterFT& x) {
+        ArbFilterFT y;
+        eval_poly_arb(y.v, f, x.v, ArbFilterFT::prec);
+        return y;
+    }
+    // False only if the corner (cx, cy) is certainly not on the closed segment [e1, e2].
+    static bool maybe_on_segment(const ArbFilterFT& cx, const ArbFilterFT& cy, const ArbFilterFT& e1x,
+                                 const ArbFilterFT& e1y, const ArbFilterFT& e2x, const ArbFilterFT& e2y) {
+        const ArbFilterFT d1 = (cx - e1x) * (e2x - e1x) + (cy - e1y) * (e2y - e1y);
+        if (arb_is_negative(d1.v)) return false;
+        const ArbFilterFT d2 = (cx - e2x) * (e1x - e2x) + (cy - e2y) * (e1y - e2y);
+        return !arb_is_negative(d2.v);
+    }
+
     void build_C() {
         // Per a, the lists C(a, b) in increasing b; inserted into C_ after all are built.
         std::vector<std::vector<std::pair<long, std::vector<CEntry>>>> rows(static_cast<size_t>(n_));
@@ -293,7 +359,16 @@ class EventMap {
                         if (rot_vec(abx, aby, q).first >= 0) continue;
                         const LocalLin LA = local_lin(A, q), LB = local_lin(B, q);
                         const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
-                        for (const Angle& th : fast_quad_roots(corner_on_line(frac(LA.X), frac(LB.Y), E1, E2), q)) {
+                        // Balls first (issue #160): upper_left and the corner on e.
+                        auto maybe = [&](const ArbFilterFT& x) {
+                            const ArbFilterFT ax = eval_ball(LA.X, x), ay = eval_ball(LA.Y, x), bx = eval_ball(LB.X, x),
+                                              by = eval_ball(LB.Y, x);
+                            if (arb_is_nonnegative((ax - bx).v) || arb_is_nonpositive((ay - by).v)) return false;
+                            return maybe_on_segment(ax, by, eval_ball(E1.X, x), eval_ball(E1.Y, x), eval_ball(E2.X, x),
+                                                    eval_ball(E2.Y, x));
+                        };
+                        for (const Angle& th :
+                             screened_quad_roots(corner_on_line(frac(LA.X), frac(LB.Y), E1, E2), q, maybe)) {
                             if (!upper_left(a, b, th)) continue;
                             const LocalValue r{value_at(LA.X, th.t), value_at(LB.Y, th.t)};
                             if (!on_closed_segment(local_at(P_.vertex(e), th), local_at(P_.vertex(P_.next(e)), th), r))
@@ -353,7 +428,15 @@ class EventMap {
                     for (bool left : {true, false}) {
                         const Poly poly = left ? corner_on_line(frac(LT.X), frac(LP.Y), E1, E2)
                                                : corner_on_line(frac(LP.X), frac(LT.Y), E1, E2);
-                        for (const Angle& th : fast_quad_roots(poly, q)) {
+                        // Balls first (issue #160): t lower-left of p, and the corner on e.
+                        auto maybe = [&](const ArbFilterFT& x) {
+                            const ArbFilterFT px = eval_ball(LP.X, x), py = eval_ball(LP.Y, x), tx = eval_ball(LT.X, x),
+                                              ty = eval_ball(LT.Y, x);
+                            if (arb_is_nonnegative((tx - px).v) || arb_is_nonnegative((ty - py).v)) return false;
+                            return maybe_on_segment(left ? tx : px, left ? py : ty, eval_ball(E1.X, x), eval_ball(E1.Y, x),
+                                                    eval_ball(E2.X, x), eval_ball(E2.Y, x));
+                        };
+                        for (const Angle& th : screened_quad_roots(poly, q, maybe)) {
                             const LocalValue Pv = local_at(Pp, th), Tv = local_at(Pt, th);
                             if (!(sgn(Tv.x - Pv.x) < 0 && sgn(Tv.y - Pv.y) < 0)) continue;  // t lower-left of p
                             const LocalValue c = left ? LocalValue{Tv.x, Pv.y} : LocalValue{Pv.x, Tv.y};
