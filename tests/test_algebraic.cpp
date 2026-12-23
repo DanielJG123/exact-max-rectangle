@@ -368,6 +368,30 @@ int main() {
         }
         check(cases == 400, "poly_sign at a rational: cases ran");
     }
+    // local_lin (issue #160) against repeated rotation (X, Y) -> (Y, -X), in every quadrant
+    // (negative ones included), with zero coordinates.
+    {
+        auto naive = [](const prs::Point& p, int quadrant) {
+            Rational X = p.x, Y = p.y;
+            for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
+                Rational nx = Y, ny = -X;
+                X = nx;
+                Y = ny;
+            }
+            return choi::LocalLin{choi::trim({X, Y}), choi::trim({Y, -X})};
+        };
+        int cases = 0;
+        for (int trial = 0; trial < 400; ++trial) {
+            auto coord = [&]() { return g() % 3 == 0 ? Rational(0) : Rational(static_cast<long>(g() % 2001) - 1000, 7); };
+            const prs::Point p{coord(), coord()};
+            for (int q = -5; q <= 5; ++q) {
+                const choi::LocalLin got = choi::local_lin(p, q), want = naive(p, q);
+                check(got.X == want.X && got.Y == want.Y, "local_lin: differs from repeated rotation");
+                ++cases;
+            }
+        }
+        check(cases == 4400, "local_lin: cases ran");
+    }
     // Field arithmetic: (a + b r)(c + d r) evaluated two ways; distributivity; sign of r^2 - r*r.
     for (const auto& p : polys) {
         for (const auto& r : p.roots) {
