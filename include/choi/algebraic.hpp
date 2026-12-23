@@ -1039,6 +1039,10 @@ class FieldValue {
     std::shared_ptr<Field> K_;
     fmpq_poly_t v_;
     arb_t ball_;
+
+   public:
+    // A 64-bit ball containing the value (kept by every operation, issue #102).
+    const arb_struct* ball() const { return ball_; }
 };
 
 // Exception thrown by ArbFilterFT::sgn when a 64-bit ball enclosure contains 0 with nonzero radius.

@@ -38,6 +38,7 @@
 #include "prs/field_ray_shooter.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -52,7 +53,14 @@ class TypeB3 {
     struct Stats {
         long pairs = 0, theta_z = 0, searches = 0, checks = 0, shots = 0, faces = 0, max_faces = 0;
         long root_skips = 0;  // shape derivatives with no root in I, not isolated (#150)
+        long arb_misses = 0;      // vertex shots rejected by the ball walk, without the exact walk
+        long arb_disagreements = 0;  // with cross_check_arb(): a ball rejection the exact walk accepted
     };
+    // Tests: run the exact walk after every ball-walk rejection too, counting disagreements.
+    static std::atomic<bool>& cross_check_arb() {
+        static std::atomic<bool> on{false};
+        return on;
+    }
 
     class Top;
 
@@ -185,7 +193,7 @@ class TypeB3 {
     // Immutable once built: the ray shooter's queries are const and keep their state per call.
     class Top {
        public:
-        Top(const EventMap& M, int u) : FR(M.ray_shooter()) {
+        Top(const EventMap& M, int u) : FR(M.ray_shooter()), walker_arb(M.ray_shooter().mesh()) {
             const auto J = DoubleStaircase::tangent_range(M.polygon(), u);
             if (!J) throw std::invalid_argument("choi: empty tangent interval");
             I = *J;
@@ -199,6 +207,7 @@ class TypeB3 {
         std::vector<std::pair<Angle, int>> top_ends;  // step 4: u's horizontal alignments in I
         std::vector<VecBound> u_bounds;
         prs::FieldRayShooter<FieldValue> FR;
+        prs::MeshWalker<ArbFilterFT> walker_arb;  // speculative ball walks (issue #160)
     };
 
    private:
@@ -565,11 +574,40 @@ class TypeB3 {
             return {FieldValue(p.x), FieldValue(p.y)};
         }
     };
+    // The ray from vertex w towards b (a is w's position) certainly stops before b, by a walk in
+    // 64-bit balls (issue #160). When every side test along it is decided, the walk visits the
+    // same triangles as the exact one and its hit parameter encloses the exact t*, so a ball
+    // t* - 1 < 0 proves the exact shot does not reach b. Any ambiguous sign gives false, and
+    // the exact walk decides. On g2-mild-n32-s0, 62% of vertex shots stopped strictly short.
+    bool arb_misses(int w, const std::pair<FieldValue, FieldValue>& a,
+                    const std::pair<FieldValue, FieldValue>& b) const {
+        const prs::SimplePolygon& Q = top_->FR.ray_shooter().polygon();
+        const int n = Q.size();
+        const int v = Q.reversed() ? n - 1 - w : w;  // as FieldRayShooter::stored_vertex
+        const prs::Point& p = Q.vertex(v);
+        try {
+            const ArbFilterFT dx = ArbFilterFT(b.first.ball()) - ArbFilterFT(a.first.ball());
+            const ArbFilterFT dy = ArbFilterFT(b.second.ball()) - ArbFilterFT(a.second.ball());
+            if (sgn(dx) == 0 && sgn(dy) == 0) return false;
+            const auto h = top_->walker_arb.from_vertex(v, ArbFilterFT(p.x), ArbFilterFT(p.y), dx, dy);
+            const ArbFilterFT diff = h.t_num - h.t_den;
+            return arb_is_negative(diff.v) != 0;
+        } catch (const ArbAmbiguous&) {
+            return false;
+        }
+    }
     bool reaches_from_vertex(int w, const std::pair<FieldValue, FieldValue>& a,
                              const std::pair<FieldValue, FieldValue>& b) const {
+        const bool missed = arb_misses(w, a, b);
+        if (missed) {
+            ++stats_->arb_misses;
+            if (!cross_check_arb().load(std::memory_order_relaxed)) return false;
+        }
         const auto h = top_->FR.shoot_from_vertex(w, b.first - a.first, b.second - a.second);
         count_shot(h.faces_visited);
-        return h.reaches(FieldValue(1));
+        const bool ok = h.reaches(FieldValue(1));
+        if (missed && ok) ++stats_->arb_disagreements;
+        return ok;
     }
     bool reaches_from_edge(int e, const std::pair<FieldValue, FieldValue>& a,
                            const std::pair<FieldValue, FieldValue>& b) const {
