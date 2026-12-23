@@ -100,7 +100,10 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring) {
         }
         check(clear, where + ": an edge of P cuts the rectangle");
     }
-    const auto fast = choi::largest(P, nullptr, 4);
+    choi::LargestStats fast_stats;
+    const auto fast = choi::largest(P, &fast_stats, 4);
+    // Reported per call too (issue #155): the final gate rejects nothing in general position.
+    check(fast_stats.invalid_candidates == 0, name + ": the final containment gate rejected a candidate");
     check(fast.has_value() == overall.has_value(), name + ": largest and largest_rectangle disagree on existence");
     if (fast && overall) {
         bool same = fast->type == overall->type && fast->area == overall->area;

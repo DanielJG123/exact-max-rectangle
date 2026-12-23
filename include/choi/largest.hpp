@@ -418,6 +418,9 @@ inline std::map<std::string, RealRoot> largest_by_type(const prs::SimplePolygon&
 // experiment_largest compares it with the full solver with CHOI_LARGEST_MODE=check.
 struct LargestStats {
     long f_evaluated = 0, f_pruned = 0;
+    // Candidates the final exact containment gate rejected (issue #155). Each one is a
+    // generator bug: it is discarded, and the answer stays correct, but it should be seen.
+    long invalid_candidates = 0;
     // Wall time of each stage: ray shooter, mirror image and event maps; types A to E; type F,
     // split into its candidate generation and its evaluation. With several threads F's
     // generation runs during types A to E (and is included in a_to_e_seconds as well).
@@ -540,6 +543,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     };
     std::vector<View> views(static_cast<size_t>(threads));
     std::vector<std::vector<Found>> found(tasks.size());
+    std::atomic<long> rejected{0};  // by the final containment gate, in this call (issue #155)
     // Type F's DSs are generated meanwhile, as one more item; they need no running best.
     TypeF f(R, has_collinear);
     // Order of execution (not of combination): with several threads, start F's generation
@@ -582,6 +586,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
                 // exactly first (issue #3); smaller ones cannot be the answer.
                 if ((!v.best || !(m.area < *v.best)) && !containment_detail::box_in_polygon(Q, m.th, m.box)) {
                     ++largest_detail::invalid_candidates();
+                    rejected.fetch_add(1, std::memory_order_relaxed);
                     continue;
                 }
                 found[i].push_back({type, m.area, [th = m.th, box = m.box, mirror] { return corners(th, box, mirror); }});
@@ -660,6 +665,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     for (const auto& x : found_f) raise(x);
     if (stats) {
         stats->f_evaluated = f.stats().evaluated, stats->f_pruned = f.stats().pruned;
+        stats->invalid_candidates = rejected.load();
         stats->setup_seconds = setup_s, stats->a_to_e_seconds = tasks_s;
         stats->f_generate_seconds = f.stats().generate_seconds, stats->f_evaluate_seconds = f.stats().evaluate_seconds;
     }
