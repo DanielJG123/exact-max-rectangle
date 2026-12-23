@@ -77,6 +77,44 @@ int main() {
             check(half, "rational root 1/2 found exactly");
         }
     }
+    // t^2 + 1 divided out before factoring (issue #160): random polynomials times (1 + t^2), some
+    // also times rational linear factors, repeated factors, a zero root or a second 1 + t^2,
+    // against real_roots_reference, for real_roots and nonneg_real_roots.
+    {
+        auto mul = [](const std::vector<Rational>& a, const std::vector<Rational>& b) {
+            std::vector<Rational> out(a.size() + b.size() - 1, Rational(0));
+            for (size_t i = 0; i < a.size(); ++i)
+                for (size_t j = 0; j < b.size(); ++j) out[i + j] += a[i] * b[j];
+            return out;
+        };
+        const std::vector<Rational> circle{Rational(1), Rational(0), Rational(1)};
+        int cases = 0;
+        for (int trial = 0; trial < 600; ++trial) {
+            std::vector<Rational> r(static_cast<size_t>(1 + g() % 6));
+            for (auto& x : r) {
+                x = Rational(static_cast<long>(g() % 2001) - 1000, static_cast<long>(1 + g() % 50));
+                x.canonicalize();
+            }
+            if (r.back() == 0) r.back() = 1;
+            std::vector<Rational> c = mul(r, circle);
+            if (trial % 3 == 0) {
+                Rational root(static_cast<long>(g() % 41) - 20, static_cast<long>(1 + g() % 7));
+                root.canonicalize();
+                c = mul(c, {-root, Rational(1)});
+            }
+            if (trial % 5 == 0) c = mul(c, r);                 // a repeated factor
+            if (trial % 7 == 0) c = mul(c, {Rational(0), Rational(1)});  // a zero root
+            if (trial % 11 == 0) c = mul(c, circle);           // (1 + t^2)^2
+            const auto ref = RealRoot::real_roots_reference(c);
+            check(RealRoot::real_roots(c) == ref, "real_roots with a 1 + t^2 factor differs from the reference");
+            std::vector<RealRoot> ref_nonneg;
+            for (const auto& x : ref)
+                if (!(x < RealRoot(Rational(0)))) ref_nonneg.push_back(x);
+            check(RealRoot::nonneg_real_roots(c) == ref_nonneg, "nonneg_real_roots with a 1 + t^2 factor differs from the reference");
+            ++cases;
+        }
+        check(cases == 600, "1 + t^2 stripping: cases ran");
+    }
     // Issue #102 differential tests for real_roots / nonneg_real_roots against real_roots_reference:
     // repeated factors, zero roots with multiplicity, negative-only / zero-only / no-real roots,
     // products of irreducible cubics and quartics, reducible quadratics with square discriminants,
