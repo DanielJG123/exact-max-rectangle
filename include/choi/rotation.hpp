@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <ostream>
 #include <utility>
 #include <vector>
@@ -227,6 +228,51 @@ inline int sign_before(Poly p, const RealRoot& t) {
         p = derivative(p);
     }
     return 0;
+}
+
+// True if p has no real root in the closed interval [a, b] ([a, +infinity) when b is empty),
+// proved by Descartes' rule of signs (issue #150); false when the rule cannot tell. The
+// interval is mapped onto s in [0, +infinity): t = (a + b s) / (1 + s), with
+// H(s) = (1 + s)^d p(t), or t = a + s with H(s) = p(a + s). H(0) = p(a), and for finite b the
+// coefficient of s^d is p(b). If both ends are nonzero and the coefficients of H have no sign
+// change, H has no root in [0, +infinity), so p has none in the interval.
+inline bool no_root_in(const Poly& p, const Rational& a, const std::optional<Rational>& b) {
+    size_t len = p.size();
+    while (len > 0 && p[len - 1] == 0) --len;
+    if (len == 0) return false;
+    if (len == 1) return true;
+    const size_t d = len - 1;
+    std::vector<Rational> H(len, Rational(0)), Qpow(len, Rational(0)), next(len, Rational(0));
+    H[0] = p[d];
+    Qpow[0] = 1;
+    const Rational slope = b ? *b : Rational(1);
+    for (size_t i = d, k = 0; i-- > 0;) {
+        ++k;  // H has degree at most k - 1 here
+        // H = H * P, with P = a + b s (finite b) or a + s.
+        for (size_t j = 0; j <= k; ++j) {
+            next[j] = 0;
+            if (j < k) next[j] += H[j] * a;
+            if (j > 0) next[j] += H[j - 1] * slope;
+        }
+        std::swap(H, next);
+        if (b) {  // Qpow = Qpow * (1 + s), then H += p_i Qpow
+            for (size_t j = k; j > 0; --j) Qpow[j] += Qpow[j - 1];
+            if (p[i] != 0)
+                for (size_t j = 0; j <= k; ++j) H[j] += p[i] * Qpow[j];
+        } else {
+            H[0] += p[i];
+        }
+    }
+    if (H[0] == 0) return false;             // p(a) = 0
+    if (b && H[d] == 0) return false;        // p(b) = 0
+    int last = 0;
+    for (size_t j = 0; j <= d; ++j) {
+        const int s = sgn(H[j]);
+        if (s == 0) continue;
+        if (last != 0 && s != last) return false;
+        last = s;
+    }
+    return true;
 }
 
 // Local coordinates of a fixed point in quadrant q: X = x0 + x1 t, Y = y0 + y1 t.
