@@ -271,7 +271,17 @@ class TypeF {
    public:
     explicit TypeF(const prs::RayShooter& R, bool has_collinear = false)
         : R_(R), FR_(R), FR_rat_(R), walker_arb_(R.mesh()), P_(R.polygon()), n_(P_.size()),
-          convex_(P_.strictly_convex()), has_collinear_(has_collinear), thales_(P_) {}
+          convex_(P_.strictly_convex()), has_collinear_(has_collinear), thales_(P_) {
+        // Every vertex in every quadrant's local coordinates, built once (issue #160): V and Vq
+        // were rebuilt, with their Rational copies, at every use in generate() and evaluate().
+        V_.resize(static_cast<size_t>(n_));
+        Vq_.resize(static_cast<size_t>(n_));
+        for (int i = 0; i < n_; ++i)
+            for (int q = 0; q < 4; ++q) {
+                V_[static_cast<size_t>(i)][static_cast<size_t>(q)] = local_lin(P_.vertex(i), q);
+                Vq_[static_cast<size_t>(i)][static_cast<size_t>(q)] = fdetail::local_lin_q(P_.vertex(i), q);
+            }
+    }
     // Tests: also run feasible_by_scan at every feasibility check and verify every ArbFilterFT
     // rejection against the exact FieldValue path, counting disagreements.
     void set_cross_check(bool on) { cross_check_ = on; }
@@ -337,8 +347,10 @@ class TypeF {
         Frac s;  // parameter of c along e1 (0 at e1's start, 1 at its end)
         fdetail::QFrac qL, qB, qR, qT, qs;  // native FLINT fmpq_poly_t forms (no re-conversion)
     };
-    LocalLin V(int i, int q) const { return local_lin(P_.vertex(i), q); }
-    fdetail::QLocalLin Vq(int i, int q) const { return fdetail::local_lin_q(P_.vertex(i), q); }
+    const LocalLin& V(int i, int q) const { return V_[static_cast<size_t>(i)][static_cast<size_t>(((q % 4) + 4) % 4)]; }
+    const fdetail::QLocalLin& Vq(int i, int q) const {
+        return Vq_[static_cast<size_t>(i)][static_cast<size_t>(((q % 4) + 4) % 4)];
+    }
     // Gamma_theta(Z)'s sides as rational functions of t: deterministic, so memoized. One
     // evaluation asks for the same (Z, q) many times (area, its BC polynomials, feasibility
     // and the shape test at every candidate angle). The cache scales with n and clears when full.
@@ -353,8 +365,8 @@ class TypeF {
     }
     Rect compute_rect(const FDS& Z, int q) const {
         using namespace fdetail;
-        const QLocalLin A = Vq(Z.e1, q), Bv = Vq(P_.next(Z.e1), q);
-        const QLocalLin E2a = Vq(Z.e2, q), E2b = Vq(P_.next(Z.e2), q), Ela = Vq(Z.el, q), Elb = Vq(P_.next(Z.el), q);
+        const QLocalLin &A = Vq(Z.e1, q), &Bv = Vq(P_.next(Z.e1), q);
+        const QLocalLin &E2a = Vq(Z.e2, q), &E2b = Vq(P_.next(Z.e2), q), &Ela = Vq(Z.el, q), &Elb = Vq(P_.next(Z.el), q);
         // c(s) = A + s (Bv - A): X = aX + s dX, Y = aY + s dY.
         const QFrac aX = qlin(A.X), aY = qlin(A.Y), dX = qlin(Bv.X - A.X), dY = qlin(Bv.Y - A.Y);
         // Width W(s) = x_e2(c_y) - c_x and height H(s) = c_y - y_el(c_x) are linear in s:
@@ -376,13 +388,13 @@ class TypeF {
             // bottom-left on the line of el below c.
             QFrac qL, qB, qR, qT;
             if (Z.pinned_left()) {
-                const QLocalLin W = Vq(Z.shape == FDS::ElA ? Z.el : P_.next(Z.el), q);
+                const QLocalLin& W = Vq(Z.shape == FDS::ElA ? Z.el : P_.next(Z.el), q);
                 qL = qlin(W.X);
                 qB = qlin(W.Y);
                 qT = qreduce(qy_at(A, Bv, qL));
                 qR = qreduce(qx_at(E2a, E2b, qT));
             } else {
-                const QLocalLin W = Vq(Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2), q);
+                const QLocalLin& W = Vq(Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2), q);
                 qR = qlin(W.X);
                 qT = qlin(W.Y);
                 qL = qreduce(qx_at(A, Bv, qT));
@@ -407,7 +419,7 @@ class TypeF {
             }
         } else {
             // The bottom-right corner (x_e2(c_y), y_el(c_x)) on the line of er: linear in s.
-            const QLocalLin Ea = Vq(Z.er, q), Eb = Vq(P_.next(Z.er), q);
+            const QLocalLin &Ea = Vq(Z.er, q), &Eb = Vq(P_.next(Z.er), q);
             auto G = [&](const QFrac& s0) {
                 const auto [cx, cy] = at_s(s0);
                 return qcorner_gap(qx_at(E2a, E2b, cy), qy_at(Ela, Elb, cx), Ea, Eb);
@@ -562,7 +574,7 @@ class TypeF {
                     arb_rejected = true;
                 } else {
                     auto loc_arb = [&](int i) {
-                        const LocalLin l = V(i, q);
+                        const LocalLin& l = V(i, q);
                         ArbFilterFT lx, ly;
                         eval_poly_arb(lx.v, l.X, tx.v);
                         eval_poly_arb(ly.v, l.Y, tx.v);
@@ -625,7 +637,7 @@ class TypeF {
             const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
             if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
             auto loc = [&](int i) {
-                const LocalLin l = V(i, q);
+                const LocalLin& l = V(i, q);
                 return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
             };
             auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
@@ -678,7 +690,7 @@ class TypeF {
         const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
         if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
         auto loc = [&](int i) {
-            const LocalLin l = V(i, q);
+            const LocalLin& l = V(i, q);
             return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
         };
         auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
@@ -739,7 +751,7 @@ class TypeF {
         // The corner (X, Y), on the line of edge e, is at its end w exactly when
         // (corner - w) . (direction of e) = 0. Computed natively in fmpq_poly_t.
         auto at_end = [&](const QFrac& X, const QFrac& Y, int e, int w) {
-            const QLocalLin l = Vq(w, q), a = Vq(e, q), b = Vq(P_.next(e), q);
+            const QLocalLin &l = Vq(w, q), &a = Vq(e, q), &b = Vq(P_.next(e), q);
             const QFrac d = qadd(qmul(qsub(X, qlin(l.X)), qlin(b.X - a.X)),
                                  qmul(qsub(Y, qlin(l.Y)), qlin(b.Y - a.Y)));
             out.push_back(qreduce(d).N.to_poly());
@@ -1591,7 +1603,7 @@ class TypeF {
                         auto down_reaches = [&](int e1) {
                             if (e1 < 0) return false;
                             const int q = a.quadrant();
-                            const LocalLin E1 = V(e1, q), E2 = V(P_.next(e1), q), U = V(u, q), Vp = V(p, q);
+                            const LocalLin &E1 = V(e1, q), &E2 = V(P_.next(e1), q), &U = V(u, q), &Vp = V(p, q);
                             if (sign_at(trim(E2.Y - E1.Y), a.t) == 0) return false;
                             const FieldValue Uy = value_at(U.Y, a.t), Py = value_at(Vp.Y, a.t);
                             if (sgn(Uy - Py) <= 0) return false;
@@ -1966,6 +1978,8 @@ class TypeF {
     bool convex_;
     bool has_collinear_ = false;
     ThalesScreen thales_;
+    std::vector<std::array<LocalLin, 4>> V_;
+    std::vector<std::array<fdetail::QLocalLin, 4>> Vq_;
     mutable Stats stats_;
     bool cross_check_ = false;
     bool reference_generation_ = false;
