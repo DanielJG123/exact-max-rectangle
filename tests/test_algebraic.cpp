@@ -199,6 +199,30 @@ int main() {
             check_quad("quad dyadic random " + std::to_string(k), c);
         }
     }
+    // local_lin (issue #160) against repeated rotation (X, Y) -> (Y, -X), in every quadrant
+    // (negative ones included), with zero coordinates.
+    {
+        auto naive = [](const prs::Point& p, int quadrant) {
+            Rational X = p.x, Y = p.y;
+            for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
+                Rational nx = Y, ny = -X;
+                X = nx;
+                Y = ny;
+            }
+            return choi::LocalLin{choi::trim({X, Y}), choi::trim({Y, -X})};
+        };
+        int cases = 0;
+        for (int trial = 0; trial < 400; ++trial) {
+            auto coord = [&]() { return g() % 3 == 0 ? Rational(0) : Rational(static_cast<long>(g() % 2001) - 1000, 7); };
+            const prs::Point p{coord(), coord()};
+            for (int q = -5; q <= 5; ++q) {
+                const choi::LocalLin got = choi::local_lin(p, q), want = naive(p, q);
+                check(got.X == want.X && got.Y == want.Y, "local_lin: differs from repeated rotation");
+                ++cases;
+            }
+        }
+        check(cases == 4400, "local_lin: cases ran");
+    }
     // Issue #165: sign_before from the derivatives at x equals the earlier sampling of p at a
     // rational between x and the nearest real root of p below it, on products with repeated
     // roots at x (rational and irrational), at 0 and nowhere near x.
@@ -322,30 +346,6 @@ int main() {
                 }
             }
         }
-    }
-    // local_lin (issue #160) against repeated rotation (X, Y) -> (Y, -X), in every quadrant
-    // (negative ones included), with zero coordinates.
-    {
-        auto naive = [](const prs::Point& p, int quadrant) {
-            Rational X = p.x, Y = p.y;
-            for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
-                Rational nx = Y, ny = -X;
-                X = nx;
-                Y = ny;
-            }
-            return choi::LocalLin{choi::trim({X, Y}), choi::trim({Y, -X})};
-        };
-        int cases = 0;
-        for (int trial = 0; trial < 400; ++trial) {
-            auto coord = [&]() { return g() % 3 == 0 ? Rational(0) : Rational(static_cast<long>(g() % 2001) - 1000, 7); };
-            const prs::Point p{coord(), coord()};
-            for (int q = -5; q <= 5; ++q) {
-                const choi::LocalLin got = choi::local_lin(p, q), want = naive(p, q);
-                check(got.X == want.X && got.Y == want.Y, "local_lin: differs from repeated rotation");
-                ++cases;
-            }
-        }
-        check(cases == 4400, "local_lin: cases ran");
     }
     // poly_sign at rational points (issue #160): its double-precision screen must agree with
     // exact rational evaluation, also at exact roots, within 10^-40 of a root, and with
