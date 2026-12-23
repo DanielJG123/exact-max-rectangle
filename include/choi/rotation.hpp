@@ -89,10 +89,13 @@ namespace poly_detail {
 // p = P / d with integer P and d the lcm of p's denominators.
 inline void integer_form(const Poly& p, std::vector<mpz_class>& P, mpz_class& d) {
     d = 1;
+    bool integral = true;  // every denominator exactly 1 (a non-canonical -1 has lcm 1 too)
     for (const auto& c : p)
-        if (mpz_cmp_ui(c.get_den_mpz_t(), 1) != 0) mpz_lcm(d.get_mpz_t(), d.get_mpz_t(), c.get_den_mpz_t());
+        if (mpz_cmp_ui(c.get_den_mpz_t(), 1) != 0) {
+            integral = false;
+            mpz_lcm(d.get_mpz_t(), d.get_mpz_t(), c.get_den_mpz_t());
+        }
     P.resize(p.size());
-    const bool integral = mpz_cmp_ui(d.get_mpz_t(), 1) == 0;
     for (size_t i = 0; i < p.size(); ++i) {
         if (integral) {
             P[i] = p[i].get_num();
