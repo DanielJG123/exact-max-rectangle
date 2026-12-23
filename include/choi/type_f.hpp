@@ -1279,14 +1279,19 @@ class TypeF {
             Pieces down;
             std::vector<std::pair<Angle, int>> cand;  // (orientation, p)
         };
-        auto down_from = [&](int u, const Pieces& foot) {
+        // The alignment roots of each (foot edge, chart), solved once (issue #50): a foot edge
+        // spans many consecutive gaps, and its polynomials do not depend on the gap. Each
+        // entry: the roots (t >= 0) with their p (-1: e vertical, an event only), in the order
+        // the per-gap loop produced them. Keyed by the chart modulo 2 and shared by u's
+        // leftward and rightward passes (issue #149): half a turn on negates every local
+        // coordinate, which leaves the alignment polynomial X.N - V(p).X * X.D unchanged (x_at
+        // keeps X.N and negates X.D) and only negates the vertical one, so charts q and q + 2
+        // have the same roots, and the rightward pass at q meets the leftward pass's foot
+        // edges of q + 2.
+        using RootCache = std::map<std::pair<int, int>, std::vector<std::pair<RealRoot, int>>>;
+        auto down_from = [&](int u, const Pieces& foot, RootCache& roots_of) {
             DownList D;
             std::vector<Angle> at = foot.at;
-            // The alignment roots of each (foot edge, chart), solved once (issue #50): a foot
-            // edge spans many consecutive gaps, and its polynomials do not depend on the gap.
-            // Each entry: the roots (t >= 0) with their p (-1: e vertical, an event only), in
-            // the order the per-gap loop produced them.
-            std::map<std::pair<int, int>, std::vector<std::pair<RealRoot, int>>> roots_of;
             auto solve = [&](int e, int qq) {
                 std::vector<std::pair<RealRoot, int>> out;
                 // The foot: on the horizontal line through u and the line of e.
@@ -1333,8 +1338,8 @@ class TypeF {
                         fresh = solve(e, qq);
                         rs = &fresh;
                     } else {
-                        auto it = roots_of.find({e, qq});
-                        if (it == roots_of.end()) it = roots_of.emplace(std::make_pair(e, qq), solve(e, qq)).first;
+                        auto it = roots_of.find({e, qq & 1});
+                        if (it == roots_of.end()) it = roots_of.emplace(std::make_pair(e, qq & 1), solve(e, qq)).first;
                         rs = &it->second;
                     }
                     for (const auto& [rt, p] : *rs) {
@@ -1381,11 +1386,12 @@ class TypeF {
         std::vector<DownList> down_left(static_cast<size_t>(n_)), down_right(static_cast<size_t>(n_));
         {
             std::vector<Worker> workers(static_cast<size_t>(t));
-            parallel_for(static_cast<size_t>(2 * n_), t, [&](size_t idx, int w) {
+            parallel_for(static_cast<size_t>(n_), t, [&](size_t ui, int w) {
                 const WorkerScope scope(&workers[static_cast<size_t>(w)]);
-                const int u = static_cast<int>(idx / 2);
-                if ((idx & 1) == 0) down_left[static_cast<size_t>(u)] = down_from(u, left[static_cast<size_t>(u)]);
-                else down_right[static_cast<size_t>(u)] = down_from(u, right[static_cast<size_t>(u)]);
+                const int u = static_cast<int>(ui);
+                RootCache roots_of;  // both passes of u (unused by the reference generator)
+                down_left[ui] = down_from(u, left[ui], roots_of);
+                down_right[ui] = down_from(u, right[ui], roots_of);
             });
             for (const auto& w : workers) merge_stats(stats_, w.stats);
         }
