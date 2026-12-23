@@ -95,13 +95,7 @@ struct QPoly {
     }
     static QPoly from_poly(const Poly& v) {
         QPoly r;
-        fmpq_t f;
-        fmpq_init(f);
-        for (size_t i = 0; i < v.size(); ++i) {
-            choi::detail::to_fmpq(f, v[i]);
-            fmpq_poly_set_coeff_fmpq(r.p, static_cast<slong>(i), f);
-        }
-        fmpq_clear(f);
+        choi::detail::load_fmpq_poly(r.p, v);
         return r;
     }
     Poly to_poly() const {

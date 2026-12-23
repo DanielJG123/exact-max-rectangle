@@ -242,6 +242,61 @@ int main() {
         check(choi::sign_before(choi::Poly{Rational(-5)}, sqrt2) == -1, "sign_before of a constant");
         check(cases == 120, "sign_before cases ran");
     }
+    // One-pass loading into FLINT (issue #160): load_fmpq_poly equals coefficient-by-coefficient
+    // fmpq_poly_set_coeff_fmpq, and load_scaled_fmpz_poly is a positive multiple of its
+    // numerator, on integer, rational, non-reduced and negative-denominator inputs, with zero
+    // and trailing-zero coefficients, into reused (nonzero) outputs.
+    {
+        fmpq_poly_t got, want;
+        fmpq_poly_init(got);
+        fmpq_poly_init(want);
+        fmpz_poly_t z, zn;
+        fmpz_poly_init(z);
+        fmpz_poly_init(zn);
+        fmpq_t f;
+        fmpq_init(f);
+        int cases = 0;
+        for (int trial = 0; trial < 2000; ++trial) {
+            std::vector<Rational> c(static_cast<size_t>(g() % 8));
+            for (auto& x : c) {
+                const long num = static_cast<long>(g() % 2001) - 1000;
+                long den = trial % 4 == 0 ? 1 : static_cast<long>(1 + g() % (trial % 4 == 1 ? 12 : 100003));
+                if (trial % 7 == 3) den = -den;
+                mpz_set_si(x.get_num_mpz_t(), num);
+                mpz_set_si(x.get_den_mpz_t(), den);  // deliberately not canonicalised
+                if (g() % 4 == 0) x = 0;
+            }
+            fmpq_poly_zero(want);
+            for (size_t i = 0; i < c.size(); ++i) {
+                choi::detail::to_fmpq(f, c[i]);
+                fmpq_poly_set_coeff_fmpq(want, static_cast<slong>(i), f);
+            }
+            choi::detail::load_fmpq_poly(got, c);
+            check(fmpq_poly_equal(got, want) != 0, "load_fmpq_poly: differs from set_coeff loading");
+            fmpq_poly_get_numerator(zn, want);
+            choi::detail::load_scaled_fmpz_poly(z, c);
+            check(fmpz_poly_degree(z) == fmpz_poly_degree(zn), "load_scaled_fmpz_poly: degree");
+            if (!fmpz_poly_is_zero(zn)) {
+                // z = k * zn for an integer k > 0.
+                fmpz_t k, r;
+                fmpz_init(k);
+                fmpz_init(r);
+                fmpz_fdiv_qr(k, r, fmpz_poly_lead(z), fmpz_poly_lead(zn));
+                check(fmpz_is_zero(r) && fmpz_sgn(k) > 0, "load_scaled_fmpz_poly: positive integer multiple");
+                fmpz_poly_scalar_mul_fmpz(zn, zn, k);
+                check(fmpz_poly_equal(z, zn) != 0, "load_scaled_fmpz_poly: multiple of the numerator");
+                fmpz_clear(k);
+                fmpz_clear(r);
+            }
+            ++cases;
+        }
+        fmpq_clear(f);
+        fmpz_poly_clear(z);
+        fmpz_poly_clear(zn);
+        fmpq_poly_clear(got);
+        fmpq_poly_clear(want);
+        check(cases == 2000, "one-pass loading: cases ran");
+    }
     // Issue #102 exact-versus-ball sign, compare_filtered, and poly_sign differential tests:
     // build random expression trees in Q(r) with +, -, *, /, including exact cancellations to 0
     // where ball_ straddles 0 and must fall back to exact evaluation.
