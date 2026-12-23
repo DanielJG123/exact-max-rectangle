@@ -168,8 +168,10 @@ if(CHOI_BUILD_TESTS)
         add_test(NAME test_realistic_corpus COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_realistic_corpus.py")
         add_test(NAME test_convex_reference COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_convex_reference.py")
         add_test(NAME test_pr_performance_tools COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pr_performance_tools.py")
+        add_test(NAME test_notched_family COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_notched_family.py")
         set_tests_properties(test_general_corpus test_gallery test_profile_runner test_profile_archive check_profile_archive
                              test_perf_hotspots test_realistic_corpus test_convex_reference test_pr_performance_tools
+                             test_notched_family
                              PROPERTIES LABELS quick)
     endif()
     add_executable(check_b1_pinwheel_ends EXCLUDE_FROM_ALL tests/check_b1_pinwheel_ends.cpp)

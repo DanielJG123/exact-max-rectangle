@@ -102,6 +102,7 @@ on:
           - general-all
           - scaling-smoke
           - scaling-full
+          - scaling-notched
           - realistic
           - realistic-new-only
           - dissertation-preassembled
@@ -370,6 +371,12 @@ jobs:
               for fam in star spiky mild; do
                 python3 tooling/tools/benchmark.py rings --family "$fam" --sizes 8 12 16 24 32 --seeds 3 >> workload-input/scaling_rings.txt
               done
+              INPUT_FILE="workload-input/scaling_rings.txt"
+              ;;
+            scaling-notched)
+              # k reflex vertices at a fixed n (issue #156): n 16 24 32, k 0 1 2 4 8 (2k < n - 2),
+              # notch depths 1% and 10% of the diameter, 3 seeds: 84 polygons.
+              python3 tooling/tools/benchmark.py rings --family notched --sizes 16 24 32 --notches 0 1 2 4 8 --depths d01 d10 --seeds 3 > workload-input/scaling_rings.txt
               INPUT_FILE="workload-input/scaling_rings.txt"
               ;;
             realistic)

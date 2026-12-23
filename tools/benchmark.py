@@ -17,6 +17,8 @@ Families:
   star   radii in [0.2, 1]      (moderately reflex)
   spiky  radii in [0.05, 1]     (deep notches, many reflex vertices)
   mild   radii in [0.6, 1]      (close to convex)
+  notched  a convex polygon with k notches at a fixed n (issue #156): --notches k... --depths
+         d01 (1% of the diameter) d10 (10%); IDs notched-n<n>-k<k>-<depth>-s<seed>
 Corpus polygons with collinear vertex triples are skipped (outside this library's scope).
 
 The results CSV is choi_benchmark's: one row per polygon and part (a type, "setup",
@@ -35,6 +37,9 @@ import subprocess
 import sys
 
 FAMILIES = {"star": 0.2, "spiky": 0.05, "mild": 0.6}
+# The notched family (issue #156): k reflex vertices at a fixed n, notch depth as a fraction of
+# the diameter (case IDs notched-n<n>-k<k>-d<depth in hundredths>-s<seed>).
+NOTCH_DEPTHS = {"d01": 0.01, "d10": 0.10}
 
 
 def star_ring(n, rmin, rng):
@@ -46,6 +51,87 @@ def star_ring(n, rmin, rng):
             for a, r in ((a, rng.uniform(rmin, 1.0)) for a in angles)]
 
 
+def _cross(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _segments_cross(p1, p2, q1, q2):
+    """Closed segments p1p2 and q1q2 meet (exact on Fractions)."""
+    d1, d2 = _cross(q1, q2, p1), _cross(q1, q2, p2)
+    d3, d4 = _cross(p1, p2, q1), _cross(p1, p2, q2)
+    if ((d1 > 0) != (d2 > 0)) and d1 != 0 and d2 != 0 and ((d3 > 0) != (d4 > 0)) and d3 != 0 and d4 != 0:
+        return True
+
+    def on(a, b, c):  # c on the closed segment ab, given collinear
+        return min(a[0], b[0]) <= c[0] <= max(a[0], b[0]) and min(a[1], b[1]) <= c[1] <= max(a[1], b[1])
+
+    return ((d1 == 0 and on(q1, q2, p1)) or (d2 == 0 and on(q1, q2, p2)) or
+            (d3 == 0 and on(p1, p2, q1)) or (d4 == 0 and on(p1, p2, q2)))
+
+
+def ring_problems(ring, k):
+    """Why `ring` is not a valid notched polygon with k reflex vertices: [] when it is simple
+    and counterclockwise, has exactly k reflex vertices and no three consecutive collinear
+    vertices. Exact, on the decimal coordinates as written."""
+    from fractions import Fraction
+    pts = [(Fraction(repr(x)), Fraction(repr(y))) for x, y in ring]
+    n = len(pts)
+    problems = []
+    area2 = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
+    if area2 <= 0:
+        problems.append("not counterclockwise")
+    turns = [_cross(pts[i - 1], pts[i], pts[(i + 1) % n]) for i in range(n)]
+    if any(t == 0 for t in turns):
+        problems.append("three consecutive collinear vertices")
+    reflex = sum(1 for t in turns if t < 0)
+    if reflex != k:
+        problems.append(f"{reflex} reflex vertices, not {k}")
+    for i in range(n):
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue  # adjacent through the closing edge
+            if _segments_cross(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]):
+                problems.append(f"edges {i} and {j} meet")
+                return problems
+    return problems
+
+
+def notched_ring(n, k, depth, rng):
+    """A convex polygon with n - 2k vertices on the unit circle (one per sector, as star_ring
+    with radius 1), with a notch cut at k distinct vertices V: V is replaced by a point on each
+    incident edge, depth * diameter from V (at most 0.4 of the edge), and between them a point
+    R moved inwards from their midpoint by the same distance. R is reflex; the others stay
+    convex. Retries until ring_problems finds none."""
+    m = n - 2 * k
+    if k < 0 or m < 3:
+        raise ValueError(f"notched: need n - 2k >= 3, got n={n}, k={k}")
+    diameter = 2.0
+    for _attempt in range(1000):
+        angles = [(i + rng.uniform(0.1, 0.9)) * 2 * math.pi / m for i in range(m)]
+        base = [(math.cos(a), math.sin(a)) for a in angles]
+        notched = set(rng.sample(range(m), k))
+        ring = []
+        for i, v in enumerate(base):
+            if i not in notched:
+                ring.append(v)
+                continue
+            prev, nxt = base[i - 1], base[(i + 1) % m]
+            pts = []
+            for w in (prev, nxt):
+                edge = math.dist(v, w)
+                f = min(depth * diameter, 0.4 * edge) / edge
+                pts.append((v[0] + f * (w[0] - v[0]), v[1] + f * (w[1] - v[1])))
+            mid = ((pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2)
+            r = math.hypot(*mid)
+            inward = min(depth * diameter, 0.5 * r)
+            R = (mid[0] * (1 - inward / r), mid[1] * (1 - inward / r))
+            ring.extend([pts[0], R, pts[1]])
+        ring = [(round(x, 9), round(y, 9)) for x, y in ring]
+        if not ring_problems(ring, k):
+            return ring
+    raise RuntimeError(f"notched: no valid ring for n={n}, k={k}, depth={depth}")
+
+
 def cmd_rings(args):
     if args.corpus:
         for case in json.load(open(args.corpus))["cases"]:
@@ -53,6 +139,18 @@ def cmd_rings(args):
                 continue
             print(f"POLYGON {case['id']}")
             print("RING " + " ".join(f"{x!r} {y!r}" for x, y in case["vertices"]))
+        return 0
+    if args.family == "notched":
+        for n in args.sizes:
+            for k in args.notches:
+                if n - 2 * k < 3:
+                    continue
+                for dname in args.depths:
+                    for seed in range(args.seeds):
+                        name = f"notched-n{n}-k{k}-{dname}-s{seed}"
+                        ring = notched_ring(n, k, NOTCH_DEPTHS[dname], random.Random(name))
+                        print(f"POLYGON {name}")
+                        print("RING " + " ".join(f"{x!r} {y!r}" for x, y in ring))
         return 0
     rmin = FAMILIES[args.family]
     for n in args.sizes:
@@ -132,8 +230,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("rings")
-    r.add_argument("--family", choices=sorted(FAMILIES), default="star")
+    r.add_argument("--family", choices=sorted(FAMILIES) + ["notched"], default="star")
     r.add_argument("--sizes", type=int, nargs="+", default=[8, 16, 32])
+    r.add_argument("--notches", type=int, nargs="+", default=[0, 1, 2, 4, 8],
+                   help="notched: numbers of reflex vertices k (cases with n - 2k < 3 skipped)")
+    r.add_argument("--depths", nargs="+", choices=sorted(NOTCH_DEPTHS), default=sorted(NOTCH_DEPTHS),
+                   help="notched: notch depths, in hundredths of the diameter")
     r.add_argument("--seeds", type=int, default=3)
     r.add_argument("--corpus")
     x = sub.add_parser("run")
