@@ -519,8 +519,20 @@ class FamilyEngine {
                 const Angle chart_start(q, Rational(0));
                 if (at < chart_start && chart_start < end_) active.cuts.push_back(chart_start);
                 auto conds = active.family.conditions(q);
+                // Only roots in the closed range [at, end_] are used: this chart's part of it
+                // is [at.t or 0, end_.t or +infinity). A condition that provably has no root in
+                // a closed rational interval around that part skips root isolation (as for
+                // Type B3, issue #150). Its polynomial is still kept for the sweep.
+                Rational root_lo(0);
+                if (q == at.q) root_lo = at.t.is_rational() ? at.t.rational_value() : rational_below(at.t);
+                if (root_lo < 0) root_lo = 0;
+                const std::optional<Rational> root_hi =
+                    q == end_.q ? std::optional<Rational>(end_.t.is_rational() ? end_.t.rational_value()
+                                                                              : rational_above(end_.t))
+                                : std::nullopt;
                 for (Poly& cond : conds) {
                     cond = trim(std::move(cond));
+                    if (cond.size() >= 2 && no_root_in(cond, root_lo, root_hi)) continue;
                     for (const auto& root : isolate_condition_angles(cond, q, engine_.stats_)) {
                         if (at < root && root < end_) active.cuts.push_back(root);
                         else if (boundary && root == at) root_at_start = true;
