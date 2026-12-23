@@ -52,15 +52,6 @@ namespace choi {
 using Rational = mpq_class;
 
 namespace detail {
-inline void to_fmpq(fmpq_t out, const Rational& q) {
-    fmpq_set_mpq(out, q.get_mpq_t());
-    fmpq_canonicalise(out);
-}
-inline Rational from_fmpq(const fmpq_t q) {
-    Rational r;
-    fmpq_get_mpq(r.get_mpq_t(), q);
-    return r;
-}
 // Sign of b^2 - 4 a c for rationals a = an/ad, b = bn/bd, c = cn/cd, by integer products only
 // (issue #148): b^2 - 4ac = (bn^2 ad cd - 4 an cn bd^2) / (bd^2 ad cd), and bd^2 > 0. The
 // rational expression reduced each of its products and the difference by gcds.
@@ -76,6 +67,15 @@ inline int quadratic_disc_sign(const Rational& a, const Rational& b, const Ratio
     const int s = mpz_cmp(lhs.get_mpz_t(), rhs.get_mpz_t());
     const int sign = s > 0 ? 1 : s < 0 ? -1 : 0;
     return sign * mpz_sgn(a.get_den_mpz_t()) * mpz_sgn(c.get_den_mpz_t());
+}
+inline void to_fmpq(fmpq_t out, const Rational& q) {
+    fmpq_set_mpq(out, q.get_mpq_t());
+    fmpq_canonicalise(out);
+}
+inline Rational from_fmpq(const fmpq_t q) {
+    Rational r;
+    fmpq_get_mpq(r.get_mpq_t(), q);
+    return r;
 }
 }  // namespace detail
 
