@@ -792,11 +792,19 @@ class FamilyEngine {
                     }
                     return false;
                 };
-                for (const Angle& ax : roots_in_quadrant(g, qq)) {
-                    const RealRoot& x = ax.t;
-                    if (!(x > lo) || (last && !(x < b.t))) continue;
-                    if (is_local_max(x)) push(x, false, 0);
-                }
+                // Only roots in (lo, b.t) are used: skip isolation if Descartes' rule proves
+                // there is none in a closed rational interval around it (issue #150).
+                Rational root_lo = lo.is_rational() ? lo.rational_value() : rational_below(lo);
+                if (root_lo < 0) root_lo = 0;
+                const std::optional<Rational> root_hi =
+                    last ? std::optional<Rational>(b.t.is_rational() ? b.t.rational_value() : rational_above(b.t))
+                         : std::nullopt;
+                if (!no_root_in(g, root_lo, root_hi))
+                    for (const Angle& ax : roots_in_quadrant(g, qq)) {
+                        const RealRoot& x = ax.t;
+                        if (!(x > lo) || (last && !(x < b.t))) continue;
+                        if (is_local_max(x)) push(x, false, 0);
+                    }
             }
             if (first && sign_after(g, a.t) <= 0) push(a.t, true, +1);
             if (last && b_detail::sign_before(g, b.t) >= 0) push(b.t, true, -1);

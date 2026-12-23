@@ -386,7 +386,14 @@ class TypeB1 {
                 (!last || lo < b.t))
                 push(qq, lo, false);
             // Critical points strictly inside.
-            if (g.size() >= 2)
+            // Only roots in (lo, b.t) are used: skip isolation if Descartes' rule proves there is
+            // none in a closed rational interval around it (issue #150).
+            Rational root_lo = lo.is_rational() ? lo.rational_value() : rational_below(lo);
+            if (root_lo < 0) root_lo = 0;
+            const std::optional<Rational> root_hi =
+                last ? std::optional<Rational>(b.t.is_rational() ? b.t.rational_value() : rational_above(b.t))
+                     : std::nullopt;
+            if (g.size() >= 2 && !no_root_in(g, root_lo, root_hi))
                 for (const auto& x : RealRoot::real_roots(g)) {
                     if (!(x > lo) || (last && !(x < b.t))) continue;
                     if (b_detail::sign_before(g, x) > 0 && sign_after(g, x) < 0) push(qq, x, false);
