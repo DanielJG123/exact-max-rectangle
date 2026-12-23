@@ -51,6 +51,7 @@ class TypeB3 {
    public:
     struct Stats {
         long pairs = 0, theta_z = 0, searches = 0, checks = 0, shots = 0, faces = 0, max_faces = 0;
+        long root_skips = 0;  // shape derivatives with no root in I, not isolated (#150)
     };
 
     class Top;
@@ -367,18 +368,15 @@ class TypeB3 {
             const Sides& r = cd.sides[static_cast<int>(sh)];
             for (const Frac* f : {&r.L, &r.B, &r.R, &r.T})
                 if (sign_at(f->D, th.t) == 0) return;
-            // w strictly inside the side.
+            // w strictly inside the side (the sides' denominators are nonzero at th, above).
             if (top) {
-                const FieldValue wx = value_at(W.X, th.t);
-                if (!(sgn(wx - value_at(r.L, th.t)) > 0 && sgn(value_at(r.R, th.t) - wx) > 0)) return;
+                if (!(sign_poly_minus_frac(W.X, r.L, th.t) > 0 && sign_poly_minus_frac(W.X, r.R, th.t) < 0)) return;
             } else {
-                const FieldValue wy = value_at(W.Y, th.t);
-                if (!(sgn(wy - value_at(r.B, th.t)) > 0 && sgn(value_at(r.T, th.t) - wy) > 0)) return;
+                if (!(sign_poly_minus_frac(W.Y, r.B, th.t) > 0 && sign_poly_minus_frac(W.Y, r.T, th.t) < 0)) return;
             }
             // In pruned mode, drop before check() if the exact piece area is strictly below floor.
             if (const RealRoot* floor = area_floor()) {
-                const Frac& Ak = cd.A[static_cast<int>(sh)];
-                if (sign_at(Ak.D, th.t) != 0 && value_at(Ak, th.t).below(*floor)) return;
+                if (frac_below(cd.A[static_cast<int>(sh)], th.t, *floor)) return;
             }
             check(e, v, th, true, cache, sh);
         };
@@ -455,8 +453,17 @@ class TypeB3 {
             const Frac& s = cd.s;
             const Frac& s1 = cd.s1;
             std::set<RealRoot> seen;
+            // Only roots in I are used: a shape whose derivative provably has none in a closed
+            // rational interval around I's part in this chart skips root isolation (issue #150).
+            const Rational root_lo = lo.is_rational() ? lo.rational_value() : rational_below(lo);
+            const std::optional<Rational> root_hi =
+                last ? std::optional<Rational>(rational_above(top_->I.second.t)) : std::nullopt;
             for (int k = 0; k < 3; ++k) {
                 if (cd.g[k].size() < 2) continue;
+                if (no_root_in(cd.g[k], root_lo, root_hi)) {
+                    ++stats_->root_skips;
+                    continue;
+                }
                 for (const auto& x : RealRoot::real_roots(cd.g[k])) {
                     if (first ? !(x > lo) : !(x >= lo)) continue;  // the open interval I
                     if (last && !(x < top_->I.second.t)) continue;

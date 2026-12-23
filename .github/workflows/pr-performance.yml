@@ -3,31 +3,84 @@ name: PR performance
 # Issue #54: the base and head of a pull request, built and benchmarked on one runner with the
 # same fixtures, compiler, dependencies and flags. Informational: it reports, it does not block.
 # Each revision is built with its own CMake (so each uses its own pinned ray-shooting version)
-# and its own choi_benchmark; the fixtures are the head's tests/bench/pr_rings.txt.
+# and its own choi_benchmark; the fixtures are the head's tests/bench/pr_rings.txt. The scripts
+# that assemble fixtures and compare come from the workflow's own revision (tooling/).
+# Run by hand (issue #160), it compares any two refs on chosen corpus cases, so that changes for
+# large polygons can be timed without comparing runners with different CPUs.
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      base_ref:
+        description: 'Base ref/SHA (default: the ref the workflow runs on)'
+        required: false
+        default: ''
+        type: string
+      head_ref:
+        description: 'Head ref/SHA (default: the ref the workflow runs on)'
+        required: false
+        default: ''
+        type: string
+      cases:
+        description: 'Space-separated case IDs: g2-* (general stress tier) or realistic corpus IDs (default: tests/bench/pr_rings.txt)'
+        required: false
+        default: ''
+        type: string
+      modes:
+        description: 'Modes to run: full and/or pruned (pruned = largest(), one thread)'
+        required: false
+        default: 'full pruned'
+        type: string
+      repeats:
+        description: 'Interleaved repeats per revision and mode (1-20)'
+        required: false
+        default: '3'
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-performance-${{ github.event.pull_request.number || github.ref }}
+  group: pr-performance-${{ github.event.pull_request.number || github.ref }}-${{ inputs.base_ref }}-${{ inputs.head_ref }}-${{ inputs.cases }}
   cancel-in-progress: true
 
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 300 || 60 }}
     steps:
+      - name: Check the inputs
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          HEAD_REF: ${{ inputs.head_ref }}
+          CASES: ${{ inputs.cases }}
+          MODES: ${{ inputs.modes || 'full pruned' }}
+          REPEATS: ${{ inputs.repeats || '3' }}
+        run: |
+          for r in $BASE_REF $HEAD_REF; do
+            [[ "$r" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::ref '$r' has characters outside [A-Za-z0-9._/-]"; exit 1; }
+          done
+          for c in $CASES; do
+            [[ "$c" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::case '$c' has characters outside [A-Za-z0-9._-]"; exit 1; }
+          done
+          [ -n "$MODES" ] || { echo "::error::no modes given"; exit 1; }
+          for m in $MODES; do
+            [[ "$m" == full || "$m" == pruned ]] || { echo "::error::mode '$m' is not full or pruned"; exit 1; }
+          done
+          [[ "$REPEATS" =~ ^[0-9]+$ ]] && [ "$REPEATS" -ge 1 ] && [ "$REPEATS" -le 20 ] || {
+            echo "::error::repeats '$REPEATS' is not between 1 and 20"; exit 1; }
+      - uses: actions/checkout@v4  # this workflow's scripts, whatever revisions are compared
+        with:
+          path: tooling
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.head_ref || github.sha }}
           path: head
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.sha || inputs.base_ref || github.sha }}
           path: base
           persist-credentials: false
       - name: Install dependencies
@@ -39,28 +92,60 @@ jobs:
             # One large template-heavy translation unit (about 3 GB to compile): one job.
             cmake --build "build-$rev" --target choi_benchmark -j 1
           done
+      - name: Assemble the fixtures
+        env:
+          CASES: ${{ inputs.cases }}
+        run: |
+          if [ -z "$CASES" ]; then
+            echo "RINGS=head/tests/bench/pr_rings.txt" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          mkdir -p input
+          sources=()
+          realistic=()
+          for c in $CASES; do
+            case "$c" in
+              g2-*) ;;
+              *) realistic+=(--case "$c") ;;
+            esac
+          done
+          if printf '%s\n' $CASES | grep -q '^g2-'; then
+            python3 tooling/tools/general_corpus.py rings --tier stress --output input/general
+            sources+=(input/general/general_manifest.json)
+          fi
+          if [ "${#realistic[@]}" -gt 0 ]; then
+            python3 tooling/tools/realistic_corpus.py --committed tooling/tests/corpus/realistic "${realistic[@]}" --output input/realistic
+            sources+=(input/realistic/rings.txt)
+          fi
+          python3 tooling/tools/select_cases.py "$CASES" "${sources[@]}" > input/rings.txt
+          echo "RINGS=input/rings.txt" >> "$GITHUB_ENV"
       - name: Run (interleaved)
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          MODES: ${{ inputs.modes || 'full pruned' }}
+          REPEATS: ${{ inputs.repeats || '3' }}
         run: |
           mkdir -p results
           {
-            echo "base $BASE_SHA"
-            echo "head $HEAD_SHA"
+            echo "base $(git -C base rev-parse HEAD)"
+            echo "head $(git -C head rev-parse HEAD)"
             g++ --version | head -1
             dpkg-query -W libflint-dev libgmp-dev libmpfr-dev
             nproc
+            lscpu | grep -m1 'Model name' || true
           } > results/environment.txt
-          rings=head/tests/bench/pr_rings.txt
-          for k in 1 2 3; do
+          for k in $(seq 1 "$REPEATS"); do
             for rev in base head; do
-              "build-$rev/choi_benchmark" "$rings" 1 > "results/$rev-full-$k.csv"
-              "build-$rev/choi_benchmark" "$rings" 1 1 > "results/$rev-pruned-$k.csv"
+              for m in $MODES; do
+                if [ "$m" = full ]; then
+                  "build-$rev/choi_benchmark" "$RINGS" 1 > "results/$rev-full-$k.csv"
+                else
+                  "build-$rev/choi_benchmark" "$RINGS" 1 1 > "results/$rev-pruned-$k.csv"
+                fi
+              done
             done
           done
       - name: Compare
-        run: python3 head/tools/compare_pr_benchmark.py results
+        run: python3 tooling/tools/compare_pr_benchmark.py results
       - uses: actions/upload-artifact@v4
         if: always()
         with:
