@@ -25,10 +25,11 @@ jobs:
   test:
     strategy:
       fail-fast: false
-      # macOS runs only when the repository is public or the run is started by hand
-      # (Actions > CI > Run workflow): in a private repository its minutes count ten times.
+      # macOS runs only when the run is started by hand (Actions > CI > Run workflow). On
+      # pushes and pull requests its hosted runners were often cancelled for capacity, which
+      # failed the required check without any test failing.
       matrix:
-        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || !github.event.repository.private) && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
