@@ -419,6 +419,47 @@ int main() {
         }
         check(cases == 400, "poly_sign at a rational: cases ran");
     }
+    // Poly +, - and * (issue #160) against the term-by-term definitions, with integer, rational
+    // and mixed coefficients, zero coefficients, cancellation to lower degree, and empty operands.
+    {
+        using choi::operator*;
+        using choi::operator+;
+        using choi::operator-;
+        auto naive_mul = [](const choi::Poly& a, const choi::Poly& b) {
+            if (a.empty() || b.empty()) return choi::Poly{};
+            choi::Poly r(a.size() + b.size() - 1, Rational(0));
+            for (size_t i = 0; i < a.size(); ++i)
+                for (size_t j = 0; j < b.size(); ++j) r[i + j] += a[i] * b[j];
+            return choi::trim(r);
+        };
+        auto naive_add = [](const choi::Poly& a, const choi::Poly& b, int s) {
+            choi::Poly r(std::max(a.size(), b.size()), Rational(0));
+            for (size_t i = 0; i < a.size(); ++i) r[i] += a[i];
+            for (size_t i = 0; i < b.size(); ++i) r[i] += s * b[i];
+            return choi::trim(r);
+        };
+        auto random_poly = [&](int kind) {
+            choi::Poly p(static_cast<size_t>(g() % 6));
+            for (auto& c : p) {
+                const long num = static_cast<long>(g() % 2001) - 1000;
+                c = kind == 0 ? Rational(num) : Rational(num, static_cast<long>(1 + g() % (kind == 1 ? 9 : 1000003)));
+                c.canonicalize();  // Rational(num, den) does not reduce
+                if (g() % 4 == 0) c = 0;
+            }
+            return choi::trim(p);
+        };
+        int cases = 0;
+        for (int trial = 0; trial < 3000; ++trial) {
+            const choi::Poly a = random_poly(trial % 3), b = random_poly((trial / 3) % 3);
+            check(a * b == naive_mul(a, b), "Poly *: differs from the term-by-term product");
+            check(a + b == naive_add(a, b, 1), "Poly +: differs from the term-by-term sum");
+            check(a - b == naive_add(a, b, -1), "Poly -: differs from the term-by-term difference");
+            check((a - a).empty(), "Poly -: a - a is not empty");
+            for (const auto& c : a * b) check(c.get_den() > 0 && gcd(c.get_num(), c.get_den()) == 1, "Poly *: not canonical");
+            ++cases;
+        }
+        check(cases == 3000, "Poly arithmetic: cases ran");
+    }
     // Field arithmetic: (a + b r)(c + d r) evaluated two ways; distributivity; sign of r^2 - r*r.
     for (const auto& p : polys) {
         for (const auto& r : p.roots) {
