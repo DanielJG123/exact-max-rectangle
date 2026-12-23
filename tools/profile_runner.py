@@ -41,8 +41,9 @@ from typing import Any
 STAGE_PARTS = ("stage_setup", "stage_a_to_e", "stage_f_generate", "stage_f_evaluate")
 COUNTER_PARTS = ("counter_f_evaluated", "counter_f_pruned")
 FULL_TYPE_PARTS = ("setup", "A", "B1", "B2", "B3", "C", "D", "E", "F", "total")
-# <family>-n<n>-s<seed>, or for the notched family (#156) notched-n<n>-k<k>-d<depth>-s<seed>.
-SCALING_CASE_RE = re.compile(r"^([A-Za-z0-9_]+)-n(\d+)(?:-k(\d+)-d(\d+))?-s(\d+)$")
+# <family>-n<n>-s<seed>, or for the notched family (#156) notched-n<n>-k<k>-d<depth>-s<seed>,
+# optionally translated (benchmark.py translate) with the suffix -o<offset>.
+SCALING_CASE_RE = re.compile(r"^([A-Za-z0-9_]+)-n(\d+)(?:-k(\d+)-d(\d+))?-s(\d+)(?:-o([0-9e]+))?$")
 
 
 def digest_file(path: Path) -> str:
@@ -214,6 +215,8 @@ def _load_cases(
             if m and m.group(3) is not None:  # notched: k reflex vertices, depth in hundredths
                 properties["notches"] = int(m.group(3))
                 properties["notch_depth"] = int(m.group(4)) / 100
+            if m and m.group(6) is not None:  # translated by (o, o)
+                properties["offset"] = float(m.group(6))
             cases.append(
                 {
                     "id": name,

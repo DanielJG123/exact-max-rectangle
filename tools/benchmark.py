@@ -72,9 +72,10 @@ def _segments_cross(p1, p2, q1, q2):
 def ring_problems(ring, k):
     """Why `ring` is not a valid notched polygon with k reflex vertices: [] when it is simple
     and counterclockwise, has exactly k reflex vertices and no three consecutive collinear
-    vertices. Exact, on the decimal coordinates as written."""
+    vertices. Exact, on the binary64 values the solver reads (choi_benchmark parses RING
+    coordinates with strtod)."""
     from fractions import Fraction
-    pts = [(Fraction(repr(x)), Fraction(repr(y))) for x, y in ring]
+    pts = [(Fraction(float(x)), Fraction(float(y))) for x, y in ring]
     n = len(pts)
     problems = []
     area2 = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
@@ -162,6 +163,40 @@ def cmd_rings(args):
     return 0
 
 
+def translated_rings(text, offsets, grid_bits=20):
+    """The polygons of a rings file translated by (o, o) for each offset o (issue #156).
+    Coordinates are first snapped to multiples of 2^-grid_bits (with |x| < 2^11, as for these
+    families), so that x + o, for |o| < 2^31, is exact in binary64: every translate is exactly
+    the snapped polygon moved by o, the exact areas must agree, and only the coordinates'
+    magnitude changes. IDs get the suffix -o<offset> (for example -o1e6)."""
+    from fractions import Fraction
+    scale = 1 << grid_bits
+    out = []
+    name = None
+    for line in text.splitlines():
+        if line.startswith("POLYGON "):
+            name = line.split(None, 1)[1].strip()
+        elif line.startswith("RING") and name is not None:
+            vals = [float(t) for t in line[4:].split()]
+            snapped = [round(v * scale) / scale for v in vals]
+            # A snapped ring must stay a valid polygon of the same kind; checked on the base.
+            for off in offsets:
+                moved = [v + off for v in snapped]
+                for v, m in zip(snapped, moved):
+                    if Fraction(m) != Fraction(v) + Fraction(off):
+                        raise ValueError(f"{name}: translation by {off!r} is not exact")
+                tag = "o0" if off == 0 else "o" + f"{off:.0e}".replace("+0", "").replace("+", "")
+                out.append(f"POLYGON {name}-{tag}")
+                out.append("RING " + " ".join(repr(m) for m in moved))
+            name = None
+    return "\n".join(out) + ("\n" if out else "")
+
+
+def cmd_translate(args):
+    sys.stdout.write(translated_rings(open(args.rings, encoding="utf-8").read(), args.offsets, args.grid_bits))
+    return 0
+
+
 def cmd_run(args):
     # Absolute paths: on Windows, CreateProcess does not resolve a relative path with "/".
     cmd = [os.path.abspath(args.binary), os.path.abspath(args.rings), str(args.repeats)]
@@ -238,6 +273,10 @@ def main():
                    help="notched: notch depths, in hundredths of the diameter")
     r.add_argument("--seeds", type=int, default=3)
     r.add_argument("--corpus")
+    t = sub.add_parser("translate", help="translate a rings file's polygons by offsets, exactly (#156)")
+    t.add_argument("rings")
+    t.add_argument("--offsets", type=float, nargs="+", default=[0.0, 1e3, 1e6, 1e7])
+    t.add_argument("--grid-bits", type=int, default=20, help="snap coordinates to multiples of 2^-bits first")
     x = sub.add_parser("run")
     x.add_argument("binary")
     x.add_argument("rings")
@@ -249,7 +288,7 @@ def main():
     p.add_argument("results")
     p.add_argument("combined")
     args = ap.parse_args()
-    return {"rings": cmd_rings, "run": cmd_run, "summary": cmd_summary, "projectmir": cmd_projectmir}[args.cmd](args)
+    return {"rings": cmd_rings, "translate": cmd_translate, "run": cmd_run, "summary": cmd_summary, "projectmir": cmd_projectmir}[args.cmd](args)
 
 
 if __name__ == "__main__":

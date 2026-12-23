@@ -63,11 +63,38 @@ class NotchedRingTest(unittest.TestCase):
                                  "notched-n16-k1-d01-s0", "notched-n16-k1-d01-s1"])
 
 
+class TranslateTest(unittest.TestCase):
+    def test_exact_translates(self):
+        from fractions import Fraction
+        ring = bm.notched_ring(32, 4, 0.1, random.Random("t"))
+        text = "POLYGON notched-n32-k4-d10-s0\nRING " + " ".join(f"{x!r} {y!r}" for x, y in ring) + "\n"
+        lines = bm.translated_rings(text, [0.0, 1e3, 1e6, 1e7]).splitlines()
+        names = [l.split()[1] for l in lines if l.startswith("POLYGON ")]
+        self.assertEqual(names, [f"notched-n32-k4-d10-s0-{t}" for t in ("o0", "o1e3", "o1e6", "o1e7")])
+        rings = [[float(v) for v in l.split()[1:]] for l in lines if l.startswith("RING")]
+        base = rings[0]
+        for off, moved in zip((0, 1000, 10**6, 10**7), rings):
+            # Exactly the snapped polygon moved by (off, off), and still a valid notched ring.
+            self.assertEqual([Fraction(m) - Fraction(b) for m, b in zip(moved, base)], [Fraction(off)] * len(base))
+            self.assertEqual(bm.ring_problems(list(zip(moved[0::2], moved[1::2])), 4), [])
+        # Snapped to multiples of 2^-20, within 2^-21 of the original coordinates.
+        flat = [v for p in ring for v in p]
+        for b, v in zip(base, flat):
+            self.assertEqual((Fraction(b) * 2**20).denominator, 1)
+            self.assertLessEqual(abs(b - v), 2.0**-21)
+
+    def test_inexact_translation_rejected(self):
+        with self.assertRaises(ValueError):
+            bm.translated_rings("POLYGON p-n4-s0\nRING 0.1 0 1 0 1 1 0 1\n", [1e7], grid_bits=40)
+
+
 class CaseIdTest(unittest.TestCase):
     def test_scaling_ids(self):
         m = pr.SCALING_CASE_RE.match("notched-n32-k4-d10-s2")
         self.assertIsNotNone(m)
         self.assertEqual((m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)), ("notched", "32", "4", "10", "2"))
+        m = pr.SCALING_CASE_RE.match("notched-n32-k4-d10-s2-o1e6")
+        self.assertEqual((m.group(1), m.group(3), m.group(6)), ("notched", "4", "1e6"))
         m = pr.SCALING_CASE_RE.match("star-n16-s0")
         self.assertEqual((m.group(1), m.group(2), m.group(3), m.group(5)), ("star", "16", None, "0"))
 
