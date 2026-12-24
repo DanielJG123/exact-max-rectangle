@@ -188,6 +188,22 @@ class RealRoot {
     }
 
    private:
+    // p(i) = 0: the alternating sums of the even and of the odd coefficients both vanish.
+    static bool divisible_by_t2_plus_1(const fmpz_poly_t p) {
+        const slong len = fmpz_poly_length(p);
+        fmpz_t re, im;
+        fmpz_init(re);
+        fmpz_init(im);
+        for (slong k = 0; k < len; ++k) {
+            fmpz* acc = (k % 2 == 0) ? re : im;
+            if ((k / 2) % 2 == 0) fmpz_add(acc, acc, p->coeffs + k);
+            else fmpz_sub(acc, acc, p->coeffs + k);
+        }
+        const bool divisible = fmpz_is_zero(re) && fmpz_is_zero(im);
+        fmpz_clear(re);
+        fmpz_clear(im);
+        return divisible;
+    }
     static bool poly_has_same_sign_coeffs(const fmpz_poly_t p) {
         const slong len = fmpz_poly_length(p);
         if (len <= 0 || fmpz_is_zero(p->coeffs + 0)) return false;
@@ -456,6 +472,23 @@ class RealRoot {
                 fmpz_poly_shift_right(sqf, sqf, 1);
             }
             if (has_zero) out.emplace_back(Rational(0));
+            if (fmpz_poly_degree(sqf) >= 3 && divisible_by_t2_plus_1(sqf)) {
+                // t^2 + 1 has no real roots: dividing it out leaves the same real roots, and
+                // often a degree low enough for the linear and quadratic paths. Every
+                // polynomial factored on g2-convex-n128-s0 had this factor, from the 1 + t^2 of
+                // the charts' rotation (issue #160). The quotient of a primitive polynomial by
+                // a monic one stays primitive, with the same leading coefficient.
+                fmpz_poly_t c2, q;
+                fmpz_poly_init(c2);
+                fmpz_poly_init(q);
+                fmpz_poly_set_coeff_si(c2, 0, 1);
+                fmpz_poly_set_coeff_si(c2, 2, 1);
+                fmpz_poly_div(q, sqf, c2);  // exact: divisibility checked
+                fmpz_poly_swap(sqf, q);
+                fmpz_poly_clear(q);
+                fmpz_poly_clear(c2);
+                CHOI_RP_BUMP(CircleStripped);
+            }
             const slong sd = fmpz_poly_degree(sqf);
             if (sd == 1) {
                 fmpq_t r;
