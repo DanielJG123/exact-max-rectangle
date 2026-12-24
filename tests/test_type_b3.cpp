@@ -145,6 +145,8 @@ int main(int argc, char** argv) {
     long rotations = 0, matched = 0, ref_total = 0, ref_required = 0, required = 0, missed = 0, ends_not_found = 0, slid = 0,
          corner_ends = 0, ends_matched = 0, explained = 0;
     choi::TypeB3::Stats stats;
+    // Every ball-walk decision on a vertex shot is checked against the exact walk (issue #160).
+    choi::TypeB3::cross_check_arb().store(true);
     auto test_one = [&](const std::string& where, const prs::SimplePolygon& P0) {
         std::vector<Rect> ours, ref;
         // The original placement (c = TR) on P, and the mirror placement on the mirror image.
@@ -323,6 +325,11 @@ int main(int argc, char** argv) {
                   where + ": pruned 2-thread largest_all differs from largest_rectangles");
         }
     }
+    check(stats.arb_disagreements == 0, "B3 ball-walk decisions all agree with the exact walk");
+    check(stats.arb_misses > 0 && stats.arb_reaches > 0, "B3 ball walk decided some vertex shots each way");
+    std::cout << "vertex shots decided by the ball walk: short " << stats.arb_misses << ", reaching "
+              << stats.arb_reaches << " (disagreements "
+              << stats.arb_disagreements << ")\n";
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "rotations " << rotations << ", pairs " << stats.pairs << ", theta_Z " << stats.theta_z
               << ", derivatives with no root in I " << stats.root_skips << ", corner searches "

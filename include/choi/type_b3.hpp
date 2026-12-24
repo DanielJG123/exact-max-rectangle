@@ -38,6 +38,7 @@
 #include "prs/field_ray_shooter.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -52,7 +53,15 @@ class TypeB3 {
     struct Stats {
         long pairs = 0, theta_z = 0, searches = 0, checks = 0, shots = 0, faces = 0, max_faces = 0;
         long root_skips = 0;  // shape derivatives with no root in I, not isolated (#150)
+        long arb_misses = 0;      // vertex shots the ball walk proved to stop short (no exact walk)
+        long arb_reaches = 0;     // vertex shots the ball walk proved to pass their corner
+        long arb_disagreements = 0;  // with cross_check_arb(): a ball decision the exact walk contradicts
     };
+    // Tests: run the exact walk after every ball-walk decision too, counting disagreements.
+    static std::atomic<bool>& cross_check_arb() {
+        static std::atomic<bool> on{false};
+        return on;
+    }
 
     class Top;
 
@@ -185,7 +194,7 @@ class TypeB3 {
     // Immutable once built: the ray shooter's queries are const and keep their state per call.
     class Top {
        public:
-        Top(const EventMap& M, int u) : FR(M.ray_shooter()) {
+        Top(const EventMap& M, int u) : FR(M.ray_shooter()), walker_arb(M.ray_shooter().mesh()) {
             const auto J = DoubleStaircase::tangent_range(M.polygon(), u);
             if (!J) throw std::invalid_argument("choi: empty tangent interval");
             I = *J;
@@ -199,6 +208,7 @@ class TypeB3 {
         std::vector<std::pair<Angle, int>> top_ends;  // step 4: u's horizontal alignments in I
         std::vector<VecBound> u_bounds;
         prs::FieldRayShooter<FieldValue> FR;
+        prs::MeshWalker<ArbFilterFT> walker_arb;  // speculative ball walks (issue #160)
     };
 
    private:
@@ -565,11 +575,43 @@ class TypeB3 {
             return {FieldValue(p.x), FieldValue(p.y)};
         }
     };
+    // Whether the ray from vertex w towards b (a is w's position) reaches b, by a walk in 64-bit
+    // balls (issue #160): -1 certainly not, +1 certainly, 0 undecided. When every side test
+    // along the walk is decided, it visits the same triangles as the exact walk and its hit
+    // parameter encloses the exact t*, so a ball t* - 1 < 0 proves the shot stops short and
+    // t* - 1 > 0 that it passes b. Any ambiguous sign, and t* = 1 (b on the boundary, which a
+    // ball cannot prove), give 0 and the exact walk decides. On g2-mild-n32-s0, 3,579 of 5,758
+    // vertex shots stopped short, and 2,021 passed their corner; 158 ended exactly at it.
+    int arb_reach(int w, const std::pair<FieldValue, FieldValue>& a, const std::pair<FieldValue, FieldValue>& b) const {
+        const prs::SimplePolygon& Q = top_->FR.ray_shooter().polygon();
+        const int n = Q.size();
+        const int v = Q.reversed() ? n - 1 - w : w;  // as FieldRayShooter::stored_vertex
+        const prs::Point& p = Q.vertex(v);
+        try {
+            const ArbFilterFT dx = ArbFilterFT(b.first.ball()) - ArbFilterFT(a.first.ball());
+            const ArbFilterFT dy = ArbFilterFT(b.second.ball()) - ArbFilterFT(a.second.ball());
+            if (sgn(dx) == 0 && sgn(dy) == 0) return 0;
+            const auto h = top_->walker_arb.from_vertex(v, ArbFilterFT(p.x), ArbFilterFT(p.y), dx, dy);
+            const ArbFilterFT diff = h.t_num - h.t_den;
+            if (arb_is_negative(diff.v)) return -1;
+            if (arb_is_positive(diff.v)) return 1;
+            return 0;
+        } catch (const ArbAmbiguous&) {
+            return 0;
+        }
+    }
     bool reaches_from_vertex(int w, const std::pair<FieldValue, FieldValue>& a,
                              const std::pair<FieldValue, FieldValue>& b) const {
+        const int ball = arb_reach(w, a, b);
+        if (ball != 0) {
+            ++(ball < 0 ? stats_->arb_misses : stats_->arb_reaches);
+            if (!cross_check_arb().load(std::memory_order_relaxed)) return ball > 0;
+        }
         const auto h = top_->FR.shoot_from_vertex(w, b.first - a.first, b.second - a.second);
         count_shot(h.faces_visited);
-        return h.reaches(FieldValue(1));
+        const bool ok = h.reaches(FieldValue(1));
+        if (ball != 0 && ok != (ball > 0)) ++stats_->arb_disagreements;
+        return ok;
     }
     bool reaches_from_edge(int e, const std::pair<FieldValue, FieldValue>& a,
                            const std::pair<FieldValue, FieldValue>& b) const {
