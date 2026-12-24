@@ -45,6 +45,7 @@ static void accumulate(choi::MaintainedStaircase::Stats& total, const choi::Main
     total.steps_built_at_ray_events += st.steps_built_at_ray_events;
     total.hinge_by_visibility += st.hinge_by_visibility;
     total.hinge_by_ray_shooting += st.hinge_by_ray_shooting;
+    total.hinge_cache_hits += st.hinge_cache_hits;
     total.relabelled += st.relabelled;
     total.coincident += st.coincident;
     total.oblique_corrected += st.oblique_corrected;
@@ -346,7 +347,8 @@ int main(int argc, char** argv) {
               << total.delta_nearer << " (q becomes a tip " << total.delta_nearer_tip << "), farther " << total.delta_farther << ", foot changes edge "
               << total.delta_edge << "; steps taken from S(q) " << total.steps_built_at_ray_events << "\n";
     std::cout << "foot hinge edges queried: binary search on V(v) " << total.hinge_by_visibility
-              << ", ray shooting from a foot " << total.hinge_by_ray_shooting << "\n";
+              << ", ray shooting from a foot " << total.hinge_by_ray_shooting << "; (edge, chart) hinge lists reused "
+              << total.hinge_cache_hits << "\n";
     std::cout << "tree order labels relabelled: " << total.relabelled << "\n";
     std::cout << "coincident candidates " << total.coincident << ", oblique edges corrected just after an event "
               << total.oblique_corrected << ", hinge rays leaving P at once " << total.hinge_ray_outside << "\n";
