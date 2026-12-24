@@ -43,6 +43,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -74,6 +75,7 @@ class MaintainedStaircase {
         long coincident = 0;         // candidates popped at the orientation of a change already made
         long rebuilt = 0;            // staircases rebuilt at degenerate ray events (issue #3; 0 in general position)
         long recovered = 0;          // of which after a handler's check failed (issue #3; collinear input only)
+        long hinge_cache_hits = 0;   // build_hinge (edge, chart) lists reused from an earlier build
     };
 
     // The orientations (start, end) over which S_theta(u) is defined.
@@ -501,6 +503,16 @@ class MaintainedStaircase {
         const int viewer = x->a == L && x->b == D ? u_ : (x->a == L ? x->b : x->a);
         for (int e : edges) {
             for (int q = 0; q < 4; ++q) {
+                // The entries depend only on the step's ends, the edge, the chart and the feet
+                // edges the ends use (u_ and the event map are fixed): computed once each.
+                const std::array<int, 6> key{x->a, x->b, e, q, x->a == L ? le_ : -1, x->b == D ? de_ : -1};
+                const auto [it, fresh] = hinge_cache_.try_emplace(key);
+                if (!fresh) {
+                    ++stats_.hinge_cache_hits;
+                    x->hinge.insert(x->hinge.end(), it->second.begin(), it->second.end());
+                    continue;
+                }
+                std::vector<HingeEntry>& found = it->second;
                 const Frac X = coord(x->a, true, q), Y = coord(x->b, false, q);
                 const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
                 bool flat = false;
@@ -515,8 +527,9 @@ class MaintainedStaircase {
                     const LocalValue B{value_at(coord(x->b, true, q), th.t), value_at(coord(x->b, false, q), th.t)};
                     if (!(sgn(A.x - B.x) < 0 && sgn(A.y - B.y) > 0)) continue;
                     if (!M_.sees_point_on_edge(viewer, e, r, th)) continue;
-                    x->hinge.push_back({th, e});
+                    found.push_back({th, e});
                 }
+                x->hinge.insert(x->hinge.end(), found.begin(), found.end());
             }
         }
         std::stable_sort(x->hinge.begin(), x->hinge.end(),
@@ -959,6 +972,7 @@ class MaintainedStaircase {
     int u_, n_;
     Angle start_, end_, now_;
     int le_ = -1, de_ = -1;
+    std::map<std::array<int, 6>, std::vector<HingeEntry>> hinge_cache_;  // see build_hinge
     TSet T_{TLess{this}};
     Queue Q_;
     long seq_ = 0;
