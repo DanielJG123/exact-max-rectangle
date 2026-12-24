@@ -265,7 +265,17 @@ class TypeF {
    public:
     explicit TypeF(const prs::RayShooter& R, bool has_collinear = false)
         : R_(R), FR_(R), FR_rat_(R), walker_arb_(R.mesh()), P_(R.polygon()), n_(P_.size()),
-          convex_(P_.strictly_convex()), has_collinear_(has_collinear), thales_(P_) {}
+          convex_(P_.strictly_convex()), has_collinear_(has_collinear), thales_(P_) {
+        // Every vertex in every quadrant's local coordinates, built once (issue #160): V and Vq
+        // were rebuilt, with their Rational copies, at every use in generate() and evaluate().
+        V_.resize(static_cast<size_t>(n_));
+        Vq_.resize(static_cast<size_t>(n_));
+        for (int i = 0; i < n_; ++i)
+            for (int q = 0; q < 4; ++q) {
+                V_[static_cast<size_t>(i)][static_cast<size_t>(q)] = local_lin(P_.vertex(i), q);
+                Vq_[static_cast<size_t>(i)][static_cast<size_t>(q)] = fdetail::local_lin_q(P_.vertex(i), q);
+            }
+    }
     // Tests: also run feasible_by_scan at every feasibility check and verify every ArbFilterFT
     // rejection against the exact FieldValue path, counting disagreements.
     void set_cross_check(bool on) { cross_check_ = on; }
@@ -331,8 +341,10 @@ class TypeF {
         Frac s;  // parameter of c along e1 (0 at e1's start, 1 at its end)
         fdetail::QFrac qL, qB, qR, qT, qs;  // native FLINT fmpq_poly_t forms (no re-conversion)
     };
-    LocalLin V(int i, int q) const { return local_lin(P_.vertex(i), q); }
-    fdetail::QLocalLin Vq(int i, int q) const { return fdetail::local_lin_q(P_.vertex(i), q); }
+    const LocalLin& V(int i, int q) const { return V_[static_cast<size_t>(i)][static_cast<size_t>(((q % 4) + 4) % 4)]; }
+    const fdetail::QLocalLin& Vq(int i, int q) const {
+        return Vq_[static_cast<size_t>(i)][static_cast<size_t>(((q % 4) + 4) % 4)];
+    }
     // Gamma_theta(Z)'s sides as rational functions of t: deterministic, so memoized. One
     // evaluation asks for the same (Z, q) many times (area, its BC polynomials, feasibility
     // and the shape test at every candidate angle). The cache scales with n and clears when full.
@@ -347,8 +359,8 @@ class TypeF {
     }
     Rect compute_rect(const FDS& Z, int q) const {
         using namespace fdetail;
-        const QLocalLin A = Vq(Z.e1, q), Bv = Vq(P_.next(Z.e1), q);
-        const QLocalLin E2a = Vq(Z.e2, q), E2b = Vq(P_.next(Z.e2), q), Ela = Vq(Z.el, q), Elb = Vq(P_.next(Z.el), q);
+        const QLocalLin &A = Vq(Z.e1, q), &Bv = Vq(P_.next(Z.e1), q);
+        const QLocalLin &E2a = Vq(Z.e2, q), &E2b = Vq(P_.next(Z.e2), q), &Ela = Vq(Z.el, q), &Elb = Vq(P_.next(Z.el), q);
         // c(s) = A + s (Bv - A): X = aX + s dX, Y = aY + s dY.
         const QFrac aX = qlin(A.X), aY = qlin(A.Y), dX = qlin(Bv.X - A.X), dY = qlin(Bv.Y - A.Y);
         // Width W(s) = x_e2(c_y) - c_x and height H(s) = c_y - y_el(c_x) are linear in s:
@@ -370,13 +382,13 @@ class TypeF {
             // bottom-left on the line of el below c.
             QFrac qL, qB, qR, qT;
             if (Z.pinned_left()) {
-                const QLocalLin W = Vq(Z.shape == FDS::ElA ? Z.el : P_.next(Z.el), q);
+                const QLocalLin& W = Vq(Z.shape == FDS::ElA ? Z.el : P_.next(Z.el), q);
                 qL = qlin(W.X);
                 qB = qlin(W.Y);
                 qT = qreduce(qy_at(A, Bv, qL));
                 qR = qreduce(qx_at(E2a, E2b, qT));
             } else {
-                const QLocalLin W = Vq(Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2), q);
+                const QLocalLin& W = Vq(Z.shape == FDS::E2A ? Z.e2 : P_.next(Z.e2), q);
                 qR = qlin(W.X);
                 qT = qlin(W.Y);
                 qL = qreduce(qx_at(A, Bv, qT));
@@ -401,7 +413,7 @@ class TypeF {
             }
         } else {
             // The bottom-right corner (x_e2(c_y), y_el(c_x)) on the line of er: linear in s.
-            const QLocalLin Ea = Vq(Z.er, q), Eb = Vq(P_.next(Z.er), q);
+            const QLocalLin &Ea = Vq(Z.er, q), &Eb = Vq(P_.next(Z.er), q);
             auto G = [&](const QFrac& s0) {
                 const auto [cx, cy] = at_s(s0);
                 return qcorner_gap(qx_at(E2a, E2b, cy), qy_at(Ela, Elb, cx), Ea, Eb);
@@ -556,7 +568,7 @@ class TypeF {
                     arb_rejected = true;
                 } else {
                     auto loc_arb = [&](int i) {
-                        const LocalLin l = V(i, q);
+                        const LocalLin& l = V(i, q);
                         ArbFilterFT lx, ly;
                         eval_poly_arb(lx.v, l.X, tx.v);
                         eval_poly_arb(ly.v, l.Y, tx.v);
@@ -619,7 +631,7 @@ class TypeF {
             const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
             if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
             auto loc = [&](int i) {
-                const LocalLin l = V(i, q);
+                const LocalLin& l = V(i, q);
                 return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
             };
             auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
@@ -672,7 +684,7 @@ class TypeF {
         const FieldValue L = value_at(r.L, t), B = value_at(r.B, t), R = value_at(r.R, t), T = value_at(r.T, t);
         if (sgn(R - L) <= 0 || sgn(T - B) <= 0) return false;
         auto loc = [&](int i) {
-            const LocalLin l = V(i, q);
+            const LocalLin& l = V(i, q);
             return std::make_pair(value_at(l.X, t), value_at(l.Y, t));
         };
         auto on_edge = [&](int e, const FieldValue& x, const FieldValue& y) {  // on the closed segment
@@ -733,7 +745,7 @@ class TypeF {
         // The corner (X, Y), on the line of edge e, is at its end w exactly when
         // (corner - w) . (direction of e) = 0. Computed natively in fmpq_poly_t.
         auto at_end = [&](const QFrac& X, const QFrac& Y, int e, int w) {
-            const QLocalLin l = Vq(w, q), a = Vq(e, q), b = Vq(P_.next(e), q);
+            const QLocalLin &l = Vq(w, q), &a = Vq(e, q), &b = Vq(P_.next(e), q);
             const QFrac d = qadd(qmul(qsub(X, qlin(l.X)), qlin(b.X - a.X)),
                                  qmul(qsub(Y, qlin(l.Y)), qlin(b.Y - a.Y)));
             out.push_back(qreduce(d).N.to_poly());
@@ -1149,38 +1161,78 @@ class TypeF {
     }
 
    private:
+    // Outward-rounded double bounds of an arb ball.
+    static void ball_bounds(const arb_t x, double& lo, double& hi) {
+        arf_t f;
+        arf_init(f);
+        arb_get_lbound_arf(f, x, 64);
+        lo = arf_get_d(f, ARF_RND_FLOOR);
+        arb_get_ubound_arf(f, x, 64);
+        hi = arf_get_d(f, ARF_RND_CEIL);
+        arf_clear(f);
+    }
+    // Certified bounds of a real algebraic number.
+    static void enclose(const RealRoot& r, double& lo, double& hi) {
+        arb_t x;
+        arb_init(x);
+        r.enclosure(x, 64);
+        ball_bounds(x, lo, hi);
+        arb_clear(x);
+    }
+    // For a quadratic h (exactly three coefficients) with certified distinct real roots of
+    // certified signs (none can be 0): bounds of its smaller (k = 0) and larger (k = 1) root,
+    // which are RealRoot::real_roots(h)[k]. False if any of that is not certified at 64 bits.
+    static bool quadratic_root_enclosures(const Poly& h, double lo[2], double hi[2]) {
+        if (h.size() != 3 || h[2] == 0) return false;
+        arb_t c0, c1, c2, d, r;
+        arb_init(c0), arb_init(c1), arb_init(c2), arb_init(d), arb_init(r);
+        fmpq_t f;
+        fmpq_init(f);
+        arb_t* cs[3] = {&c0, &c1, &c2};
+        for (int i = 0; i < 3; ++i) {
+            detail::to_fmpq(f, h[static_cast<size_t>(i)]);
+            arb_set_fmpq(*cs[i], f, 64);
+        }
+        fmpq_clear(f);
+        arb_mul(d, c1, c1, 64);  // b^2 - 4ac
+        arb_mul(r, c0, c2, 64);
+        arb_submul_si(d, r, 4, 64);
+        bool ok = arb_is_positive(d) != 0;
+        if (ok) {
+            arb_sqrt(d, d, 64);
+            arb_mul_2exp_si(c2, c2, 1);  // 2a
+            const bool neg_a = h[2] < 0;
+            for (int k = 0; k < 2 && ok; ++k) {
+                // (-b - sqrt) / 2a is the smaller root when a > 0, the larger when a < 0.
+                const bool minus = (k == 0) != neg_a;
+                if (minus) arb_add(r, c1, d, 64);
+                else arb_sub(r, c1, d, 64);
+                arb_neg(r, r);
+                arb_div(r, r, c2, 64);
+                ok = arb_is_positive(r) || arb_is_negative(r);
+                ball_bounds(r, lo[k], hi[k]);
+            }
+        }
+        arb_clear(c0), arb_clear(c1), arb_clear(c2), arb_clear(d), arb_clear(r);
+        return ok;
+    }
+
     // Fast nonnegative roots of a degree <= 2 polynomial in quadrant q without locking the
     // global RealRoot memo when no root exists or the root is rational.
-    static std::vector<RealRoot> fast_nonneg_roots(const Poly& p0) {
-        const Poly p = trim(p0);
+    static std::vector<RealRoot> fast_nonneg_roots(const Poly& p) {
+        size_t len = p.size();  // ignoring trailing zeros, without a trimmed copy
+        while (len > 0 && p[len - 1] == 0) --len;
         std::vector<RealRoot> out;
-        if (p.size() < 2) return out;
-        if (p.size() == 2) {
+        if (len < 2) return out;
+        if (len == 2) {
             const Rational r = -p[0] / p[1];
             if (r >= 0) out.emplace_back(r);
             return out;
         }
-        if (p.size() == 3) {
-            Rational a = p[0], b = p[1], c = p[2];
-            if (c < 0) {
-                a = -a;
-                b = -b;
-                c = -c;
-            }
-            // c > 0: if a > 0 and b >= 0 then a + b*t + c*t^2 > 0 for all t >= 0.
-            if (a > 0 && b >= 0) return out;
-            const Rational disc = b * b - Rational(4) * a * c;
-            if (disc < 0) return out;
-            if (disc == 0) {
-                const Rational r = -b / (Rational(2) * c);
-                if (r >= 0) out.emplace_back(r);
-                return out;
-            }
-        }
-        const RealRoot zero(Rational(0));
-        for (auto& r : RealRoot::real_roots(p))
-            if (r >= zero) out.push_back(std::move(r));
-        return out;
+        // The roots t >= 0 directly (issue #148): nonneg_real_roots screens quadratics by the
+        // sign of the discriminant in integers and Descartes' rule, and skips building the
+        // negative roots that were filtered out here before. Same roots, in the same order.
+        return RealRoot::nonneg_real_roots(p);
     }
 
     // The DSs: candidates from the events of cases (1) and (2), over the full turn.
@@ -1273,16 +1325,37 @@ class TypeF {
             Pieces down;
             std::vector<std::pair<Angle, int>> cand;  // (orientation, p)
         };
-        auto down_from = [&](int u, const Pieces& foot) {
+        // The alignment roots of each (foot edge, chart), solved once (issue #50): a foot edge
+        // spans many consecutive gaps, and its polynomials do not depend on the gap. Each
+        // entry: the roots (t >= 0) with their p (-1: e vertical, an event only), in the order
+        // the per-gap loop produced them. Keyed by the chart modulo 2 and shared by u's
+        // leftward and rightward passes (issue #149): half a turn on negates every local
+        // coordinate, which leaves the alignment polynomial X.N - V(p).X * X.D unchanged (x_at
+        // keeps X.N and negates X.D) and only negates the vertical one, so charts q and q + 2
+        // have the same roots, and the rightward pass at q meets the leftward pass's foot
+        // edges of q + 2.
+        //
+        // A root is exact, or (a quadratic with certified distinct real roots of known signs,
+        // off collinear input) only a certified enclosure [lo, hi] of the idx-th real root of h,
+        // made exact when a gap comparison needs it: most roots lie outside every gap of their
+        // foot edge (g2-convex-n64-s0: 1,488 of 93,628 used).
+        struct FootRoot {
+            int p;  // -1: e vertical, an event only
+            mutable std::optional<RealRoot> exact;
+            Poly h;
+            int idx = 0;
+            double lo = 0, hi = 0;
+            const RealRoot& get() const {
+                if (!exact) exact = RealRoot::real_roots(h)[static_cast<size_t>(idx)];
+                return *exact;
+            }
+        };
+        using RootCache = std::map<std::pair<int, int>, std::vector<FootRoot>>;
+        auto down_from = [&](int u, const Pieces& foot, RootCache& roots_of) {
             DownList D;
             std::vector<Angle> at = foot.at;
-            // The alignment roots of each (foot edge, chart), solved once (issue #50): a foot
-            // edge spans many consecutive gaps, and its polynomials do not depend on the gap.
-            // Each entry: the roots (t >= 0) with their p (-1: e vertical, an event only), in
-            // the order the per-gap loop produced them.
-            std::map<std::pair<int, int>, std::vector<std::pair<RealRoot, int>>> roots_of;
             auto solve = [&](int e, int qq) {
-                std::vector<std::pair<RealRoot, int>> out;
+                std::vector<FootRoot> out;
                 // The foot: on the horizontal line through u and the line of e.
                 const Frac X = fdetail::x_at(V(e, qq), V(P_.next(e), qq), frac(V(u, qq).Y));
                 for (int p = 0; p < n_; ++p) {
@@ -1296,18 +1369,21 @@ class TypeF {
                         continue;
                     const Poly h = trim((X.N - V(p, qq).X * X.D));
                     if (reference_generation_) {
-                        for (auto& r : roots_in_quadrant(h, qq)) out.push_back({r.t, p});
+                        for (auto& r : roots_in_quadrant(h, qq)) out.push_back({p, std::move(r.t)});
+                    } else if (double lo[2], hi[2]; !has_collinear_ && quadratic_root_enclosures(h, lo, hi)) {
+                        for (int k = 0; k < 2; ++k)
+                            if (lo[k] > 0) out.push_back({p, std::nullopt, h, k, lo[k], hi[k]});  // else negative
                     } else {
-                        for (auto& r : fast_nonneg_roots(h)) out.push_back({std::move(r), p});
+                        for (auto& r : fast_nonneg_roots(h)) out.push_back({p, std::move(r)});
                     }
                 }
                 // Where e is vertical, the downward ray from the foot runs along e into its
                 // endpoint: an event too (not a candidate), so that no sample falls there.
                 const Poly vert = trim(V(P_.next(e), qq).X - V(e, qq).X);
                 if (reference_generation_) {
-                    for (auto& r : roots_in_quadrant(vert, qq)) out.push_back({r.t, -1});
+                    for (auto& r : roots_in_quadrant(vert, qq)) out.push_back({-1, std::move(r.t)});
                 } else {
-                    for (auto& r : fast_nonneg_roots(vert)) out.push_back({std::move(r), -1});
+                    for (auto& r : fast_nonneg_roots(vert)) out.push_back({-1, std::move(r)});
                 }
                 return out;
             };
@@ -1321,17 +1397,43 @@ class TypeF {
                     if (q == b.q && b.t == zero_root && !reference_generation_ && !has_collinear_)
                         continue;  // an empty slice: no t >= 0 is below b
                     const int qq = ((q % 4) + 4) % 4;
-                    std::vector<std::pair<RealRoot, int>> fresh;
-                    const std::vector<std::pair<RealRoot, int>>* rs;
+                    std::vector<FootRoot> fresh;
+                    const std::vector<FootRoot>* rs;
                     if (reference_generation_) {
                         fresh = solve(e, qq);
                         rs = &fresh;
                     } else {
-                        auto it = roots_of.find({e, qq});
-                        if (it == roots_of.end()) it = roots_of.emplace(std::make_pair(e, qq), solve(e, qq)).first;
+                        auto it = roots_of.find({e, qq & 1});
+                        if (it == roots_of.end()) it = roots_of.emplace(std::make_pair(e, qq & 1), solve(e, qq)).first;
                         rs = &it->second;
                     }
-                    for (const auto& [rt, p] : *rs) {
+                    // Certified enclosures of a.t and b.t, for the comparisons with enclosed roots.
+                    double alo = 0, ahi = 0, blo = 0, bhi = 0;
+                    bool have_a = false, have_b = false;
+                    for (const FootRoot& fr : *rs) {
+                        const int p = fr.p;
+                        if (!fr.exact) {
+                            // c = (q, root) against a and b: by the quadrant, else by the
+                            // enclosures; 2 if undecided.
+                            int ca = q < a.q ? -1 : q > a.q ? 1 : 2, cb = q < b.q ? -1 : q > b.q ? 1 : 2;
+                            if (ca == 2) {
+                                if (!have_a) enclose(a.t, alo, ahi), have_a = true;
+                                ca = fr.lo > ahi ? 1 : fr.hi < alo ? -1 : 2;
+                            }
+                            if (ca == -1) continue;  // c < a
+                            if (cb == 2) {
+                                if (!have_b) enclose(b.t, blo, bhi), have_b = true;
+                                cb = fr.lo > bhi ? 1 : fr.hi < blo ? -1 : 2;
+                            }
+                            if (cb == 1) continue;  // c > b
+                            if (ca == 1 && cb == -1) {  // a < c < b
+                                const RealRoot& rt = fr.get();
+                                if (p >= 0) D.cand.push_back({Angle(qq, rt), p});
+                                at.push_back(Angle(qq, rt));
+                                continue;
+                            }
+                        }
+                        const RealRoot& rt = fr.get();  // exact (made so if undecided)
                         const Angle c(q, rt);
                         if (a < c && c < b) {
                             if (p >= 0) D.cand.push_back({Angle(qq, rt), p});
@@ -1375,11 +1477,12 @@ class TypeF {
         std::vector<DownList> down_left(static_cast<size_t>(n_)), down_right(static_cast<size_t>(n_));
         {
             std::vector<Worker> workers(static_cast<size_t>(t));
-            parallel_for(static_cast<size_t>(2 * n_), t, [&](size_t idx, int w) {
+            parallel_for(static_cast<size_t>(n_), t, [&](size_t ui, int w) {
                 const WorkerScope scope(&workers[static_cast<size_t>(w)]);
-                const int u = static_cast<int>(idx / 2);
-                if ((idx & 1) == 0) down_left[static_cast<size_t>(u)] = down_from(u, left[static_cast<size_t>(u)]);
-                else down_right[static_cast<size_t>(u)] = down_from(u, right[static_cast<size_t>(u)]);
+                const int u = static_cast<int>(ui);
+                RootCache roots_of;  // both passes of u (unused by the reference generator)
+                down_left[ui] = down_from(u, left[ui], roots_of);
+                down_right[ui] = down_from(u, right[ui], roots_of);
             });
             for (const auto& w : workers) merge_stats(stats_, w.stats);
         }
@@ -1478,7 +1581,7 @@ class TypeF {
                         auto down_reaches = [&](int e1) {
                             if (e1 < 0) return false;
                             const int q = a.quadrant();
-                            const LocalLin E1 = V(e1, q), E2 = V(P_.next(e1), q), U = V(u, q), Vp = V(p, q);
+                            const LocalLin &E1 = V(e1, q), &E2 = V(P_.next(e1), q), &U = V(u, q), &Vp = V(p, q);
                             if (sign_at(trim(E2.Y - E1.Y), a.t) == 0) return false;
                             const FieldValue Uy = value_at(U.Y, a.t), Py = value_at(Vp.Y, a.t);
                             if (sgn(Uy - Py) <= 0) return false;
@@ -1853,6 +1956,8 @@ class TypeF {
     bool convex_;
     bool has_collinear_ = false;
     ThalesScreen thales_;
+    std::vector<std::array<LocalLin, 4>> V_;
+    std::vector<std::array<fdetail::QLocalLin, 4>> Vq_;
     mutable Stats stats_;
     bool cross_check_ = false;
     bool reference_generation_ = false;
