@@ -52,6 +52,22 @@ namespace choi {
 using Rational = mpq_class;
 
 namespace detail {
+// Sign of b^2 - 4 a c for rationals a = an/ad, b = bn/bd, c = cn/cd, by integer products only
+// (issue #148): b^2 - 4ac = (bn^2 ad cd - 4 an cn bd^2) / (bd^2 ad cd), and bd^2 > 0. The
+// rational expression reduced each of its products and the difference by gcds.
+inline int quadratic_disc_sign(const Rational& a, const Rational& b, const Rational& c) {
+    mpz_class lhs, rhs;
+    mpz_mul(lhs.get_mpz_t(), b.get_num_mpz_t(), b.get_num_mpz_t());
+    mpz_mul(lhs.get_mpz_t(), lhs.get_mpz_t(), a.get_den_mpz_t());
+    mpz_mul(lhs.get_mpz_t(), lhs.get_mpz_t(), c.get_den_mpz_t());
+    mpz_mul(rhs.get_mpz_t(), a.get_num_mpz_t(), c.get_num_mpz_t());
+    mpz_mul(rhs.get_mpz_t(), rhs.get_mpz_t(), b.get_den_mpz_t());
+    mpz_mul(rhs.get_mpz_t(), rhs.get_mpz_t(), b.get_den_mpz_t());
+    mpz_mul_2exp(rhs.get_mpz_t(), rhs.get_mpz_t(), 2);
+    const int s = mpz_cmp(lhs.get_mpz_t(), rhs.get_mpz_t());
+    const int sign = s > 0 ? 1 : s < 0 ? -1 : 0;
+    return sign * mpz_sgn(a.get_den_mpz_t()) * mpz_sgn(c.get_den_mpz_t());
+}
 inline void to_fmpq(fmpq_t out, const Rational& q) {
     fmpq_set_mpq(out, q.get_mpq_t());
     fmpq_canonicalise(out);
@@ -169,17 +185,11 @@ class RealRoot {
             }
         }
         if (len == 3) {
-            Rational a = c[0], b = c[1], cc = c[2];
-            if (cc < 0) {
-                a = -a;
-                b = -b;
-                cc = -cc;
-            }
-            const Rational disc = b * b - Rational(4) * a * cc;
-            if (disc <= 0) CHOI_RP_BUMP(NonnegPrefilter);
-            if (disc < 0) return {};
-            if (disc == 0) {
-                const Rational r = -b / (Rational(2) * cc);
+            const int ds = detail::quadratic_disc_sign(c[0], c[1], c[2]);
+            if (ds <= 0) CHOI_RP_BUMP(NonnegPrefilter);
+            if (ds < 0) return {};
+            if (ds == 0) {
+                const Rational r = -c[1] / (Rational(2) * c[2]);
                 if (r < 0) return {};
                 return {RealRoot(r)};
             }

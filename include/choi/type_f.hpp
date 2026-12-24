@@ -1167,8 +1167,6 @@ class TypeF {
     }
 
    private:
-    // Fast nonnegative roots of a degree <= 2 polynomial in quadrant q without locking the
-    // global RealRoot memo when no root exists or the root is rational.
     // Outward-rounded double bounds of an arb ball.
     static void ball_bounds(const arb_t x, double& lo, double& hi) {
         arf_t f;
@@ -1225,36 +1223,22 @@ class TypeF {
         return ok;
     }
 
-    static std::vector<RealRoot> fast_nonneg_roots(const Poly& p0) {
-        const Poly p = trim(p0);
+    // Fast nonnegative roots of a degree <= 2 polynomial in quadrant q without locking the
+    // global RealRoot memo when no root exists or the root is rational.
+    static std::vector<RealRoot> fast_nonneg_roots(const Poly& p) {
+        size_t len = p.size();  // ignoring trailing zeros, without a trimmed copy
+        while (len > 0 && p[len - 1] == 0) --len;
         std::vector<RealRoot> out;
-        if (p.size() < 2) return out;
-        if (p.size() == 2) {
+        if (len < 2) return out;
+        if (len == 2) {
             const Rational r = -p[0] / p[1];
             if (r >= 0) out.emplace_back(r);
             return out;
         }
-        if (p.size() == 3) {
-            Rational a = p[0], b = p[1], c = p[2];
-            if (c < 0) {
-                a = -a;
-                b = -b;
-                c = -c;
-            }
-            // c > 0: if a > 0 and b >= 0 then a + b*t + c*t^2 > 0 for all t >= 0.
-            if (a > 0 && b >= 0) return out;
-            const Rational disc = b * b - Rational(4) * a * c;
-            if (disc < 0) return out;
-            if (disc == 0) {
-                const Rational r = -b / (Rational(2) * c);
-                if (r >= 0) out.emplace_back(r);
-                return out;
-            }
-        }
-        const RealRoot zero(Rational(0));
-        for (auto& r : RealRoot::real_roots(p))
-            if (r >= zero) out.push_back(std::move(r));
-        return out;
+        // The roots t >= 0 directly (issue #148): nonneg_real_roots screens quadratics by the
+        // sign of the discriminant in integers and Descartes' rule, and skips building the
+        // negative roots that were filtered out here before. Same roots, in the same order.
+        return RealRoot::nonneg_real_roots(p);
     }
 
     // The DSs: candidates from the events of cases (1) and (2), over the full turn.

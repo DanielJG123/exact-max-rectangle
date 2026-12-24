@@ -544,6 +544,37 @@ int main() {
 #else
     std::cout << "ProjectMIR sources not found: cross-check skipped\n";
 #endif
+    // quadratic_disc_sign (issue #148) against the rational b^2 - 4ac, with zero, integer,
+    // rational and non-canonical negative-denominator coefficients; and nonneg_real_roots on
+    // quadratics (zero, double, rational and irrational roots) against real_roots_reference.
+    {
+        int cases = 0;
+        for (int trial = 0; trial < 3000; ++trial) {
+            Rational q[3];
+            for (auto& x : q) {
+                const long num = static_cast<long>(g() % 61) - 30;
+                const long den = trial % 3 == 0 ? 1 : static_cast<long>(1 + g() % 12);
+                mpz_set_si(x.get_num_mpz_t(), num);
+                mpz_set_si(x.get_den_mpz_t(), trial % 5 == 1 ? -den : den);  // not canonicalised
+            }
+            Rational c0 = q[0], c1 = q[1], c2 = q[2];
+            c0.canonicalize();
+            c1.canonicalize();
+            c2.canonicalize();
+            const Rational disc = c1 * c1 - Rational(4) * c0 * c2;
+            check(choi::detail::quadratic_disc_sign(q[0], q[1], q[2]) == sgn(disc),
+                  "quadratic_disc_sign differs from the rational discriminant");
+            if (c2 != 0) {
+                const std::vector<Rational> c{c0, c1, c2};
+                std::vector<RealRoot> want;
+                for (const auto& x : RealRoot::real_roots_reference(c))
+                    if (!(x < RealRoot(Rational(0)))) want.push_back(x);
+                check(RealRoot::nonneg_real_roots(c) == want, "nonneg_real_roots of a quadratic differs from the reference");
+            }
+            ++cases;
+        }
+        check(cases == 3000, "quadratic discriminant: cases ran");
+    }
     std::cout << "test_algebraic: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
