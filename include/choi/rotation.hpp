@@ -279,14 +279,31 @@ inline bool no_root_in(const Poly& p, const Rational& a, const std::optional<Rat
 struct LocalLin {
     Poly X, Y;
 };
+// Rotating (X, Y) to (Y, -X) once per quadrant gives, for q = 0..3, X0 = x, y, -x, -y and
+// Y0 = y, -x, -y, x; then X = X0 + Y0 t and Y = Y0 - X0 t. The coefficients are built in place:
+// the loop of rational temporaries and by-value trims was 4.8% of g2-mild-n64-s0 (issue #160).
 inline LocalLin local_lin(const prs::Point& p, int quadrant) {
-    Rational X = p.x, Y = p.y;
-    for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
-        Rational nx = Y, ny = -X;
-        X = nx;
-        Y = ny;
-    }
-    return {trim({X, Y}), trim({Y, -X})};
+    const int q = ((quadrant % 4) + 4) % 4;
+    const Rational& a = (q % 2 == 0) ? p.x : p.y;  // |X0|
+    const Rational& b = (q % 2 == 0) ? p.y : p.x;  // |Y0|
+    const bool neg_a = q >= 2, neg_b = q == 1 || q == 2;
+    auto put = [](Poly& P, const Rational& v, bool neg) {
+        P.emplace_back(v);
+        if (neg) mpq_neg(P.back().get_mpq_t(), P.back().get_mpq_t());
+    };
+    auto trim_in_place = [](Poly& P) {
+        while (!P.empty() && sgn(P.back()) == 0) P.pop_back();
+    };
+    LocalLin r;
+    r.X.reserve(2);
+    r.Y.reserve(2);
+    put(r.X, a, neg_a);
+    put(r.X, b, neg_b);
+    put(r.Y, b, neg_b);
+    put(r.Y, a, !neg_a);
+    trim_in_place(r.X);
+    trim_in_place(r.Y);
+    return r;
 }
 
 // Roots t >= 0 of p in quadrant q, as angles (q unchanged), increasing. An identically

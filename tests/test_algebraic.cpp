@@ -237,6 +237,30 @@ int main() {
             check_quad("quad dyadic random " + std::to_string(k), c);
         }
     }
+    // local_lin (issue #160) against repeated rotation (X, Y) -> (Y, -X), in every quadrant
+    // (negative ones included), with zero coordinates.
+    {
+        auto naive = [](const prs::Point& p, int quadrant) {
+            Rational X = p.x, Y = p.y;
+            for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
+                Rational nx = Y, ny = -X;
+                X = nx;
+                Y = ny;
+            }
+            return choi::LocalLin{choi::trim({X, Y}), choi::trim({Y, -X})};
+        };
+        int cases = 0;
+        for (int trial = 0; trial < 400; ++trial) {
+            auto coord = [&]() { return g() % 3 == 0 ? Rational(0) : Rational(static_cast<long>(g() % 2001) - 1000, 7); };
+            const prs::Point p{coord(), coord()};
+            for (int q = -5; q <= 5; ++q) {
+                const choi::LocalLin got = choi::local_lin(p, q), want = naive(p, q);
+                check(got.X == want.X && got.Y == want.Y, "local_lin: differs from repeated rotation");
+                ++cases;
+            }
+        }
+        check(cases == 4400, "local_lin: cases ran");
+    }
     // Issue #165: sign_before from the derivatives at x equals the earlier sampling of p at a
     // rational between x and the nearest real root of p below it, on products with repeated
     // roots at x (rational and irrational), at 0 and nowhere near x.
@@ -279,6 +303,61 @@ int main() {
         check(choi::sign_before(choi::Poly{}, RealRoot(Rational(1))) == 0, "sign_before of the zero polynomial");
         check(choi::sign_before(choi::Poly{Rational(-5)}, sqrt2) == -1, "sign_before of a constant");
         check(cases == 120, "sign_before cases ran");
+    }
+    // One-pass loading into FLINT (issue #160): load_fmpq_poly equals coefficient-by-coefficient
+    // fmpq_poly_set_coeff_fmpq, and load_scaled_fmpz_poly is a positive multiple of its
+    // numerator, on integer, rational, non-reduced and negative-denominator inputs, with zero
+    // and trailing-zero coefficients, into reused (nonzero) outputs.
+    {
+        fmpq_poly_t got, want;
+        fmpq_poly_init(got);
+        fmpq_poly_init(want);
+        fmpz_poly_t z, zn;
+        fmpz_poly_init(z);
+        fmpz_poly_init(zn);
+        fmpq_t f;
+        fmpq_init(f);
+        int cases = 0;
+        for (int trial = 0; trial < 2000; ++trial) {
+            std::vector<Rational> c(static_cast<size_t>(g() % 8));
+            for (auto& x : c) {
+                const long num = static_cast<long>(g() % 2001) - 1000;
+                long den = trial % 4 == 0 ? 1 : static_cast<long>(1 + g() % (trial % 4 == 1 ? 12 : 100003));
+                if (trial % 7 == 3) den = -den;
+                mpz_set_si(x.get_num_mpz_t(), num);
+                mpz_set_si(x.get_den_mpz_t(), den);  // deliberately not canonicalised
+                if (g() % 4 == 0) x = 0;
+            }
+            fmpq_poly_zero(want);
+            for (size_t i = 0; i < c.size(); ++i) {
+                choi::detail::to_fmpq(f, c[i]);
+                fmpq_poly_set_coeff_fmpq(want, static_cast<slong>(i), f);
+            }
+            choi::detail::load_fmpq_poly(got, c);
+            check(fmpq_poly_equal(got, want) != 0, "load_fmpq_poly: differs from set_coeff loading");
+            fmpq_poly_get_numerator(zn, want);
+            choi::detail::load_scaled_fmpz_poly(z, c);
+            check(fmpz_poly_degree(z) == fmpz_poly_degree(zn), "load_scaled_fmpz_poly: degree");
+            if (!fmpz_poly_is_zero(zn)) {
+                // z = k * zn for an integer k > 0.
+                fmpz_t k, r;
+                fmpz_init(k);
+                fmpz_init(r);
+                fmpz_fdiv_qr(k, r, fmpz_poly_lead(z), fmpz_poly_lead(zn));
+                check(fmpz_is_zero(r) && fmpz_sgn(k) > 0, "load_scaled_fmpz_poly: positive integer multiple");
+                fmpz_poly_scalar_mul_fmpz(zn, zn, k);
+                check(fmpz_poly_equal(z, zn) != 0, "load_scaled_fmpz_poly: multiple of the numerator");
+                fmpz_clear(k);
+                fmpz_clear(r);
+            }
+            ++cases;
+        }
+        fmpq_clear(f);
+        fmpz_poly_clear(z);
+        fmpz_poly_clear(zn);
+        fmpq_poly_clear(got);
+        fmpq_poly_clear(want);
+        check(cases == 2000, "one-pass loading: cases ran");
     }
     // Issue #102 exact-versus-ball sign, compare_filtered, and poly_sign differential tests:
     // build random expression trees in Q(r) with +, -, *, /, including exact cancellations to 0
@@ -544,6 +623,37 @@ int main() {
 #else
     std::cout << "ProjectMIR sources not found: cross-check skipped\n";
 #endif
+    // quadratic_disc_sign (issue #148) against the rational b^2 - 4ac, with zero, integer,
+    // rational and non-canonical negative-denominator coefficients; and nonneg_real_roots on
+    // quadratics (zero, double, rational and irrational roots) against real_roots_reference.
+    {
+        int cases = 0;
+        for (int trial = 0; trial < 3000; ++trial) {
+            Rational q[3];
+            for (auto& x : q) {
+                const long num = static_cast<long>(g() % 61) - 30;
+                const long den = trial % 3 == 0 ? 1 : static_cast<long>(1 + g() % 12);
+                mpz_set_si(x.get_num_mpz_t(), num);
+                mpz_set_si(x.get_den_mpz_t(), trial % 5 == 1 ? -den : den);  // not canonicalised
+            }
+            Rational c0 = q[0], c1 = q[1], c2 = q[2];
+            c0.canonicalize();
+            c1.canonicalize();
+            c2.canonicalize();
+            const Rational disc = c1 * c1 - Rational(4) * c0 * c2;
+            check(choi::detail::quadratic_disc_sign(q[0], q[1], q[2]) == sgn(disc),
+                  "quadratic_disc_sign differs from the rational discriminant");
+            if (c2 != 0) {
+                const std::vector<Rational> c{c0, c1, c2};
+                std::vector<RealRoot> want;
+                for (const auto& x : RealRoot::real_roots_reference(c))
+                    if (!(x < RealRoot(Rational(0)))) want.push_back(x);
+                check(RealRoot::nonneg_real_roots(c) == want, "nonneg_real_roots of a quadratic differs from the reference");
+            }
+            ++cases;
+        }
+        check(cases == 3000, "quadratic discriminant: cases ran");
+    }
     std::cout << "test_algebraic: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }
