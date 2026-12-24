@@ -77,6 +77,44 @@ int main() {
             check(half, "rational root 1/2 found exactly");
         }
     }
+    // t^2 + 1 divided out before factoring (issue #160): random polynomials times (1 + t^2), some
+    // also times rational linear factors, repeated factors, a zero root or a second 1 + t^2,
+    // against real_roots_reference, for real_roots and nonneg_real_roots.
+    {
+        auto mul = [](const std::vector<Rational>& a, const std::vector<Rational>& b) {
+            std::vector<Rational> out(a.size() + b.size() - 1, Rational(0));
+            for (size_t i = 0; i < a.size(); ++i)
+                for (size_t j = 0; j < b.size(); ++j) out[i + j] += a[i] * b[j];
+            return out;
+        };
+        const std::vector<Rational> circle{Rational(1), Rational(0), Rational(1)};
+        int cases = 0;
+        for (int trial = 0; trial < 600; ++trial) {
+            std::vector<Rational> r(static_cast<size_t>(1 + g() % 6));
+            for (auto& x : r) {
+                x = Rational(static_cast<long>(g() % 2001) - 1000, static_cast<long>(1 + g() % 50));
+                x.canonicalize();
+            }
+            if (r.back() == 0) r.back() = 1;
+            std::vector<Rational> c = mul(r, circle);
+            if (trial % 3 == 0) {
+                Rational root(static_cast<long>(g() % 41) - 20, static_cast<long>(1 + g() % 7));
+                root.canonicalize();
+                c = mul(c, {-root, Rational(1)});
+            }
+            if (trial % 5 == 0) c = mul(c, r);                 // a repeated factor
+            if (trial % 7 == 0) c = mul(c, {Rational(0), Rational(1)});  // a zero root
+            if (trial % 11 == 0) c = mul(c, circle);           // (1 + t^2)^2
+            const auto ref = RealRoot::real_roots_reference(c);
+            check(RealRoot::real_roots(c) == ref, "real_roots with a 1 + t^2 factor differs from the reference");
+            std::vector<RealRoot> ref_nonneg;
+            for (const auto& x : ref)
+                if (!(x < RealRoot(Rational(0)))) ref_nonneg.push_back(x);
+            check(RealRoot::nonneg_real_roots(c) == ref_nonneg, "nonneg_real_roots with a 1 + t^2 factor differs from the reference");
+            ++cases;
+        }
+        check(cases == 600, "1 + t^2 stripping: cases ran");
+    }
     // Issue #102 differential tests for real_roots / nonneg_real_roots against real_roots_reference:
     // repeated factors, zero roots with multiplicity, negative-only / zero-only / no-real roots,
     // products of irreducible cubics and quartics, reducible quadratics with square discriminants,
@@ -323,6 +361,57 @@ int main() {
             }
         }
     }
+    // no_root_in (issue #150): whenever it claims no root in [a, b] or [a, +infinity), exact
+    // isolation must find none there; it must also decide easy cases, and see roots at the ends.
+    {
+        int claimed = 0, cases = 0;
+        for (int trial = 0; trial < 600; ++trial) {
+            // A product of linear factors with rational roots in [-3, 3] times a random factor.
+            std::vector<Rational> p{Rational(coef(g), static_cast<int>(1 + g() % 4))};
+            if (p[0] == 0) p[0] = 1;
+            const int nroots = static_cast<int>(g() % 4);
+            for (int r = 0; r < nroots; ++r) {
+                const Rational x(static_cast<int>(g() % 13) - 6, 2);
+                std::vector<Rational> q(p.size() + 1, Rational(0));
+                for (size_t i = 0; i < p.size(); ++i) {
+                    q[i + 1] += p[i];
+                    q[i] -= p[i] * x;
+                }
+                p = q;
+            }
+            const int extra = static_cast<int>(g() % 4);
+            std::vector<Rational> f(static_cast<size_t>(extra + 1));
+            for (auto& c : f) c = Rational(coef(g), static_cast<int>(1 + g() % 3));
+            if (f.back() == 0) f.back() = 1;
+            std::vector<Rational> h(p.size() + f.size() - 1, Rational(0));
+            for (size_t i = 0; i < p.size(); ++i)
+                for (size_t j = 0; j < f.size(); ++j) h[i + j] += p[i] * f[j];
+            const Rational a(static_cast<int>(g() % 17) - 8, static_cast<int>(1 + g() % 3));
+            std::optional<Rational> b;
+            if (trial % 3 != 0) b = a + Rational(static_cast<int>(1 + g() % 12), static_cast<int>(1 + g() % 4));
+            bool has_zero_poly = true;
+            for (const auto& c : h) has_zero_poly = has_zero_poly && c == 0;
+            if (has_zero_poly) continue;
+            ++cases;
+            if (!choi::no_root_in(h, a, b)) continue;
+            ++claimed;
+            const RealRoot ra(a);
+            for (const RealRoot& x : RealRoot::real_roots(h)) {
+                const bool inside = x >= ra && (!b || x <= RealRoot(*b));
+                check(!inside, "no_root_in: claimed no root, but exact isolation finds one in the interval");
+            }
+        }
+        check(cases > 500 && claimed > 100, "no_root_in: decides a reasonable share of cases");
+        // Roots exactly at the ends are seen; constants have no roots.
+        check(!choi::no_root_in({Rational(-1), Rational(1)}, Rational(1), Rational(2)), "no_root_in: root at a");
+        check(!choi::no_root_in({Rational(-2), Rational(1)}, Rational(1), Rational(2)), "no_root_in: root at b");
+        check(!choi::no_root_in({Rational(-5), Rational(1)}, Rational(1), std::nullopt), "no_root_in: root beyond a");
+        check(choi::no_root_in({Rational(-5), Rational(1)}, Rational(1), Rational(2)), "no_root_in: root beyond b");
+        check(choi::no_root_in({Rational(3)}, Rational(0), std::nullopt), "no_root_in: a nonzero constant");
+        check(choi::no_root_in({Rational(1), Rational(0), Rational(1)}, Rational(0), Rational(5)), "no_root_in: 1 + t^2");
+        // Descartes cannot tell on a wide interval: 1 + t^2 on [-5, 5] maps to 26 - 48 s + 26 s^2.
+        check(!choi::no_root_in({Rational(1), Rational(0), Rational(1)}, Rational(-5), Rational(5)), "no_root_in: undecided");
+    }
     // poly_sign at rational points (issue #160): its double-precision screen must agree with
     // exact rational evaluation, also at exact roots, within 10^-40 of a root, and with
     // coefficients or points outside the range of a double.
@@ -367,6 +456,47 @@ int main() {
             ++cases;
         }
         check(cases == 400, "poly_sign at a rational: cases ran");
+    }
+    // Poly +, - and * (issue #160) against the term-by-term definitions, with integer, rational
+    // and mixed coefficients, zero coefficients, cancellation to lower degree, and empty operands.
+    {
+        using choi::operator*;
+        using choi::operator+;
+        using choi::operator-;
+        auto naive_mul = [](const choi::Poly& a, const choi::Poly& b) {
+            if (a.empty() || b.empty()) return choi::Poly{};
+            choi::Poly r(a.size() + b.size() - 1, Rational(0));
+            for (size_t i = 0; i < a.size(); ++i)
+                for (size_t j = 0; j < b.size(); ++j) r[i + j] += a[i] * b[j];
+            return choi::trim(r);
+        };
+        auto naive_add = [](const choi::Poly& a, const choi::Poly& b, int s) {
+            choi::Poly r(std::max(a.size(), b.size()), Rational(0));
+            for (size_t i = 0; i < a.size(); ++i) r[i] += a[i];
+            for (size_t i = 0; i < b.size(); ++i) r[i] += s * b[i];
+            return choi::trim(r);
+        };
+        auto random_poly = [&](int kind) {
+            choi::Poly p(static_cast<size_t>(g() % 6));
+            for (auto& c : p) {
+                const long num = static_cast<long>(g() % 2001) - 1000;
+                c = kind == 0 ? Rational(num) : Rational(num, static_cast<long>(1 + g() % (kind == 1 ? 9 : 1000003)));
+                c.canonicalize();  // Rational(num, den) does not reduce
+                if (g() % 4 == 0) c = 0;
+            }
+            return choi::trim(p);
+        };
+        int cases = 0;
+        for (int trial = 0; trial < 3000; ++trial) {
+            const choi::Poly a = random_poly(trial % 3), b = random_poly((trial / 3) % 3);
+            check(a * b == naive_mul(a, b), "Poly *: differs from the term-by-term product");
+            check(a + b == naive_add(a, b, 1), "Poly +: differs from the term-by-term sum");
+            check(a - b == naive_add(a, b, -1), "Poly -: differs from the term-by-term difference");
+            check((a - a).empty(), "Poly -: a - a is not empty");
+            for (const auto& c : a * b) check(c.get_den() > 0 && gcd(c.get_num(), c.get_den()) == 1, "Poly *: not canonical");
+            ++cases;
+        }
+        check(cases == 3000, "Poly arithmetic: cases ran");
     }
     // Field arithmetic: (a + b r)(c + d r) evaluated two ways; distributivity; sign of r^2 - r*r.
     for (const auto& p : polys) {

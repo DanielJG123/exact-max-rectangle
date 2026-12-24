@@ -324,7 +324,8 @@ int main(int argc, char** argv) {
         }
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::cout << "rotations " << rotations << ", pairs " << stats.pairs << ", theta_Z " << stats.theta_z << ", corner searches "
+    std::cout << "rotations " << rotations << ", pairs " << stats.pairs << ", theta_Z " << stats.theta_z
+              << ", derivatives with no root in I " << stats.root_skips << ", corner searches "
               << stats.searches << ", containment checks " << stats.checks << ", shots " << stats.shots
               << " (most triangles in one " << stats.max_faces << ")\n"
               << "reference B3 local maxima " << ref_total << ": matched " << matched << " (required " << required
