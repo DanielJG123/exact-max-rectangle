@@ -10,7 +10,8 @@
 // timed instead, one row per polygon with part "largest" (spec/03 3.22). With `--stats` in
 // pruned mode, extra rows are also emitted for the fastest repeat's LargestStats stages
 // ("stage_setup", "stage_a_to_e", "stage_f_generate", "stage_f_evaluate") and F pruning
-// work counters ("counter_f_evaluated", "counter_f_pruned").
+// work counters ("counter_f_evaluated", "counter_f_pruned"), and the candidates the final exact
+// containment gate rejected ("counter_invalid_candidates": 0 in a correct solver, issue #155).
 //
 // With `--check`, runs both the full per-type solver (largest_rectangles_by_type_all) and the
 // pruned single-thread solver (largest_all), compares their full tied optimum sets with exact
@@ -558,6 +559,8 @@ int main(int argc, char** argv) {
                         row(name, P.size(), k, "stage_f_evaluate", best_st.f_evaluate_seconds, nullptr);
                         row(name, P.size(), k, "counter_f_evaluated", static_cast<double>(best_st.f_evaluated), nullptr);
                         row(name, P.size(), k, "counter_f_pruned", static_cast<double>(best_st.f_pruned), nullptr);
+                        row(name, P.size(), k, "counter_invalid_candidates", static_cast<double>(best_st.invalid_candidates),
+                            nullptr);
                     }
                     continue;
                 }

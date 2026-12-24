@@ -100,7 +100,10 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring) {
         }
         check(clear, where + ": an edge of P cuts the rectangle");
     }
-    const auto fast = choi::largest(P, nullptr, 4);
+    choi::LargestStats fast_stats;
+    const auto fast = choi::largest(P, &fast_stats, 4);
+    // Reported per call too (issue #155): the final gate rejects nothing in general position.
+    check(fast_stats.invalid_candidates == 0, name + ": the final containment gate rejected a candidate");
     check(fast.has_value() == overall.has_value(), name + ": largest and largest_rectangle disagree on existence");
     if (fast && overall) {
         bool same = fast->type == overall->type && fast->area == overall->area;
@@ -114,10 +117,41 @@ static void check_polygon(const std::string& name, const prs_test::Ring& ring) {
     std::cout << "\n";
 }
 
+// Issue #155: the final gate's test for Type A squares, in all four directions of the first
+// side, inside and across the notch of an L-shaped polygon.
+static void check_square_gate() {
+    using choi::Rational;
+    auto pt = [](Rational x, Rational y) { return prs::Point(x, y); };
+    // L-shape: [0, 4] x [0, 4] without (2, 4] x (2, 4].
+    const prs::SimplePolygon L(std::vector<prs::Point>{pt(0, 0), pt(4, 0), pt(4, 2), pt(2, 2), pt(2, 4), pt(0, 4)});
+    // The square with diagonal (cx - h, cy - h) .. (cx + h, cy + h), corners listed from the
+    // corner k (0..3) on, counterclockwise: the first side points in each of four directions.
+    auto square = [&](Rational cx, Rational cy, Rational hx, Rational hy, int k) {
+        // Corners counterclockwise: centre + (hx, hy) turned by 0, 90, 180, 270 degrees.
+        std::array<prs::Point, 4> c = {pt(cx - hx, cy - hy), pt(cx + hy, cy - hx), pt(cx + hx, cy + hy), pt(cx - hy, cy + hx)};
+        std::array<prs::Point, 4> r;
+        for (int i = 0; i < 4; ++i) r[static_cast<size_t>(i)] = c[static_cast<size_t>((i + k) % 4)];
+        return r;
+    };
+    for (int k = 0; k < 4; ++k) {
+        const std::string where = "square gate, start " + std::to_string(k);
+        // Axis-parallel and tilted squares in the lower-left arm.
+        check(choi::largest_detail::square_in_polygon(L, square(1, 1, Rational(1, 2), Rational(1, 2), k)), where + ": inside");
+        check(choi::largest_detail::square_in_polygon(L, square(1, 1, Rational(1, 2), Rational(1, 5), k)), where + ": tilted inside");
+        check(choi::largest_detail::square_in_polygon(L, square(1, 1, 1, 1, k)), where + ": touching the boundary");
+        // Across the notch (corner (3, 3) is outside), and outside altogether.
+        check(!choi::largest_detail::square_in_polygon(L, square(2, 2, 1, 1, k)), where + ": across the notch");
+        check(!choi::largest_detail::square_in_polygon(L, square(Rational(5, 2), Rational(5, 2), Rational(1, 4), Rational(1, 7), k)),
+              where + ": in the notch");
+        check(!choi::largest_detail::square_in_polygon(L, square(1, 1, Rational(3, 2), Rational(1, 3), k)), where + ": through a wall");
+    }
+}
+
 int main(int argc, char** argv) {
     // Issue #102: cross-check every ArbFilterFT rejection in TypeF::feasible_by_rays against
     // exact FieldValue feasibility throughout the test_largest run.
     const choi::TypeF::ArbCrossCheckScope arb_cross_check;
+    check_square_gate();
     if (argc > 1 && std::string(argv[1]).find_first_not_of("0123456789") != std::string::npos) {
         std::ifstream in(argv[1]);
         if (!in) {

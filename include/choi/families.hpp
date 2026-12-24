@@ -84,15 +84,7 @@ inline Frac reduced(const Frac& f) {
     fmpq_poly_init(n);
     fmpq_poly_init(d);
     fmpq_poly_init(g);
-    auto load = [](fmpq_poly_t out, const Poly& p) {
-        fmpq_t c;
-        fmpq_init(c);
-        for (size_t i = 0; i < p.size(); ++i) {
-            detail::to_fmpq(c, p[i]);
-            fmpq_poly_set_coeff_fmpq(out, static_cast<slong>(i), c);
-        }
-        fmpq_clear(c);
-    };
+    auto load = [](fmpq_poly_t out, const Poly& p) { detail::load_fmpq_poly(out, p); };
     auto store = [](const fmpq_poly_t in) {
         Poly p;
         fmpq_t c;

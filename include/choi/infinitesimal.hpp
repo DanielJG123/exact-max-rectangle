@@ -88,12 +88,7 @@ class Infinitesimal {
         fmpq_poly_init(g);
         fmpq_t c;
         fmpq_init(c);
-        auto to = [&](fmpq_poly_t out, const Poly& p) {
-            for (size_t i = 0; i < p.size(); ++i) {
-                detail::to_fmpq(c, p[i]);
-                fmpq_poly_set_coeff_fmpq(out, static_cast<slong>(i), c);
-            }
-        };
+        auto to = [&](fmpq_poly_t out, const Poly& p) { detail::load_fmpq_poly(out, p); };
         auto from = [&](Poly& out, const fmpq_poly_t p) {
             out.assign(static_cast<size_t>(fmpq_poly_length(p)), Rational(0));
             for (slong i = 0; i < fmpq_poly_length(p); ++i) {

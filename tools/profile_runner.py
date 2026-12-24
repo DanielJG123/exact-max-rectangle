@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 STAGE_PARTS = ("stage_setup", "stage_a_to_e", "stage_f_generate", "stage_f_evaluate")
-COUNTER_PARTS = ("counter_f_evaluated", "counter_f_pruned")
+COUNTER_PARTS = ("counter_f_evaluated", "counter_f_pruned", "counter_invalid_candidates")
 FULL_TYPE_PARTS = ("setup", "A", "B1", "B2", "B3", "C", "D", "E", "F", "total")
 # <family>-n<n>-s<seed>, or for the notched family (#156) notched-n<n>-k<k>-d<depth>-s<seed>,
 # optionally translated (benchmark.py translate) with the suffix -o<offset>.
@@ -566,6 +566,8 @@ class ProgressReporter:
                 tot_f = ev + pr
                 pct = (100.0 * pr / tot_f) if tot_f > 0 else 0.0
                 detail += f", F={ev}/{tot_f} {pct:.0f}% pruned"
+            if counters.get("invalid_candidates"):
+                detail += f", {counters['invalid_candidates']} REJECTED BY THE FINAL GATE"
             detail += ")"
         elif status == "timeout":
             detail = f"TIMEOUT ({record['process_seconds']:.1f}s)"
@@ -1105,6 +1107,17 @@ def write_summary_artifacts(
                 for item in unexpected_checks:
                     lines.append(f"| `{item['case']}` | `{item['status']}` | {item['detail']} |")
                 lines.append("")
+
+    # Candidates rejected by the final exact containment gate (issue #155): each is a
+    # generator bug, discarded without changing the answer, and must not pass unnoticed.
+    gate = [(r["case"], r["mode"], r["counters"]["invalid_candidates"]) for r in all_records
+            if (r.get("counters") or {}).get("invalid_candidates")]
+    if gate:
+        lines.extend([
+            f"> [!CAUTION]\n> **Final containment gate:** `{len(gate)}` run(s) rejected candidates (a generator bug; the answers are unaffected). Cases: "
+            + ", ".join(f"`{c}` ({m}: {n})" for c, m, n in gate[:20]) + (" …" if len(gate) > 20 else ""),
+            "",
+        ])
 
     if ref_rows:
         matched = sum(1 for r in ref_rows if r["area_match"] == "yes")
