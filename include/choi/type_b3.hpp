@@ -56,10 +56,17 @@ class TypeB3 {
         long arb_misses = 0;      // vertex shots the ball walk proved to stop short (no exact walk)
         long arb_reaches = 0;     // vertex shots the ball walk proved to pass their corner
         long arb_disagreements = 0;  // with cross_check_arb(): a ball decision the exact walk contradicts
+        long mid_skips = 0;  // Mid derivatives with no root where Mid is active, not isolated (#150)
     };
     // Tests: run the exact walk after every ball-walk decision too, counting disagreements.
     static std::atomic<bool>& cross_check_arb() {
         static std::atomic<bool> on{false};
+        return on;
+    }
+
+    // Tests: turn off the Mid-region skip (mid_root_free) to compare the maxima with and without it.
+    static std::atomic<bool>& mid_region_skip() {
+        static std::atomic<bool> on{true};
         return on;
     }
 
@@ -324,6 +331,49 @@ class TypeB3 {
         if (s1_sign > 0) return Shape::EndB;
         return Shape::Mid;
     }
+    // True if g has no root in [lo, hi] ([lo, +infinity) when hi is empty) at which Mid is active
+    // on either side (issue #150); false when that cannot be proved. Mid is active where s >= 0
+    // and s - 1 <= 0 (shape_of), and the shape is constant on each open piece between the real
+    // roots of s.N, s.D and s1.N, which have degree at most 2. Those roots are enclosed in rational
+    // intervals (overlapping ones merged) and the shape of each gap between enclosures is read at
+    // a rational point inside it. g is then proved root-free by Descartes' rule (on balls first,
+    // exactly if the balls cannot tell) on every enclosure and on every gap where Mid is active.
+    // Any other root of g lies inside a piece of another shape, so the shape is not Mid just before
+    // or after it, and the root loop would skip it. On the office plans this holds for about 85%
+    // of the Mid derivatives (degree 6), whose exact roots were 10% of the run time.
+    static bool mid_root_free(const ChartData& cd, const Poly& g, const Rational& lo, const std::optional<Rational>& hi) {
+        if (lo < 0) return false;  // the enclosures below are of the roots t >= 0 only
+        std::vector<std::pair<Rational, Rational>> encl;
+        for (const Poly* q : {&cd.s.N, &cd.s.D, &cd.s1.N}) {
+            if (q->size() < 2) continue;
+            for (const auto& x : RealRoot::nonneg_real_roots(*q)) {
+                if (x.is_rational()) encl.emplace_back(x.rational_value(), x.rational_value());
+                else encl.emplace_back(rational_below(x), rational_above(x));
+            }
+        }
+        std::sort(encl.begin(), encl.end());
+        const BallRootFree ball(g);
+        auto root_free = [&](const Rational& a, const std::optional<Rational>& b) { return ball(a, b) || no_root_in(g, a, b); };
+        auto mid_at = [&](const Rational& m) {
+            auto sg = [&](const Poly& q) { return q.empty() ? 0 : sgn(b_detail::eval_poly(q, m)); };
+            return shape_of(sg(cd.s.N) * sg(cd.s.D), sg(cd.s1.N) * sg(cd.s1.D)) == Shape::Mid;
+        };
+        Rational pos = lo;  // [lo, pos] is done
+        for (size_t i = 0; i < encl.size();) {
+            Rational a = encl[i].first, b = encl[i].second;
+            for (++i; i < encl.size() && encl[i].first <= b; ++i)
+                if (encl[i].second > b) b = encl[i].second;
+            if (b < lo) continue;
+            if (hi && a > *hi) break;
+            if (a > pos && mid_at(Rational((pos + a) / 2)) && !root_free(pos, a)) return false;
+            if (a < lo) a = lo;
+            if (hi && b > *hi) b = *hi;
+            if (!root_free(a, b)) return false;
+            if (b > pos) pos = b;
+        }
+        if (hi) return !(pos < *hi) || !mid_at(Rational((pos + *hi) / 2)) || root_free(pos, *hi);
+        return !mid_at(Rational(pos + 1)) || root_free(pos, std::nullopt);
+    }
     static int frac_sign_before(const Frac& f, const RealRoot& x) {
         return b_detail::sign_before(f.N, x) * b_detail::sign_before(f.D, x);
     }
@@ -472,6 +522,13 @@ class TypeB3 {
                 if (cd.g[k].size() < 2) continue;
                 if (no_root_in(cd.g[k], root_lo, root_hi)) {
                     ++stats_->root_skips;
+                    continue;
+                }
+                // The Mid derivative (degree 6, exact roots costly): skip it when it has no root
+                // where Mid is active, as every root it has would be skipped as inactive below.
+                if (k == static_cast<int>(Shape::Mid) && cd.g[k].size() > 3 &&
+                    mid_region_skip().load(std::memory_order_relaxed) && mid_root_free(cd, cd.g[k], root_lo, root_hi)) {
+                    ++stats_->mid_skips;
                     continue;
                 }
                 // lo >= 0 (chart parameters are nonnegative), so a negative root never passes the

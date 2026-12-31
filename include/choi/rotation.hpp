@@ -275,6 +275,84 @@ inline bool no_root_in(const Poly& p, const Rational& a, const std::optional<Rat
     return true;
 }
 
+// no_root_in on 64-bit balls (issue #150): p's coefficients are converted once, then each call
+// runs the same transformation in Arb. True only when every coefficient of H has a proven sign
+// and the signs do not change, so p has no root in [a, b] ([a, +infinity) when b is empty);
+// false when the balls cannot tell, and the caller then uses the exact test.
+class BallRootFree {
+   public:
+    explicit BallRootFree(const Poly& p) {
+        size_t len = p.size();
+        while (len > 0 && p[len - 1] == 0) --len;
+        len_ = static_cast<slong>(len);
+        c_ = _arb_vec_init(len_ > 0 ? len_ : 1);
+        fmpq_t f;
+        fmpq_init(f);
+        for (slong i = 0; i < len_; ++i) {
+            detail::to_fmpq(f, p[static_cast<size_t>(i)]);
+            arb_set_fmpq(c_ + i, f, prec);
+        }
+        fmpq_clear(f);
+    }
+    ~BallRootFree() { _arb_vec_clear(c_, len_ > 0 ? len_ : 1); }
+    BallRootFree(const BallRootFree&) = delete;
+    BallRootFree& operator=(const BallRootFree&) = delete;
+
+    bool operator()(const Rational& a, const std::optional<Rational>& b) const {
+        if (len_ < 2) return len_ == 1;
+        const slong d = len_ - 1;
+        arb_ptr H = _arb_vec_init(3 * len_);
+        arb_ptr Q = H + len_, next = Q + len_;
+        arb_t A, S;
+        arb_init(A);
+        arb_init(S);
+        fmpq_t f;
+        fmpq_init(f);
+        detail::to_fmpq(f, a);
+        arb_set_fmpq(A, f, prec);
+        if (b) {
+            detail::to_fmpq(f, *b);
+            arb_set_fmpq(S, f, prec);
+        } else {
+            arb_one(S);
+        }
+        fmpq_clear(f);
+        arb_set(H, c_ + d);
+        arb_one(Q);
+        for (slong i = d, k = 0; i-- > 0;) {
+            ++k;
+            for (slong j = 0; j <= k; ++j) {
+                arb_zero(next + j);
+                if (j < k) arb_mul(next + j, H + j, A, prec);
+                if (j > 0) arb_addmul(next + j, H + j - 1, S, prec);
+            }
+            _arb_vec_swap(H, next, k + 1);
+            if (b) {
+                for (slong j = k; j > 0; --j) arb_add(Q + j, Q + j, Q + j - 1, prec);
+                for (slong j = 0; j <= k; ++j) arb_addmul(H + j, c_ + i, Q + j, prec);
+            } else {
+                arb_add(H, H, c_ + i, prec);
+            }
+        }
+        bool ok = true;
+        int last = 0;
+        for (slong j = 0; j <= d && ok; ++j) {
+            const int s = arb_is_positive(H + j) ? 1 : arb_is_negative(H + j) ? -1 : 0;
+            if (s == 0 || (last != 0 && s != last)) ok = false;
+            last = s;
+        }
+        arb_clear(S);
+        arb_clear(A);
+        _arb_vec_clear(H, 3 * len_);
+        return ok;
+    }
+
+   private:
+    static constexpr slong prec = 64;
+    arb_ptr c_ = nullptr;
+    slong len_ = 0;
+};
+
 // Local coordinates of a fixed point in quadrant q: X = x0 + x1 t, Y = y0 + y1 t.
 struct LocalLin {
     Poly X, Y;
