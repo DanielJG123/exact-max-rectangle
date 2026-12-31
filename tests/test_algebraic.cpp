@@ -260,6 +260,21 @@ int main() {
             }
         }
         check(cases == 4400, "local_lin: cases ran");
+        // corner_on_line_lin (issue #160): the same polynomial as the general corner_on_line,
+        // trimmed, for local_lin coordinates (zero coordinates give shorter polynomials).
+        int corner_cases = 0;
+        for (int trial = 0; trial < 400; ++trial) {
+            auto coord = [&]() { return g() % 3 == 0 ? Rational(0) : Rational(static_cast<long>(g() % 2001) - 1000, 7); };
+            const prs::Point pt[4] = {{coord(), coord()}, {coord(), coord()}, {coord(), coord()}, {coord(), coord()}};
+            for (int q = 0; q < 4; ++q) {
+                const choi::LocalLin A = choi::local_lin(pt[0], q), B = choi::local_lin(pt[1], q), E1 = choi::local_lin(pt[2], q),
+                                     E2 = choi::local_lin(pt[3], q);
+                check(choi::corner_on_line_lin(A.X, B.Y, E1, E2) == choi::trim(choi::corner_on_line(choi::frac(A.X), choi::frac(B.Y), E1, E2)),
+                      "corner_on_line_lin: differs from corner_on_line");
+                ++corner_cases;
+            }
+        }
+        check(corner_cases == 1600, "corner_on_line_lin: cases ran");
     }
     // Issue #165: sign_before from the derivatives at x equals the earlier sampling of p at a
     // rational between x and the nearest real root of p below it, on products with repeated

@@ -512,6 +512,23 @@ inline Poly corner_on_line(const Frac& X, const Frac& Y, const LocalLin& E1, con
     const Poly dX = E2.X - E1.X, dY = E2.Y - E1.Y;
     return dX * (Y.N - E1.Y * Y.D) * X.D - dY * (X.N - E1.X * X.D) * Y.D;
 }
+// corner_on_line(frac(X), frac(Y), E1, E2), trimmed, for a corner whose X and Y are linear
+// polynomials (local_lin coordinates; issue #160): the products of linear factors expanded
+// coefficient by coefficient, without general polynomial arithmetic. On the event maps this
+// polynomial was most of the cost of the corner-on-edge alignments.
+inline Poly corner_on_line_lin(const Poly& X, const Poly& Y, const LocalLin& E1, const LocalLin& E2) {
+    if (X.size() > 2 || Y.size() > 2 || E1.X.size() > 2 || E1.Y.size() > 2 || E2.X.size() > 2 || E2.Y.size() > 2)
+        return trim(corner_on_line(frac(X), frac(Y), E1, E2));
+    static const Rational zero(0);
+    auto c = [](const Poly& p, size_t i) -> const Rational& { return i < p.size() ? p[i] : zero; };
+    // (u0 + u1 t)(v0 + v1 t) - (w0 + w1 t)(z0 + z1 t), with u = dX, v = Y - E1.Y, w = dY, z = X - E1.X.
+    const Rational u0 = c(E2.X, 0) - c(E1.X, 0), u1 = c(E2.X, 1) - c(E1.X, 1);
+    const Rational w0 = c(E2.Y, 0) - c(E1.Y, 0), w1 = c(E2.Y, 1) - c(E1.Y, 1);
+    const Rational v0 = c(Y, 0) - c(E1.Y, 0), v1 = c(Y, 1) - c(E1.Y, 1);
+    const Rational z0 = c(X, 0) - c(E1.X, 0), z1 = c(X, 1) - c(E1.X, 1);
+    Poly p{u0 * v0 - w0 * z0, u0 * v1 + u1 * v0 - w0 * z1 - w1 * z0, u1 * v1 - w1 * z1};
+    return trim(std::move(p));
+}
 
 // Local point evaluated at an angle.
 struct LocalValue {

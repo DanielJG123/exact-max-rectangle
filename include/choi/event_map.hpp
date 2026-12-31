@@ -368,7 +368,7 @@ class EventMap {
                                                     eval_ball(E2.Y, x));
                         };
                         for (const Angle& th :
-                             screened_quad_roots(corner_on_line(frac(LA.X), frac(LB.Y), E1, E2), q, maybe)) {
+                             screened_quad_roots(corner_on_line_lin(LA.X, LB.Y, E1, E2), q, maybe)) {
                             if (!upper_left(a, b, th)) continue;
                             const LocalValue r{value_at(LA.X, th.t), value_at(LB.Y, th.t)};
                             if (!on_closed_segment(local_at(P_.vertex(e), th), local_at(P_.vertex(P_.next(e)), th), r))
@@ -426,8 +426,8 @@ class EventMap {
                     const LocalLin LP = local_lin(Pp, q), LT = local_lin(Pt, q);
                     const LocalLin E1 = local_lin(P_.vertex(e), q), E2 = local_lin(P_.vertex(P_.next(e)), q);
                     for (bool left : {true, false}) {
-                        const Poly poly = left ? corner_on_line(frac(LT.X), frac(LP.Y), E1, E2)
-                                               : corner_on_line(frac(LP.X), frac(LT.Y), E1, E2);
+                        const Poly poly = left ? corner_on_line_lin(LT.X, LP.Y, E1, E2)
+                                               : corner_on_line_lin(LP.X, LT.Y, E1, E2);
                         // Balls first (issue #160): t lower-left of p, and the corner on e.
                         auto maybe = [&](const ArbFilterFT& x) {
                             const ArbFilterFT px = eval_ball(LP.X, x), py = eval_ball(LP.Y, x), tx = eval_ball(LT.X, x),
