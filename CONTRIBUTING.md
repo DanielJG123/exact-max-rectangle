@@ -64,8 +64,10 @@ cmake --build build --target experiments
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every pull request update and on pushes to `main` across
-Ubuntu and macOS runners. Branch protection requires the `Full CTest suite` check on pull
+`.github/workflows/ci.yml` runs on every pull request update and on pushes to `main` on
+Ubuntu runners. The macOS test job runs only when the workflow is started by hand
+(Actions > CI > Run workflow); the release workflow still builds and tests on macOS.
+Branch protection requires the `Full CTest suite` check on pull
 requests to `main`, which executes all registered CTest cases (including slower reference
 checks), validates archived profiling runs (`tools/profile_archive.py check`), and tests
 the relocated CMake package.

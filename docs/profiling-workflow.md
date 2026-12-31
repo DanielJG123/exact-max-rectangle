@@ -23,7 +23,7 @@ Open **Actions → Profile → Run workflow** (or use `gh workflow run profile.y
 | Input | Default | Purpose |
 | --- | --- | --- |
 | `solver_ref` | `""` (branch head) | Git ref/SHA of `exact-max-rectangle` to build and profile |
-| `workload` | `general-smoke` | `general-smoke` (11 cases), `general-stress` (89 cases), `general-all` (100 cases), `scaling-smoke`, `scaling-full`, `realistic` (the full `#11` corpus committed in `tests/corpus/realistic/`, any `corpus_tier`, with ProjectMIR reference areas; #132), `realistic-new-only` (explicit standalone `#11` `--new-only` subset, 0 ProjectMIR references), or `dissertation-preassembled` (validated preassembled `#11` profile with `projectmir_reference.jsonl`) |
+| `workload` | `general-smoke` | `general-smoke` (11 cases), `general-stress` (89 cases), `general-all` (100 cases), `scaling-smoke`, `scaling-full`, `scaling-notched` (84 convex polygons with k = 0–8 notches at n = 16, 24, 32; #156), `scaling-translated` (36 notched polygons translated exactly by 0, 10³, 10⁶, 10⁷; #156), `realistic` (the full `#11` corpus committed in `tests/corpus/realistic/`, any `corpus_tier`, with ProjectMIR reference areas; #132), `realistic-new-only` (explicit standalone `#11` `--new-only` subset, 0 ProjectMIR references), or `dissertation-preassembled` (validated preassembled `#11` profile with `projectmir_reference.jsonl`) |
 | `modes` | `full 1 4` | Interleaved solver modes (`full` = per-type `largest_rectangles_by_type`; integers = pruned `largest()` thread counts) |
 | `repeats` | `3` | Interleaved repeats per `(case, mode)` for median, min, max, and spread |
 | `timeout_seconds` | `120` | Per-invocation timeout (use `300`+ for stress runs) |

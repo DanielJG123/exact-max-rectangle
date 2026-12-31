@@ -27,6 +27,7 @@ enum Counter : std::size_t {
     QuadZeroDisc,    //   a double rational root
     QuadSquareDisc,  //   two rational roots
     QuadIrrational,  //   irrational roots, from the quadratic formula in Arb (timed)
+    CircleStripped,  // degree >= 3: the factor t^2 + 1 divided out before the rest
     HighSturmSkip,   // degree >= 3: no (nonnegative) real root by Descartes or Sturm
     HighFactor,      // degree >= 3: fmpz_poly_factor (timed)
     HighQqbar,       // degree >= 3: qqbar_roots_fmpz_poly on a factor of degree >= 3 (timed)
@@ -46,7 +47,7 @@ inline const char* name(Counter c) {
     static const char* const names[NumCounters] = {
         "roots_all", "roots_nonneg", "nonneg_prefilter", "memo_hit", "deg1", "deg2", "deg3", "deg4",
         "deg5plus", "quad_neg_disc", "quad_zero_disc", "quad_square_disc", "quad_irrational",
-        "high_sturm_skip", "high_factor", "high_qqbar", "root_compare", "root_equal", "field_new",
+        "circle_stripped", "high_sturm_skip", "high_factor", "high_qqbar", "root_compare", "root_equal", "field_new",
         "fv_polynomial", "fv_mul", "fv_div", "fv_sgn_refine", "fv_to_root", "poly_sign_exact"};
     return names[c];
 }

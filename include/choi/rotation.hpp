@@ -64,24 +64,74 @@ inline Poly trim(Poly p) {
     while (!p.empty() && p.back() == 0) p.pop_back();
     return p;
 }
+// Sums and differences work on the overlapping coefficients and copy the rest (issue #160).
 inline Poly operator+(const Poly& a, const Poly& b) {
-    Poly r(std::max(a.size(), b.size()), Rational(0));
-    for (size_t i = 0; i < a.size(); ++i) r[i] += a[i];
-    for (size_t i = 0; i < b.size(); ++i) r[i] += b[i];
-    return trim(r);
+    const Poly& lng = a.size() >= b.size() ? a : b;
+    const Poly& sht = a.size() >= b.size() ? b : a;
+    Poly r = lng;
+    for (size_t i = 0; i < sht.size(); ++i) mpq_add(r[i].get_mpq_t(), r[i].get_mpq_t(), sht[i].get_mpq_t());
+    return trim(std::move(r));
 }
 inline Poly operator-(const Poly& a) {
     Poly r = a;
-    for (auto& c : r) c = -c;
+    for (auto& c : r) mpq_neg(c.get_mpq_t(), c.get_mpq_t());
     return r;
 }
-inline Poly operator-(const Poly& a, const Poly& b) { return a + (-b); }
+inline Poly operator-(const Poly& a, const Poly& b) {
+    Poly r(std::max(a.size(), b.size()));
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (i < a.size() && i < b.size()) mpq_sub(r[i].get_mpq_t(), a[i].get_mpq_t(), b[i].get_mpq_t());
+        else if (i < a.size()) r[i] = a[i];
+        else mpq_neg(r[i].get_mpq_t(), b[i].get_mpq_t());
+    }
+    return trim(std::move(r));
+}
+namespace poly_detail {
+// p = P / d with integer P and d the lcm of p's denominators.
+inline void integer_form(const Poly& p, std::vector<mpz_class>& P, mpz_class& d) {
+    d = 1;
+    bool integral = true;  // every denominator exactly 1 (a non-canonical -1 has lcm 1 too)
+    for (const auto& c : p)
+        if (mpz_cmp_ui(c.get_den_mpz_t(), 1) != 0) {
+            integral = false;
+            mpz_lcm(d.get_mpz_t(), d.get_mpz_t(), c.get_den_mpz_t());
+        }
+    P.resize(p.size());
+    for (size_t i = 0; i < p.size(); ++i) {
+        if (integral) {
+            P[i] = p[i].get_num();
+        } else {
+            mpz_divexact(P[i].get_mpz_t(), d.get_mpz_t(), p[i].get_den_mpz_t());
+            P[i] *= p[i].get_num();
+        }
+    }
+}
+}  // namespace poly_detail
+// Products over common denominators: a = A / da and b = B / db with integer A and B, so each
+// coefficient of ab is an integer sum over da db, reduced once, where the term-by-term product
+// reduced every product and every partial sum (issue #160).
 inline Poly operator*(const Poly& a, const Poly& b) {
     if (a.empty() || b.empty()) return {};
-    Poly r(a.size() + b.size() - 1, Rational(0));
-    for (size_t i = 0; i < a.size(); ++i)
-        for (size_t j = 0; j < b.size(); ++j) r[i + j] += a[i] * b[j];
-    return trim(r);
+    std::vector<mpz_class> A, B;
+    mpz_class da, db;
+    poly_detail::integer_form(a, A, da);
+    poly_detail::integer_form(b, B, db);
+    const mpz_class den = da * db;
+    const bool integral = mpz_cmp_ui(den.get_mpz_t(), 1) == 0;
+    const size_t n = a.size() + b.size() - 1;
+    Poly r(n);
+    mpz_class acc;
+    for (size_t k = 0; k < n; ++k) {
+        acc = 0;
+        const size_t i0 = k + 1 > b.size() ? k + 1 - b.size() : 0, i1 = std::min(k, a.size() - 1);
+        for (size_t i = i0; i <= i1; ++i) mpz_addmul(acc.get_mpz_t(), A[i].get_mpz_t(), B[k - i].get_mpz_t());
+        mpz_swap(r[k].get_num_mpz_t(), acc.get_mpz_t());
+        if (!integral) {
+            r[k].get_den() = den;
+            r[k].canonicalize();
+        }
+    }
+    return trim(std::move(r));
 }
 inline Poly derivative(const Poly& p) {
     Poly r;
@@ -229,14 +279,31 @@ inline bool no_root_in(const Poly& p, const Rational& a, const std::optional<Rat
 struct LocalLin {
     Poly X, Y;
 };
+// Rotating (X, Y) to (Y, -X) once per quadrant gives, for q = 0..3, X0 = x, y, -x, -y and
+// Y0 = y, -x, -y, x; then X = X0 + Y0 t and Y = Y0 - X0 t. The coefficients are built in place:
+// the loop of rational temporaries and by-value trims was 4.8% of g2-mild-n64-s0 (issue #160).
 inline LocalLin local_lin(const prs::Point& p, int quadrant) {
-    Rational X = p.x, Y = p.y;
-    for (int k = 0; k < ((quadrant % 4) + 4) % 4; ++k) {
-        Rational nx = Y, ny = -X;
-        X = nx;
-        Y = ny;
-    }
-    return {trim({X, Y}), trim({Y, -X})};
+    const int q = ((quadrant % 4) + 4) % 4;
+    const Rational& a = (q % 2 == 0) ? p.x : p.y;  // |X0|
+    const Rational& b = (q % 2 == 0) ? p.y : p.x;  // |Y0|
+    const bool neg_a = q >= 2, neg_b = q == 1 || q == 2;
+    auto put = [](Poly& P, const Rational& v, bool neg) {
+        P.emplace_back(v);
+        if (neg) mpq_neg(P.back().get_mpq_t(), P.back().get_mpq_t());
+    };
+    auto trim_in_place = [](Poly& P) {
+        while (!P.empty() && sgn(P.back()) == 0) P.pop_back();
+    };
+    LocalLin r;
+    r.X.reserve(2);
+    r.Y.reserve(2);
+    put(r.X, a, neg_a);
+    put(r.X, b, neg_b);
+    put(r.Y, b, neg_b);
+    put(r.Y, a, !neg_a);
+    trim_in_place(r.X);
+    trim_in_place(r.Y);
+    return r;
 }
 
 // Roots t >= 0 of p in quadrant q, as angles (q unchanged), increasing. An identically

@@ -45,6 +45,7 @@ static void accumulate(choi::MaintainedStaircase::Stats& total, const choi::Main
     total.steps_built_at_ray_events += st.steps_built_at_ray_events;
     total.hinge_by_visibility += st.hinge_by_visibility;
     total.hinge_by_ray_shooting += st.hinge_by_ray_shooting;
+    total.hinge_cache_hits += st.hinge_cache_hits;
     total.relabelled += st.relabelled;
     total.coincident += st.coincident;
     total.oblique_corrected += st.oblique_corrected;
@@ -58,7 +59,52 @@ static std::string show(const catalogue::Signature& s) {
     return o;
 }
 
+// The EventMap's ball screen in build_C and build_L (issue #160) only drops roots that the
+// exact tests reject: the map is the same, entry for entry, with it on and off.
+static void check_ball_screen(const prs::SimplePolygon& P, const std::string& name) {
+    choi::EventMap::ball_screen() = false;
+    const choi::EventMap exact(P);
+    choi::EventMap::ball_screen() = true;
+    const choi::EventMap screened(P);
+    const int n = P.size();
+    auto same_c = [](const std::vector<choi::EventMap::CEntry>& x, const std::vector<choi::EventMap::CEntry>& y) {
+        if (x.size() != y.size()) return false;
+        for (size_t i = 0; i < x.size(); ++i)
+            if (x[i].th != y[i].th || x[i].vertex != y[i].vertex || x[i].edge != y[i].edge) return false;
+        return true;
+    };
+    auto same_l = [](const std::vector<choi::EventMap::LEntry>& x, const std::vector<choi::EventMap::LEntry>& y) {
+        if (x.size() != y.size()) return false;
+        for (size_t i = 0; i < x.size(); ++i)
+            if (x[i].th != y[i].th || x[i].t != y[i].t || x[i].left_foot != y[i].left_foot) return false;
+        return true;
+    };
+    long entries = 0;
+    for (int a = 0; a < n; ++a)
+        for (int b = 0; b < n; ++b) {
+            if (a == b) continue;
+            entries += static_cast<long>(exact.C(a, b).size());
+            check(same_c(exact.C(a, b), screened.C(a, b)),
+                  name + ": C(" + std::to_string(a) + ", " + std::to_string(b) + ") differs with the ball screen");
+        }
+    for (int p = 0; p < n; ++p) {
+        if (!P.is_reflex(p)) continue;
+        for (int e = 0; e < n; ++e) {
+            entries += static_cast<long>(exact.L_left(p, e).size() + exact.L_down(p, e).size());
+            check(same_l(exact.L_left(p, e), screened.L_left(p, e)) && same_l(exact.L_down(p, e), screened.L_down(p, e)),
+                  name + ": L(" + std::to_string(p) + ", " + std::to_string(e) + ") differs with the ball screen");
+        }
+    }
+    check(entries > 0, name + ": an empty event map");
+}
+
 int main(int argc, char** argv) {
+    for (int s = 0; s < 30; ++s) {
+        const auto ring = s % 3 == 0 ? prs_test::star(8 + s % 9, 100 + s, 0.05)
+                        : s % 3 == 1 ? prs_test::comb(1 + s % 3, 100 + s)
+                                     : prs_test::spiral(2 + s % 4, 100 + s);
+        check_ball_screen(prs::SimplePolygon(ring), "ball screen polygon " + std::to_string(s));
+    }
     // Arguments (for debugging): number of polygons, then optionally one polygon and one vertex.
     const int polygons = argc > 1 ? std::atoi(argv[1]) : 12;
     const int only_polygon = argc > 2 ? std::atoi(argv[2]) : -1;
@@ -301,7 +347,8 @@ int main(int argc, char** argv) {
               << total.delta_nearer << " (q becomes a tip " << total.delta_nearer_tip << "), farther " << total.delta_farther << ", foot changes edge "
               << total.delta_edge << "; steps taken from S(q) " << total.steps_built_at_ray_events << "\n";
     std::cout << "foot hinge edges queried: binary search on V(v) " << total.hinge_by_visibility
-              << ", ray shooting from a foot " << total.hinge_by_ray_shooting << "\n";
+              << ", ray shooting from a foot " << total.hinge_by_ray_shooting << "; (edge, chart) hinge lists reused "
+              << total.hinge_cache_hits << "\n";
     std::cout << "tree order labels relabelled: " << total.relabelled << "\n";
     std::cout << "coincident candidates " << total.coincident << ", oblique edges corrected just after an event "
               << total.oblique_corrected << ", hinge rays leaving P at once " << total.hinge_ray_outside << "\n";

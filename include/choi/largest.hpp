@@ -27,6 +27,7 @@
 #include "choi/type_cd.hpp"
 #include "choi/type_f.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -79,6 +80,24 @@ namespace largest_detail {
 inline std::atomic<long>& invalid_candidates() {
     static std::atomic<long> n{0};
     return n;
+}
+
+// Whether a Type A square (corners c0, c1, c2, c3 counterclockwise, exact points) lies in Q,
+// by the final gate's own test (issue #155): in the axes whose x axis runs along c0 -> c1, the
+// square is the box [x(c0), x(c2)] x [y(c0), y(c2)]. The direction (dx, dy) is the x axis of
+// Angle(q, t) for q = 0: (1, t); 1: (-t, 1); 2: (-1, -t); 3: (t, -1), with t >= 0.
+inline bool square_in_polygon(const prs::SimplePolygon& Q, const std::array<prs::Point, 4>& c) {
+    const Rational dx = c[1].x - c[0].x, dy = c[1].y - c[0].y;
+    int q;
+    Rational t;
+    if (dx > 0 && dy >= 0) q = 0, t = dy / dx;
+    else if (dy > 0 && dx <= 0) q = 1, t = -dx / dy;
+    else if (dx < 0 && dy <= 0) q = 2, t = dy / dx;
+    else if (dy < 0 && dx >= 0) q = 3, t = -dx / dy;
+    else return false;  // a degenerate square
+    const Angle th(q, t);
+    const LocalValue a = local_at(c[0], th), b = local_at(c[2], th);
+    return containment_detail::box_in_polygon(Q, th, {a.x, a.y, b.x, b.y});
 }
 
 // Corners in world coordinates of the box [L, R] x [B, T] in the axes at th, counterclockwise
@@ -294,22 +313,29 @@ inline std::map<std::string, std::vector<Rectangle>> largest_rectangles_by_type_
         {
             const Timer ta(seconds, "A");
             const auto A = type_a(R);
+            // Every type passes the final gate (issue #155), A and F included.
             for (const auto& sq : A.squares)
-                best.offer("A", RealRoot(sq.area), [&] {
-                    std::array<std::pair<RealRoot, RealRoot>, 4> c;
-                    for (int i = 0; i < 4; ++i) c[i] = {RealRoot(sq.corner[i].x), RealRoot(sq.corner[i].y)};
-                    return c;
-                });
+                best.offer(
+                    "A", RealRoot(sq.area),
+                    [&] {
+                        std::array<std::pair<RealRoot, RealRoot>, 4> c;
+                        for (int i = 0; i < 4; ++i) c[i] = {RealRoot(sq.corner[i].x), RealRoot(sq.corner[i].y)};
+                        return c;
+                    },
+                    [&] { return largest_detail::square_in_polygon(P, sq.corner); });
         }
         {
             const Timer tf(seconds, "F");
             TypeF f(R, has_collinear);
-            for (const auto& m : f.run())
-                best.offer("F", m.area, [&] {
+            for (const auto& m : f.run()) {
+                auto box = [&] {
                     const auto r = f.rect(m.Z, m.th.quadrant());
-                    return corners(m.th, {value_at(r.L, m.th.t), value_at(r.B, m.th.t), value_at(r.R, m.th.t), value_at(r.T, m.th.t)},
-                                   false);
-                });
+                    return std::array<FieldValue, 4>{value_at(r.L, m.th.t), value_at(r.B, m.th.t), value_at(r.R, m.th.t),
+                                                     value_at(r.T, m.th.t)};
+                };
+                best.offer("F", m.area, [&] { return corners(m.th, box(), false); },
+                           [&] { return containment_detail::box_in_polygon(P, m.th, box()); });
+            }
         }
         // Convex polygons have zero reflex vertices, so Types B1-E have no top-vertex tasks;
         // skip Mirror and both EventMap constructions entirely.
@@ -418,6 +444,9 @@ inline std::map<std::string, RealRoot> largest_by_type(const prs::SimplePolygon&
 // experiment_largest compares it with the full solver with CHOI_LARGEST_MODE=check.
 struct LargestStats {
     long f_evaluated = 0, f_pruned = 0;
+    // Candidates the final exact containment gate rejected (issue #155). Each one is a
+    // generator bug: it is discarded, and the answer stays correct, but it should be seen.
+    long invalid_candidates = 0;
     // Wall time of each stage: ray shooter, mirror image and event maps; types A to E; type F,
     // split into its candidate generation and its evaluation. With several threads F's
     // generation runs during types A to E (and is included in a_to_e_seconds as well).
@@ -468,13 +497,26 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         });
     }
     const prs::RayShooter& R = *R_opt;
+    std::atomic<long> rejected{0};  // by the final containment gate, in this call (issue #155)
     std::vector<Found> found_a;
     {
+        // A square that could be the answer (at least the best so far) passes the final gate
+        // before it raises the shared floor (issue #155).
         const auto A = type_a(R);
+        std::optional<RealRoot> a_best;
         for (const auto& sq : A.squares) {
+            const RealRoot area(sq.area);
+            if (!a_best || !(area < *a_best)) {
+                if (!largest_detail::square_in_polygon(P, sq.corner)) {
+                    ++largest_detail::invalid_candidates();
+                    ++rejected;
+                    continue;
+                }
+                if (!a_best || area > *a_best) a_best = area;
+            }
             Corners c;
             for (int i = 0; i < 4; ++i) c[i] = {RealRoot(sq.corner[i].x), RealRoot(sq.corner[i].y)};
-            found_a.push_back({"A", RealRoot(sq.area), [c] { return c; }});
+            found_a.push_back({"A", area, [c] { return c; }});
             incumbent.offer(found_a.back().area);
         }
     }
@@ -582,6 +624,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
                 // exactly first (issue #3); smaller ones cannot be the answer.
                 if ((!v.best || !(m.area < *v.best)) && !containment_detail::box_in_polygon(Q, m.th, m.box)) {
                     ++largest_detail::invalid_candidates();
+                    rejected.fetch_add(1, std::memory_order_relaxed);
                     continue;
                 }
                 found[i].push_back({type, m.area, [th = m.th, box = m.box, mirror] { return corners(th, box, mirror); }});
@@ -650,16 +693,33 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         // With no rectangle of A to E, the lower bound 0 prunes nothing but still runs F's
         // evaluation on the threads (review 4); the result is put in canonical order below.
         const RealRoot zero(Rational(0));
-        for (const auto& m : f.run(nullptr, seed ? &*seed : &zero, threads))
-            found_f.push_back({"F", m.area, [&f, Z = m.Z, th = m.th] {
-                                   const auto r = f.rect(Z, th.quadrant());
-                                   return corners(th, {value_at(r.L, th.t), value_at(r.B, th.t), value_at(r.R, th.t), value_at(r.T, th.t)},
-                                                  false);
-                               }});
+        // Largest first, so that only the candidates that could be the answer (at least the
+        // best so far, ties included) pass the final gate (issue #155).
+        const auto fr = f.run(nullptr, seed ? &*seed : &zero, threads);
+        std::vector<size_t> order(fr.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [&](size_t i, size_t j) { return fr[j].area < fr[i].area; });
+        for (const size_t i : order) {
+            const auto& m = fr[i];
+            auto box = [&f, Z = m.Z, th = m.th] {
+                const auto r = f.rect(Z, th.quadrant());
+                return std::array<FieldValue, 4>{value_at(r.L, th.t), value_at(r.B, th.t), value_at(r.R, th.t), value_at(r.T, th.t)};
+            };
+            if (!top || !(m.area < *top)) {
+                if (!containment_detail::box_in_polygon(P, m.th, box())) {
+                    ++largest_detail::invalid_candidates();
+                    ++rejected;
+                    continue;
+                }
+                if (!top || m.area > *top) top = m.area;
+            }
+            found_f.push_back({"F", m.area, [box, th = m.th] { return corners(th, box(), false); }});
+        }
     }
     for (const auto& x : found_f) raise(x);
     if (stats) {
         stats->f_evaluated = f.stats().evaluated, stats->f_pruned = f.stats().pruned;
+        stats->invalid_candidates = rejected.load();
         stats->setup_seconds = setup_s, stats->a_to_e_seconds = tasks_s;
         stats->f_generate_seconds = f.stats().generate_seconds, stats->f_evaluate_seconds = f.stats().evaluate_seconds;
     }

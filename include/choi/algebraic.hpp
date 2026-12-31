@@ -52,6 +52,22 @@ namespace choi {
 using Rational = mpq_class;
 
 namespace detail {
+// Sign of b^2 - 4 a c for rationals a = an/ad, b = bn/bd, c = cn/cd, by integer products only
+// (issue #148): b^2 - 4ac = (bn^2 ad cd - 4 an cn bd^2) / (bd^2 ad cd), and bd^2 > 0. The
+// rational expression reduced each of its products and the difference by gcds.
+inline int quadratic_disc_sign(const Rational& a, const Rational& b, const Rational& c) {
+    mpz_class lhs, rhs;
+    mpz_mul(lhs.get_mpz_t(), b.get_num_mpz_t(), b.get_num_mpz_t());
+    mpz_mul(lhs.get_mpz_t(), lhs.get_mpz_t(), a.get_den_mpz_t());
+    mpz_mul(lhs.get_mpz_t(), lhs.get_mpz_t(), c.get_den_mpz_t());
+    mpz_mul(rhs.get_mpz_t(), a.get_num_mpz_t(), c.get_num_mpz_t());
+    mpz_mul(rhs.get_mpz_t(), rhs.get_mpz_t(), b.get_den_mpz_t());
+    mpz_mul(rhs.get_mpz_t(), rhs.get_mpz_t(), b.get_den_mpz_t());
+    mpz_mul_2exp(rhs.get_mpz_t(), rhs.get_mpz_t(), 2);
+    const int s = mpz_cmp(lhs.get_mpz_t(), rhs.get_mpz_t());
+    const int sign = s > 0 ? 1 : s < 0 ? -1 : 0;
+    return sign * mpz_sgn(a.get_den_mpz_t()) * mpz_sgn(c.get_den_mpz_t());
+}
 inline void to_fmpq(fmpq_t out, const Rational& q) {
     fmpq_set_mpq(out, q.get_mpq_t());
     fmpq_canonicalise(out);
@@ -60,6 +76,61 @@ inline Rational from_fmpq(const fmpq_t q) {
     Rational r;
     fmpq_get_mpq(r.get_mpq_t(), q);
     return r;
+}
+// z = L c, with L > 0 the lcm of the denominators of c: an integer polynomial with the same
+// roots as c, in one pass (issue #160). Exact for non-canonical inputs too: each den divides
+// L, so num * (L / den) = L * num / den.
+inline void load_scaled_fmpz_poly(fmpz_poly_t z, const std::vector<Rational>& c) {
+    mpz_class L(1), m;
+    bool integral = true;  // every denominator exactly 1 (a non-canonical -1 has L = 1 too)
+    for (const auto& x : c)
+        if (mpz_cmp_ui(x.get_den_mpz_t(), 1) != 0) {
+            integral = false;
+            mpz_lcm(L.get_mpz_t(), L.get_mpz_t(), x.get_den_mpz_t());
+        }
+    const slong n = static_cast<slong>(c.size());
+    fmpz_poly_fit_length(z, n);
+    for (slong i = 0; i < n; ++i) {
+        const Rational& x = c[static_cast<size_t>(i)];
+        if (integral) {
+            fmpz_set_mpz(z->coeffs + i, x.get_num_mpz_t());
+        } else {
+            mpz_divexact(m.get_mpz_t(), L.get_mpz_t(), x.get_den_mpz_t());
+            mpz_mul(m.get_mpz_t(), m.get_mpz_t(), x.get_num_mpz_t());
+            fmpz_set_mpz(z->coeffs + i, m.get_mpz_t());
+        }
+    }
+    for (slong i = n; i < z->length; ++i) fmpz_zero(z->coeffs + i);
+    _fmpz_poly_set_length(z, n);
+    _fmpz_poly_normalise(z);
+}
+// out = c as a canonical fmpq_poly: L c over L, canonicalised once. Setting coefficient by
+// coefficient (fmpq_poly_set_coeff_fmpq) re-canonicalised the whole polynomial at each one.
+inline void load_fmpq_poly(fmpq_poly_t out, const std::vector<Rational>& c) {
+    mpz_class L(1), m;
+    bool integral = true;  // every denominator exactly 1 (a non-canonical -1 has L = 1 too)
+    for (const auto& x : c)
+        if (mpz_cmp_ui(x.get_den_mpz_t(), 1) != 0) {
+            integral = false;
+            mpz_lcm(L.get_mpz_t(), L.get_mpz_t(), x.get_den_mpz_t());
+        }
+    const slong n = static_cast<slong>(c.size());
+    fmpq_poly_zero(out);
+    fmpq_poly_fit_length(out, n);
+    for (slong i = 0; i < n; ++i) {
+        const Rational& x = c[static_cast<size_t>(i)];
+        if (integral) {
+            fmpz_set_mpz(out->coeffs + i, x.get_num_mpz_t());
+        } else {
+            mpz_divexact(m.get_mpz_t(), L.get_mpz_t(), x.get_den_mpz_t());
+            mpz_mul(m.get_mpz_t(), m.get_mpz_t(), x.get_num_mpz_t());
+            fmpz_set_mpz(out->coeffs + i, m.get_mpz_t());
+        }
+    }
+    fmpz_set_mpz(out->den, L.get_mpz_t());
+    _fmpq_poly_set_length(out, n);
+    _fmpq_poly_normalise(out);
+    fmpq_poly_canonicalise(out);
 }
 }  // namespace detail
 
@@ -169,17 +240,11 @@ class RealRoot {
             }
         }
         if (len == 3) {
-            Rational a = c[0], b = c[1], cc = c[2];
-            if (cc < 0) {
-                a = -a;
-                b = -b;
-                cc = -cc;
-            }
-            const Rational disc = b * b - Rational(4) * a * cc;
-            if (disc <= 0) CHOI_RP_BUMP(NonnegPrefilter);
-            if (disc < 0) return {};
-            if (disc == 0) {
-                const Rational r = -b / (Rational(2) * cc);
+            const int ds = detail::quadratic_disc_sign(c[0], c[1], c[2]);
+            if (ds <= 0) CHOI_RP_BUMP(NonnegPrefilter);
+            if (ds < 0) return {};
+            if (ds == 0) {
+                const Rational r = -c[1] / (Rational(2) * c[2]);
                 if (r < 0) return {};
                 return {RealRoot(r)};
             }
@@ -188,6 +253,22 @@ class RealRoot {
     }
 
    private:
+    // p(i) = 0: the alternating sums of the even and of the odd coefficients both vanish.
+    static bool divisible_by_t2_plus_1(const fmpz_poly_t p) {
+        const slong len = fmpz_poly_length(p);
+        fmpz_t re, im;
+        fmpz_init(re);
+        fmpz_init(im);
+        for (slong k = 0; k < len; ++k) {
+            fmpz* acc = (k % 2 == 0) ? re : im;
+            if ((k / 2) % 2 == 0) fmpz_add(acc, acc, p->coeffs + k);
+            else fmpz_sub(acc, acc, p->coeffs + k);
+        }
+        const bool divisible = fmpz_is_zero(re) && fmpz_is_zero(im);
+        fmpz_clear(re);
+        fmpz_clear(im);
+        return divisible;
+    }
     static bool poly_has_same_sign_coeffs(const fmpz_poly_t p) {
         const slong len = fmpz_poly_length(p);
         if (len <= 0 || fmpz_is_zero(p->coeffs + 0)) return false;
@@ -319,23 +400,13 @@ class RealRoot {
 
     static std::vector<RealRoot> real_roots_impl(const std::vector<Rational>& c, bool nonneg_only) {
         CHOI_RP_SCOPE(nonneg_only ? RootsNonneg : RootsAll);
-        fmpq_poly_t q;
-        fmpq_poly_init(q);
-        fmpq_t f;
-        fmpq_init(f);
-        for (size_t i = 0; i < c.size(); ++i) {
-            detail::to_fmpq(f, c[i]);
-            fmpq_poly_set_coeff_fmpq(q, static_cast<slong>(i), f);
-        }
-        fmpq_clear(f);
-        if (fmpq_poly_is_zero(q)) {
-            fmpq_poly_clear(q);
-            throw std::invalid_argument("choi: roots of the zero polynomial");
-        }
         fmpz_poly_t z;
         fmpz_poly_init(z);
-        fmpq_poly_get_numerator(z, q);
-        fmpq_poly_clear(q);
+        detail::load_scaled_fmpz_poly(z, c);
+        if (fmpz_poly_is_zero(z)) {
+            fmpz_poly_clear(z);
+            throw std::invalid_argument("choi: roots of the zero polynomial");
+        }
         // Same roots for the primitive part with a positive leading coefficient: the key of
         // the memo below. The same polynomials recur across determining sets and events.
         fmpz_poly_primitive_part(z, z);
@@ -456,6 +527,23 @@ class RealRoot {
                 fmpz_poly_shift_right(sqf, sqf, 1);
             }
             if (has_zero) out.emplace_back(Rational(0));
+            if (fmpz_poly_degree(sqf) >= 3 && divisible_by_t2_plus_1(sqf)) {
+                // t^2 + 1 has no real roots: dividing it out leaves the same real roots, and
+                // often a degree low enough for the linear and quadratic paths. Every
+                // polynomial factored on g2-convex-n128-s0 had this factor, from the 1 + t^2 of
+                // the charts' rotation (issue #160). The quotient of a primitive polynomial by
+                // a monic one stays primitive, with the same leading coefficient.
+                fmpz_poly_t c2, q;
+                fmpz_poly_init(c2);
+                fmpz_poly_init(q);
+                fmpz_poly_set_coeff_si(c2, 0, 1);
+                fmpz_poly_set_coeff_si(c2, 2, 1);
+                fmpz_poly_div(q, sqf, c2);  // exact: divisibility checked
+                fmpz_poly_swap(sqf, q);
+                fmpz_poly_clear(q);
+                fmpz_poly_clear(c2);
+                CHOI_RP_BUMP(CircleStripped);
+            }
             const slong sd = fmpz_poly_degree(sqf);
             if (sd == 1) {
                 fmpq_t r;
@@ -753,9 +841,9 @@ class FieldValue {
         arb_t coeff;
         arb_init(coeff);
         arb_zero(out.ball_);
+        detail::load_fmpq_poly(out.v_, c);
         for (size_t i = c.size(); i-- > 0;) {
             detail::to_fmpq(f, c[i]);
-            fmpq_poly_set_coeff_fmpq(out.v_, static_cast<slong>(i), f);
             arb_mul(out.ball_, out.ball_, out.K_->root_arb64, 64);
             arb_set_fmpq(coeff, f, 64);
             arb_add(out.ball_, out.ball_, coeff, 64);
