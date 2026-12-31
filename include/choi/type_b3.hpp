@@ -464,7 +464,10 @@ class TypeB3 {
                     ++stats_->root_skips;
                     continue;
                 }
-                for (const auto& x : RealRoot::real_roots(cd.g[k])) {
+                // lo >= 0 (chart parameters are nonnegative), so a negative root never passes the
+                // interval test below: ask only for the roots t >= 0 (same roots, same order). On
+                // the office plans about half the stationary roots were negative.
+                for (const auto& x : RealRoot::nonneg_real_roots(cd.g[k])) {
                     if (first ? !(x > lo) : !(x >= lo)) continue;  // the open interval I
                     if (last && !(x < top_->I.second.t)) continue;
                     if (sign_at(s.D, x) == 0) continue;  // p or q undefined: no rectangle
