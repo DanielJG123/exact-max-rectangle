@@ -10,6 +10,9 @@
 #include "choi/containment.hpp"
 #include "choi/sweep_stats.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <optional>
 #include <functional>
 #include <memory>
 #include <map>
@@ -246,6 +249,12 @@ class FamilyEngine {
         if (stats_) stats_->record_rotation(ds);
     }
     const std::vector<LocalMaxF>& maxima() const { return out_; }
+    // Tests: turn off the lazy isolation of condition roots (Sweep::prepare) to compare the
+    // maxima with and without it.
+    static std::atomic<bool>& lazy_conditions() {
+        static std::atomic<bool> on{true};
+        return on;
+    }
     // Several generator/updater pairs on one rotation of u's double staircase (largest(),
     // spec/08). Each pair keeps its own sweep state (supports, anchors, cuts, open
     // intervals), so one pair's invalidations never touch another's families; only the
@@ -350,6 +359,7 @@ class FamilyEngine {
         int first_chart;
         bool feasible = false;
         bool root_at_end = false;
+        size_t prepared = 0;  // lazy isolation: charts whose cuts prepare() has made
     };
     struct OpenInterval {
         int count;
@@ -385,7 +395,7 @@ class FamilyEngine {
             }
             pending_.clear();  // singleton candidates at `at`, with: their id was open before
             for (const Support& key : removed) {
-                const auto& active = active_.at(key);
+                auto& active = active_.at(key);
                 if (boundary && active.next < active.cuts.size() && active.cuts[active.next] == at)
                     consider_boundary(active, at);
                 erase(key);
@@ -397,6 +407,12 @@ class FamilyEngine {
                 const auto& key = event.value().second;
                 Active& current = active_.at(key);
                 ++current.next;
+                if (lazy_conditions().load(std::memory_order_relaxed) && at == Angle(at.q, Rational(0)) &&
+                    at.q - current.first_chart == static_cast<int>(current.prepared)) {
+                    build_chart(current, at.q);  // lazy: the chart starts here
+                    prepare(key, current, at);
+                    ++current.prepared;
+                }
                 if (engine_.stats_) ++engine_.stats_->updates[ConditionCut];
                 const bool was = current.feasible;
                 evaluate(current, at);
@@ -425,15 +441,98 @@ class FamilyEngine {
         }
 
         void finish() {
+            // The end at a chart start is not a cut: its chart is built here for the end checks,
+            // with its roots at the end (t = 0) found exactly.
+            if (lazy_conditions().load(std::memory_order_relaxed) && end_ == Angle(end_.q, Rational(0)))
+                for (auto& [key, active] : active_)
+                    if (end_.q - active.first_chart == static_cast<int>(active.prepared)) {
+                        build_chart(active, end_.q);
+                        for (const Poly& g : active.conditions[static_cast<size_t>(end_.q - active.first_chart)])
+                            if (g.size() >= 2 && g[0] == 0) active.root_at_end = true;
+                    }
             for (const auto& [id, open] : open_) close(id, open, end_);
             pending_.clear();
-            for (const auto& [key, active] : active_)
+            for (auto& [key, active] : active_)
                 if (active.root_at_end && !open_.count(key.first)) consider_boundary(active, end_);
             publish_points(end_, true);
         }
 
+        // The next structural angle of the rotation (none after the last), set by the driver
+        // before each structural apply; families can only be erased there.
+        void set_horizon(const std::optional<Angle>& h) { horizon_ = h; }
+        // At each structural angle S, after apply(): families whose root-free proof (prepare)
+        // ended at S and which survived it are proved again up to the next horizon, or isolated.
+        void advance(const Angle& S) {
+            std::vector<Support> due;
+            for (const auto& [key, until] : deferred_)
+                if (!(S < until)) due.push_back(key);
+            for (const Support& key : due) {
+                deferred_.erase(key);
+                Active& active = active_.at(key);
+                if (active.next < active.cuts.size()) queue_.erase({active.cuts[active.next], key});
+                prepare(key, active, S);
+                schedule(key, active);
+            }
+        }
+
        private:
-        void consider_boundary(const Active& active, const Angle& at) {
+        // Lazy isolation (issue #160). A family is erased only at a structural angle, and most
+        // are erased at the first one after their insertion, with almost none of their condition
+        // roots used as cuts. So each chart's conditions are built when the sweep reaches the
+        // chart (build_chart, its start being a cut), and their roots are isolated (prepare) only
+        // when Descartes' rule cannot prove that none lies in [from, the next structural angle]
+        // within the chart. A proved family is proved again, or isolated, at that angle if it
+        // survives it (advance). The cuts processed are the same as with every root isolated up
+        // front: there are none in a proved interval.
+        // Builds the conditions of the charts up to q (once each); the start of the next is a cut.
+        void build_chart(Active& a, int q) {
+            while (a.first_chart + static_cast<int>(a.conditions.size()) <= q) {
+                const int k = a.first_chart + static_cast<int>(a.conditions.size());
+                auto conds = a.family.conditions(k);
+                for (Poly& cond : conds) cond = trim(std::move(cond));
+                a.conditions.push_back(std::move(conds));
+                const Angle next_start(k + 1, Rational(0));
+                if (k + 1 <= end_.q && next_start < end_) a.cuts.push_back(next_start);
+            }
+        }
+        // Cuts after `from` in from's chart (built), or a proof that there are none up to the
+        // horizon (or the chart's end). True if a condition has a root at `from`.
+        bool prepare(const Support& key, Active& a, const Angle& from) {
+            const int q = from.q;
+            const auto& conds = a.conditions[static_cast<size_t>(q - a.first_chart)];
+            std::optional<Angle> stop;  // empty: to the end of the chart
+            if (horizon_ && horizon_->q == q) stop = *horizon_;
+            else if (!horizon_ && end_.q == q) stop = end_;
+            const Rational lo = from.t.is_rational() ? from.t.rational_value() : rational_below(from.t);
+            std::optional<Rational> hi;
+            if (stop) hi = stop->t.is_rational() ? stop->t.rational_value() : rational_above(stop->t);
+            bool proved = true;
+            for (const Poly& g : conds)
+                if (g.size() >= 2 && !BallRootFree(g)(lo, hi) && !no_root_in(g, lo, hi)) {
+                    proved = false;
+                    break;
+                }
+            if (proved) {
+                if (stop && horizon_ && *stop == *horizon_) deferred_[key] = *stop;
+                return false;
+            }
+            bool at_from = false;
+            const size_t old = a.cuts.size();
+            for (const Poly& g : conds)
+                for (const auto& root : isolate_condition_angles(g, q, engine_.stats_)) {
+                    if (from < root && root < end_) a.cuts.push_back(root);
+                    else if (root == from) at_from = true;
+                    else if (root == end_) a.root_at_end = true;
+                }
+            if (a.cuts.size() > old) {
+                std::sort(a.cuts.begin() + static_cast<std::ptrdiff_t>(a.next), a.cuts.end());
+                a.cuts.erase(std::unique(a.cuts.begin() + static_cast<std::ptrdiff_t>(a.next), a.cuts.end()), a.cuts.end());
+            }
+            return at_from;
+        }
+
+        void consider_boundary(Active& active, const Angle& at) {
+            if (lazy_conditions().load(std::memory_order_relaxed)) build_chart(active, at.q);
             if (!active.feasible &&
                 isolated_conditions(active.conditions[static_cast<size_t>(at.q - active.first_chart)], at.t))
                 pending_.emplace_back(active.family, open_.count(active.family.id) != 0);
@@ -491,6 +590,7 @@ class FamilyEngine {
                 it->second.erase(key);
                 if (it->second.empty()) by_anchor_.erase(it);
             }
+            deferred_.erase(key);
             active_.erase(key);
         }
 
@@ -507,6 +607,18 @@ class FamilyEngine {
             Active& active = it->second;
             for (const FamilyAnchor& anchor : key.second) by_anchor_[anchor].insert(key);
             bool root_at_start = false;
+            if (lazy_conditions().load(std::memory_order_relaxed)) {
+                if (at.q <= end_.q) {
+                    build_chart(active, at.q);
+                    root_at_start = prepare(key, active, at) && boundary;
+                    active.prepared = 1;
+                }
+                std::sort(active.cuts.begin(), active.cuts.end());
+                evaluate(active, at);
+                if (root_at_start) consider_boundary(active, at);
+                schedule(key, active);
+                return;
+            }
             for (int q = at.q; q <= end_.q; ++q) {
                 const Angle chart_start(q, Rational(0));
                 if (at < chart_start && chart_start < end_) active.cuts.push_back(chart_start);
@@ -537,6 +649,8 @@ class FamilyEngine {
         std::map<Id, FeasibilityChange> changes_;
         std::vector<LocalMaxF>* out_;
         std::vector<std::pair<Family, bool>> pending_;
+        std::optional<Angle> horizon_;
+        std::map<Support, Angle> deferred_;  // proved root-free up to this horizon
     };
 
     void incremental(DoubleStaircase& ds, const Generator& gen, const Updater& update) {
@@ -547,6 +661,7 @@ class FamilyEngine {
         Sweep sweep(*this, ds.end());
         FamilyChanges init;
         gen(ds, sample_after(ds.start()), init.families);
+        sweep.set_horizon(ds.peek());
         sweep.apply(std::move(init), ds.start(), true);
         ds.clear_changes();
         for (;;) {
@@ -576,7 +691,9 @@ class FamilyEngine {
                     else ++stats_->full_other_scans;
                 }
             }
+            sweep.set_horizon(ds.peek());
             if (update_families || (cut && *cut == *structural)) sweep.apply(std::move(changes), *structural, true);
+            sweep.advance(*structural);
             ds.clear_changes();
         }
         sweep.finish();
@@ -595,6 +712,7 @@ class FamilyEngine {
             sweeps.push_back(std::make_unique<Sweep>(*this, ds.end(), &outs[i]));
             FamilyChanges init;
             parts[i].first(ds, sample_after(ds.start()), init.families);
+            sweeps[i]->set_horizon(ds.peek());
             sweeps[i]->apply(std::move(init), ds.start(), true);
         }
         ds.clear_changes();
@@ -621,7 +739,9 @@ class FamilyEngine {
                 changes.stats = stats_;
                 if (update_families) parts[i].second(ds, sample_after(*structural), changes);
                 const auto c = sweeps[i]->next_cut();
+                sweeps[i]->set_horizon(ds.peek());
                 if (update_families || (c && *c == *structural)) sweeps[i]->apply(std::move(changes), *structural, true);
+                sweeps[i]->advance(*structural);
             }
             for (const auto& l : listeners) l.structural(ds, *structural);
             ds.clear_changes();
