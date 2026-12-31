@@ -118,7 +118,7 @@ class TypeB1 {
         const int k = ((chart % 4) + 4) % 4;
         const LocalLin V = local_lin(P_.vertex(c.v), k), Q = local_lin(P_.vertex(q), k);
         const LocalLin E1 = local_lin(P_.vertex(c.o), k), E2 = local_lin(P_.vertex(P_.next(c.o)), k);
-        return corner_on_line(frac(V.X), frac(Q.Y), E1, E2);
+        return corner_on_line_lin(V.X, Q.Y, E1, E2);
     }
     bool feasible_after(int q, const Cand& c, const Angle& th) const {
         SweepTimer timer(stats_ ? &stats_->sign_seconds : nullptr);
@@ -327,7 +327,7 @@ class TypeB1 {
                 const int c = ((qq % 4) + 4) % 4;
                 const LocalLin V = local_lin(P_.vertex(v), c), Q = local_lin(P_.vertex(q), c);
                 const LocalLin E1 = local_lin(P_.vertex(o), c), E2 = local_lin(P_.vertex(P_.next(o)), c);
-                const Poly cross = corner_on_line(frac(V.X), frac(Q.Y), E1, E2);
+                const Poly cross = corner_on_line_lin(V.X, Q.Y, E1, E2);
                 std::vector<RealRoot> cuts{lo};
                 if (cross.size() >= 2)
                     for (const auto& r : isolate_condition_roots(cross, stats_))
