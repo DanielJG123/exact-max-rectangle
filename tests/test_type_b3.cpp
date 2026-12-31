@@ -183,6 +183,20 @@ int main(int argc, char** argv) {
                 try {
                     const choi::TypeB3 B(M, u, false, nullptr, &stats);
                     ++rotations;
+                    // The same maxima, in the same order, without the Mid-region skip (#150).
+                    {
+                        choi::TypeB3::mid_region_skip().store(false);
+                        const choi::TypeB3 B0(M, u);
+                        choi::TypeB3::mid_region_skip().store(true);
+                        bool same = B0.maxima().size() == B.maxima().size();
+                        for (size_t k = 0; same && k < B.maxima().size(); ++k) {
+                            const auto &a = B.maxima()[k], &b = B0.maxima()[k];
+                            same = a.th == b.th && a.area == b.area && a.right == b.right && a.edge == b.edge &&
+                                   a.corner == b.corner && a.endpoint == b.endpoint;
+                        }
+                        check(same, where + " pass " + std::to_string(pass) + " u " + std::to_string(u) +
+                                        ": maxima differ without the Mid-region skip");
+                    }
                     for (const auto& m : B.maxima()) {
                         // The reported area is the reference's area function at that orientation.
                         const bref::DS Z{bref::Pattern::B3_TR, u, -1, -1, m.right, m.corner >= 0 ? m.corner : m.edge,
@@ -326,13 +340,15 @@ int main(int argc, char** argv) {
         }
     }
     check(stats.arb_disagreements == 0, "B3 ball-walk decisions all agree with the exact walk");
+    check(stats.mid_skips > 0, "B3 skipped some Mid derivatives with no root where Mid is active");
     check(stats.arb_misses > 0 && stats.arb_reaches > 0, "B3 ball walk decided some vertex shots each way");
     std::cout << "vertex shots decided by the ball walk: short " << stats.arb_misses << ", reaching "
               << stats.arb_reaches << " (disagreements "
               << stats.arb_disagreements << ")\n";
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::cout << "rotations " << rotations << ", pairs " << stats.pairs << ", theta_Z " << stats.theta_z
-              << ", derivatives with no root in I " << stats.root_skips << ", corner searches "
+              << ", derivatives with no root in I " << stats.root_skips << ", Mid derivatives with no root where Mid is active "
+              << stats.mid_skips << ", corner searches "
               << stats.searches << ", containment checks " << stats.checks << ", shots " << stats.shots
               << " (most triangles in one " << stats.max_faces << ")\n"
               << "reference B3 local maxima " << ref_total << ": matched " << matched << " (required " << required

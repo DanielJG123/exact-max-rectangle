@@ -443,7 +443,7 @@ int main() {
     // no_root_in (issue #150): whenever it claims no root in [a, b] or [a, +infinity), exact
     // isolation must find none there; it must also decide easy cases, and see roots at the ends.
     {
-        int claimed = 0, cases = 0;
+        int claimed = 0, cases = 0, ball_claimed = 0;
         for (int trial = 0; trial < 600; ++trial) {
             // A product of linear factors with rational roots in [-3, 3] times a random factor.
             std::vector<Rational> p{Rational(coef(g), static_cast<int>(1 + g() % 4))};
@@ -472,6 +472,12 @@ int main() {
             for (const auto& c : h) has_zero_poly = has_zero_poly && c == 0;
             if (has_zero_poly) continue;
             ++cases;
+            // The ball version (BallRootFree) runs the same test on balls: it may only claim
+            // no root where the exact test does.
+            if (choi::BallRootFree(h)(a, b)) {
+                ++ball_claimed;
+                check(choi::no_root_in(h, a, b), "BallRootFree: claimed no root where the exact test does not");
+            }
             if (!choi::no_root_in(h, a, b)) continue;
             ++claimed;
             const RealRoot ra(a);
@@ -481,6 +487,10 @@ int main() {
             }
         }
         check(cases > 500 && claimed > 100, "no_root_in: decides a reasonable share of cases");
+        check(ball_claimed > claimed / 2, "BallRootFree: decides most of the cases the exact test does");
+        check(choi::BallRootFree({Rational(-5), Rational(1)})(Rational(1), Rational(2)), "BallRootFree: root beyond b");
+        check(!choi::BallRootFree({Rational(-2), Rational(1)})(Rational(1), Rational(2)), "BallRootFree: root at b");
+        check(!choi::BallRootFree({Rational(-5), Rational(1)})(Rational(1), std::nullopt), "BallRootFree: root beyond a");
         // Roots exactly at the ends are seen; constants have no roots.
         check(!choi::no_root_in({Rational(-1), Rational(1)}, Rational(1), Rational(2)), "no_root_in: root at a");
         check(!choi::no_root_in({Rational(-2), Rational(1)}, Rational(1), Rational(2)), "no_root_in: root at b");
