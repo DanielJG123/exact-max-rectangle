@@ -2,7 +2,8 @@
 // double staircase must give exactly the maxima they give with an engine of their own (ids,
 // orientation, exact area, endpoint flag, in the same order), for every reflex top vertex
 // with a nonempty interval, on P and on its mirror image. So must B1, which listens to the
-// same rotation with its own procedure (TypeB1::listener, spec/03 3.24).
+// same rotation with its own procedure (TypeB1::listener, spec/03 3.24). The shared run must
+// also give the same maxima with the sweep's lazy isolation of condition roots turned off.
 #include "choi/mirror.hpp"
 #include "choi/type_b.hpp"
 #include "choi/type_cd.hpp"
@@ -73,6 +74,19 @@ int main(int argc, char** argv) {
                 check(same_lists(D.maxima(), outs[2], same_f), where + ": D differs");
                 const choi::TypeE E(M, u);
                 check(same_lists(E.maxima(), outs[3], same_f), where + ": E differs");
+                // The same maxima with every condition root isolated up front (no lazy isolation, #160).
+                {
+                    choi::FamilyEngine::lazy_conditions().store(false);
+                    choi::TypeB2 b2e(*Q, u, choi::DeferredFamilies{});
+                    choi::TypeC ce(*Q, u, choi::DeferredFamilies{});
+                    choi::TypeD de(*Q, u, choi::DeferredFamilies{});
+                    choi::TypeE ee(*Q, u, choi::DeferredFamilies{});
+                    const auto eager = choi::FamilyEngine::run_shared(
+                        M, u, {{b2e.generator(), b2e.updater()}, {ce.generator(), ce.updater()}, {de.generator(), de.updater()}, {ee.generator(), ee.updater()}});
+                    choi::FamilyEngine::lazy_conditions().store(true);
+                    for (size_t k = 0; k < 4; ++k)
+                        check(same_lists(outs[k], eager[k], same_f), where + ": part " + std::to_string(k) + " differs without lazy isolation");
+                }
                 maxima += static_cast<long>(outs[0].size() + outs[1].size() + outs[2].size() + outs[3].size());
             }
         }
