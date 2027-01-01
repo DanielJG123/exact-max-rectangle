@@ -376,6 +376,7 @@ class FamilyEngine {
         bool feasible = false;
         bool root_at_end = false;
         size_t prepared = 0;  // lazy isolation: charts whose cuts prepare() has made
+        std::vector<std::vector<std::unique_ptr<BallRootFree>>> balls;  // per chart, per condition (converted once)
     };
     struct OpenInterval {
         int count;
@@ -506,6 +507,9 @@ class FamilyEngine {
                 const int k = a.first_chart + static_cast<int>(a.conditions.size());
                 auto conds = a.family.conditions(k);
                 for (Poly& cond : conds) cond = trim(std::move(cond));
+                std::vector<std::unique_ptr<BallRootFree>> balls;
+                for (const Poly& cond : conds) balls.push_back(std::make_unique<BallRootFree>(cond));
+                a.balls.push_back(std::move(balls));
                 a.conditions.push_back(std::move(conds));
                 const Angle next_start(k + 1, Rational(0));
                 if (k + 1 <= end_.q && next_start < end_) a.cuts.push_back(next_start);
@@ -515,19 +519,18 @@ class FamilyEngine {
         // horizon (or the chart's end). True if a condition has a root at `from`.
         bool prepare(const Support& key, Active& a, const Angle& from) {
             const int q = from.q;
-            const auto& conds = a.conditions[static_cast<size_t>(q - a.first_chart)];
+            const size_t k = static_cast<size_t>(q - a.first_chart);
+            const auto& conds = a.conditions[k];
             std::optional<Angle> stop;  // empty: to the end of the chart
             if (horizon_ && horizon_->q == q) stop = *horizon_;
             else if (!horizon_ && end_.q == q) stop = end_;
             const Rational lo = from.t.is_rational() ? from.t.rational_value() : rational_below(from.t);
             std::optional<Rational> hi;
             if (stop) hi = stop->t.is_rational() ? stop->t.rational_value() : rational_above(stop->t);
+            const BallRootFree::Ends ends(lo, hi);  // shared by the conditions' ball tests
             bool proved = true;
-            for (const Poly& g : conds)
-                if (g.size() >= 2 && !BallRootFree(g)(lo, hi) && !no_root_in(g, lo, hi)) {
-                    proved = false;
-                    break;
-                }
+            for (size_t i = 0; i < conds.size() && proved; ++i)
+                proved = conds[i].size() < 2 || (*a.balls[k][i])(ends) || no_root_in(conds[i], lo, hi);
             if (proved) {
                 if (stop && horizon_ && *stop == *horizon_) deferred_[key] = *stop;
                 return false;

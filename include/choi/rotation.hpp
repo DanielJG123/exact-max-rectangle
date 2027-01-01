@@ -298,25 +298,43 @@ class BallRootFree {
     BallRootFree(const BallRootFree&) = delete;
     BallRootFree& operator=(const BallRootFree&) = delete;
 
-    bool operator()(const Rational& a, const std::optional<Rational>& b) const {
+    // The interval's ends as balls, converted once for several polynomials.
+    class Ends {
+       public:
+        Ends(const Rational& a, const std::optional<Rational>& b) : finite(b.has_value()) {
+            arb_init(A);
+            arb_init(S);
+            fmpq_t f;
+            fmpq_init(f);
+            detail::to_fmpq(f, a);
+            arb_set_fmpq(A, f, prec);
+            if (b) {
+                detail::to_fmpq(f, *b);
+                arb_set_fmpq(S, f, prec);
+            } else {
+                arb_one(S);
+            }
+            fmpq_clear(f);
+        }
+        ~Ends() {
+            arb_clear(S);
+            arb_clear(A);
+        }
+        Ends(const Ends&) = delete;
+        Ends& operator=(const Ends&) = delete;
+        arb_t A, S;
+        bool finite;
+    };
+
+    bool operator()(const Rational& a, const std::optional<Rational>& b) const { return (*this)(Ends(a, b)); }
+    bool operator()(const Ends& e) const {
         if (len_ < 2) return len_ == 1;
         const slong d = len_ - 1;
         arb_ptr H = _arb_vec_init(3 * len_);
         arb_ptr Q = H + len_, next = Q + len_;
-        arb_t A, S;
-        arb_init(A);
-        arb_init(S);
-        fmpq_t f;
-        fmpq_init(f);
-        detail::to_fmpq(f, a);
-        arb_set_fmpq(A, f, prec);
-        if (b) {
-            detail::to_fmpq(f, *b);
-            arb_set_fmpq(S, f, prec);
-        } else {
-            arb_one(S);
-        }
-        fmpq_clear(f);
+        const arb_struct* A = e.A;
+        const arb_struct* S = e.S;
+        const bool b = e.finite;
         arb_set(H, c_ + d);
         arb_one(Q);
         for (slong i = d, k = 0; i-- > 0;) {
@@ -341,8 +359,6 @@ class BallRootFree {
             if (s == 0 || (last != 0 && s != last)) ok = false;
             last = s;
         }
-        arb_clear(S);
-        arb_clear(A);
         _arb_vec_clear(H, 3 * len_);
         return ok;
     }
