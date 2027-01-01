@@ -9,6 +9,7 @@ A standalone prototype. It makes no change to the solver. It computes a certifie
 | `check.py` | Soundness check with T = A*: the optimum's interval, vertices and edges must all be kept. `python check.py <repo> <count>` runs the six cases plus `count` random stars and staircases, solved with `build/choi_benchmark.exe`. |
 | `timeit.py` | Time of `cert.exe` at four settings of K and N. |
 | `taskt.patch` | The patch, on 35420e0, that printed the task times in `data/*.err`. It writes `TASKT pass u kind seconds`, where `u` is already P's vertex on the mirror pass; `VTX` lines; and `FT` lines (F sets). Collect with `CHOI_TASKT=1 choi_benchmark --stats <case>.txt 1 1 > <case>.out 2> <case>.err`. |
+| `own.patch` | A temporary check in `largest_all`, not for merging. With `CHOI_OWN=1` it turns off the running floor and prints, for every A–E maximum, whether the task's vertex u lies on its boundary (`OWN type pass u on/OFF distance`). |
 | `data/` | The six cases: rings (`.txt`), solver output (`.out`) and task times (`.err`), local, pruned mode, 1 thread, at 35420e0. |
 
 Build: `g++ -O2 -std=c++17 -o cert.exe cert.cpp`.
@@ -32,4 +33,4 @@ The bound took 0.5–0.8 s per case. `check.py` passed on 51 polygons.
 
 - Rounding is covered by a 1e-9 · R_max padding, not by a proof.
 - LB is the area of an inner-raster rectangle, computed in doubles.
-- That each task owns only rectangles touching its vertex or edges is assumed, not checked.
+- Task ownership is checked empirically, not proved. With `own.patch` and no floor, every A–E maximum touched its task's vertex: 2,800 on bays28, mild-n32 and facade36, and 6,659 on the 45 random polygons of `check.py`, across B1, B2, B3, C, D and E. Type F holds by construction: `feasible_by_rays` accepts a set only when its corners lie on the set's closed edges.

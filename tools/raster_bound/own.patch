@@ -1,0 +1,39 @@
+diff --git a/include/choi/largest.hpp b/include/choi/largest.hpp
+index f77e79e..a158c9c 100644
+--- a/include/choi/largest.hpp
++++ b/include/choi/largest.hpp
+@@ -612,7 +612,8 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
+             return;
+         }
+         View& v = views[static_cast<size_t>(w)];
+-        incumbent.refresh(v.best, v.seen);
++        static const bool own_check = std::getenv("CHOI_OWN") != nullptr;  // temporary: no floor
++        if (!own_check) incumbent.refresh(v.best, v.seen);
+         const AreaFloorScope task_floor(v.best ? &*v.best : nullptr);
+         const Task& task = tasks[i];
+         const prs::SimplePolygon& Q = *passes[task.pass];
+@@ -627,8 +628,23 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
+                     rejected.fetch_add(1, std::memory_order_relaxed);
+                     continue;
+                 }
++                if (std::getenv("CHOI_OWN")) {  // temporary #186 check: u on the rectangle's boundary
++                    const auto cc = corners(m.th, m.box, mirror);
++                    const int uo = mirror ? Mi->vertex_to_original(task.u) : task.u;
++                    const double ux = P.vertex(uo).x.get_d(), uy = P.vertex(uo).y.get_d();
++                    double dmin = 1e300, scale = 0;
++                    for (int k = 0; k < 4; ++k) {
++                        const double ax = cc[k].first.approx(), ay = cc[k].second.approx();
++                        const double bx = cc[(k + 1) % 4].first.approx(), by = cc[(k + 1) % 4].second.approx();
++                        const double dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
++                        const double t = L == 0 ? 0 : std::max(0.0, std::min(1.0, ((ux - ax) * dx + (uy - ay) * dy) / L));
++                        dmin = std::min(dmin, std::hypot(ux - ax - t * dx, uy - ay - t * dy));
++                        scale = std::max(scale, std::sqrt(L));
++                    }
++                    std::fprintf(stderr, "OWN %s %d %d %s %.3g\n", type.c_str(), task.pass, uo, dmin <= 1e-7 * (1 + scale) ? "on" : "OFF", dmin / (1 + scale));
++                }
+                 found[i].push_back({type, m.area, [th = m.th, box = m.box, mirror] { return corners(th, box, mirror); }});
+-                if (!v.best || m.area > *v.best) {  // raise this worker's floor, and the shared best
++                if (!own_check && (!v.best || m.area > *v.best)) {  // raise this worker's floor, and the shared best
+                     incumbent.offer(m.area);
+                     v.best = m.area;
+                     area_floor() = &*v.best;
