@@ -215,12 +215,57 @@ inline RasterReach raster_reach(const std::vector<std::pair<double, double>>& pt
         upper(f.Pr, f.x0, f.y0, f.c, f.nx, f.ny, f.eps + eta, f.up);
         return f;
     };
+    std::vector<char> cov;
+    // Intervals of frames in which each reflex vertex and edge is reached, at threshold T.
+    auto cover = [&](const std::vector<Frame>& frames, double T, std::vector<int>& vcount, std::vector<int>& ecount) {
+        vcount.assign(reflex.size(), 0);
+        ecount.assign(static_cast<size_t>(n), 0);
+        for (const Frame& f : frames) {
+            const double Tc = T * (1 - 1e-9) / (f.c * f.c);
+            if (largest(f.up, f.nx, f.ny, Tc, &cov) < Tc) continue;  // no rectangle with area >= T in this interval
+            const double g = f.eps + eta;
+            auto hits = [&](double x, double y, double rad) {  // a cov cell meets the square (x, y) +- rad
+                const int i0 = std::max(0, static_cast<int>(std::floor((x - rad - f.x0) / f.c))),
+                          i1 = std::min(f.nx - 1, static_cast<int>(std::floor((x + rad - f.x0) / f.c)));
+                const int j0 = std::max(0, static_cast<int>(std::floor((y - rad - f.y0) / f.c))),
+                          j1 = std::min(f.ny - 1, static_cast<int>(std::floor((y + rad - f.y0) / f.c)));
+                for (int j = j0; j <= j1; ++j)
+                    for (int i = i0; i <= i1; ++i)
+                        if (cov[static_cast<size_t>(j) * f.nx + i]) return true;
+                return false;
+            };
+            for (size_t q = 0; q < reflex.size(); ++q)
+                if (hits(f.Pr[reflex[q]].x, f.Pr[reflex[q]].y, g)) ++vcount[q];
+            for (int e = 0; e < n; ++e) {
+                const RPt a = f.Pr[e], b = f.Pr[(e + 1) % n];
+                const int s = 1 + static_cast<int>(std::hypot(b.x - a.x, b.y - a.y) / (0.5 * f.c));  // sample spacing <= c/2
+                const double rad = g + 0.25 * f.c + eta;
+                for (int q = 0; q <= s; ++q)
+                    if (hits(a.x + (b.x - a.x) * q / s, a.y + (b.y - a.y) * q / s, rad)) {
+                        ++ecount[static_cast<size_t>(e)];
+                        break;
+                    }
+            }
+        }
+    };
     const int split = 5, Kc = std::max(1, K / split);
     const double Dc = 0.25 * PI / Kc, Df = Dc / split;
     double LB = 0;
     std::vector<Frame> coarse;
     for (int k = 0; k < Kc; ++k) coarse.push_back(build((2 * k + 1) * Dc, Dc, std::max(1, N / 2), LB));
     const double Tcoarse = LB * (1 - 1e-6);
+    std::vector<int> vcount, ecount;
+    cover(coarse, Tcoarse, vcount, ecount);
+    // The coarse pass is looser than the fine one, so if it rules out nothing the fine pass rarely
+    // pays for itself (G2-radial8, S11-spiky12 on issue #186): report everything reached.
+    if (std::all_of(vcount.begin(), vcount.end(), [](int c) { return c > 0; }) &&
+        std::all_of(ecount.begin(), ecount.end(), [](int c) { return c > 0; })) {
+        RasterReach all;
+        all.lb = LB;
+        all.vertex.assign(static_cast<size_t>(n), 1);
+        all.edge.assign(static_cast<size_t>(n), 1);
+        return all;
+    }
     std::vector<Frame> fr;
     for (int k = 0; k < Kc; ++k) {
         Frame& f = coarse[k];
@@ -230,36 +275,7 @@ inline RasterReach raster_reach(const std::vector<std::pair<double, double>>& pt
         if (!live) continue;
         for (int j = 0; j < split; ++j) fr.push_back(build(2 * k * Dc + (2 * j + 1) * Df, Df, N, LB));
     }
-    const double T = LB * (1 - 1e-6);  // below the inner rectangle's area, with room for rounding
-    std::vector<int> vcount(reflex.size(), 0), ecount(n, 0);
-    std::vector<char> cov;
-    for (const Frame& f : fr) {
-        const double Tc = T * (1 - 1e-9) / (f.c * f.c);
-        if (largest(f.up, f.nx, f.ny, Tc, &cov) < Tc) continue;  // no rectangle with area >= T in this interval
-        const double g = f.eps + eta;
-        auto hits = [&](double x, double y, double rad) {  // a cov cell meets the square (x, y) +- rad
-            const int i0 = std::max(0, static_cast<int>(std::floor((x - rad - f.x0) / f.c))),
-                      i1 = std::min(f.nx - 1, static_cast<int>(std::floor((x + rad - f.x0) / f.c)));
-            const int j0 = std::max(0, static_cast<int>(std::floor((y - rad - f.y0) / f.c))),
-                      j1 = std::min(f.ny - 1, static_cast<int>(std::floor((y + rad - f.y0) / f.c)));
-            for (int j = j0; j <= j1; ++j)
-                for (int i = i0; i <= i1; ++i)
-                    if (cov[static_cast<size_t>(j) * f.nx + i]) return true;
-            return false;
-        };
-        for (size_t q = 0; q < reflex.size(); ++q)
-            if (hits(f.Pr[reflex[q]].x, f.Pr[reflex[q]].y, g)) ++vcount[q];
-        for (int e = 0; e < n; ++e) {
-            const RPt a = f.Pr[e], b = f.Pr[(e + 1) % n];
-            const int s = 1 + static_cast<int>(std::hypot(b.x - a.x, b.y - a.y) / (0.5 * f.c));  // sample spacing <= c/2
-            const double rad = g + 0.25 * f.c + eta;
-            for (int q = 0; q <= s; ++q)
-                if (hits(a.x + (b.x - a.x) * q / s, a.y + (b.y - a.y) * q / s, rad)) {
-                    ++ecount[e];
-                    break;
-                }
-        }
-    }
+    cover(fr, LB * (1 - 1e-6), vcount, ecount);  // below the inner rectangle's area, with room for rounding
     RasterReach out;
     out.lb = LB;
     out.vertex.assign(static_cast<size_t>(n), 1);
