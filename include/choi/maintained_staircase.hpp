@@ -518,6 +518,7 @@ class MaintainedStaircase {
                 bool flat = false;
                 const auto roots = roots_in_quadrant(corner_on_line(X, Y, E1, E2), q, &flat);
                 for (const Angle& th : roots) {
+                    if (hinge_ball_rejects(x, e, X, Y, th)) continue;
                     if (sign_at(X.D, th.t) == 0 || sign_at(Y.D, th.t) == 0) continue;
                     const LocalValue r{value_at(X, th.t), value_at(Y, th.t)};
                     if (!on_closed_segment(local_at(P_.vertex(e), th), local_at(P_.vertex(P_.next(e)), th), r)) continue;
@@ -534,6 +535,40 @@ class MaintainedStaircase {
         }
         std::stable_sort(x->hinge.begin(), x->hinge.end(),
                          [](const HingeEntry& a, const HingeEntry& b) { return a.th < b.th; });
+    }
+    // The checks of build_hinge below (corner on edge e, feet on their edges, a upper-left of
+    // b) on 64-bit balls: true only if one certainly fails, so the exact checks would reject
+    // too. Most roots fail one (issue #160).
+    bool hinge_ball_rejects(const Node* x, int e, const Frac& X, const Frac& Y, const Angle& th) const {
+        const int q = th.quadrant();
+        ArbFilterFT t;
+        th.t.enclosure(t.v, ArbFilterFT::prec);
+        auto val = [&](const Frac& f, ArbFilterFT& out) { return eval_frac_arb(out.v, f, t.v); };
+        auto lin = [&](const Poly& p) {
+            ArbFilterFT out;
+            eval_poly_arb(out.v, p, t.v);
+            return out;
+        };
+        auto off_segment = [&](int s, const ArbFilterFT& cx, const ArbFilterFT& cy) {
+            const LocalLin A = local_lin(P_.vertex(s), q), B = local_lin(P_.vertex(P_.next(s)), q);
+            const ArbFilterFT ax = lin(A.X), ay = lin(A.Y), bx = lin(B.X), by = lin(B.Y);
+            const ArbFilterFT d1 = (cx - ax) * (bx - ax) + (cy - ay) * (by - ay);
+            const ArbFilterFT d2 = (cx - bx) * (ax - bx) + (cy - by) * (ay - by);
+            return arb_is_negative(d1.v) || arb_is_negative(d2.v);
+        };
+        ArbFilterFT rx, ry;
+        if (!val(X, rx) || !val(Y, ry)) return false;
+        if (off_segment(e, rx, ry)) return true;
+        const LocalLin U = local_lin(P_.vertex(u_), q);
+        ArbFilterFT f;
+        if (x->a == L && val(foot_x(le_, q), f) && off_segment(le_, f, lin(U.Y))) return true;
+        if (x->b == D && val(foot_y(de_, q), f) && off_segment(de_, lin(U.X), f)) return true;
+        ArbFilterFT ax, ay, bx, by;
+        if (!val(coord(x->a, true, q), ax) || !val(coord(x->a, false, q), ay) || !val(coord(x->b, true, q), bx) ||
+            !val(coord(x->b, false, q), by))
+            return false;
+        const ArbFilterFT dx = ax - bx, dy = ay - by;
+        return arb_is_nonnegative(dx.v) || arb_is_nonpositive(dy.v);
     }
     bool feet_on_edges(const Node* x, const Angle& th) const {
         const int q = th.quadrant();
