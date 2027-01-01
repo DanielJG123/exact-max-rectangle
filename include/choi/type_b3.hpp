@@ -74,14 +74,19 @@ class TypeB3 {
 
     // `recompute` is accepted for interface compatibility with the sweep solvers: this
     // procedure keeps no state between orientations, so there is one mode.
+    // reached_v, reached_e (issue #186): if given, only the reflex v and edges e marked nonzero
+    // are tried. A B3 rectangle has v on its right side and its bottom-left corner on e, so one
+    // that no rectangle as large as the optimum can touch cannot give it.
     TypeB3(const EventMap& M, int u, bool /*recompute*/ = false, SweepStats* sweep_stats = nullptr,
-           Stats* stats = nullptr)
-        : M_(M), P_(M.polygon()), u_(u), stats_(stats ? stats : &own_) {
+           Stats* stats = nullptr, const std::vector<char>* reached_v = nullptr,
+           const std::vector<char>* reached_e = nullptr)
+        : M_(M), P_(M.polygon()), u_(u), stats_(stats ? stats : &own_), reached_e_(reached_e) {
         own_top_ = std::make_unique<Top>(M, u);
         top_ = own_top_.get();
         init_bounds();
         for (int v = 0; v < P_.size(); ++v) {
             if (v == u || !P_.is_reflex(v) || !M.sees_vertex(u, v)) continue;
+            if (reached_v && !(*reached_v)[static_cast<size_t>(v)]) continue;
             run_for_v(v);
         }
         finish(sweep_stats);
@@ -90,8 +95,8 @@ class TypeB3 {
     // One right-contact vertex v for top vertex u, sharing u's setup `top` (built once per u
     // and read-only, so tasks on several threads may share it). Gives largest_all() finer
     // tasks (issue #105).
-    TypeB3(const EventMap& M, int u, int v, const Top& top)
-        : M_(M), P_(M.polygon()), u_(u), top_(&top), stats_(&own_) {
+    TypeB3(const EventMap& M, int u, int v, const Top& top, const std::vector<char>* reached_e = nullptr)
+        : M_(M), P_(M.polygon()), u_(u), top_(&top), stats_(&own_), reached_e_(reached_e) {
         if (v != u && P_.is_reflex(v) && M.sees_vertex(u, v)) {
             init_bounds();
             run_for_v(v);
@@ -238,6 +243,7 @@ class TypeB3 {
             for (int i = 0; i < n; ++i) v_bounds[static_cast<size_t>(i)] = vec_bound(P_.vertex(i), V);
         }
         for (int e = 0; e < P_.size(); ++e) {
+            if (reached_e_ && !(*reached_e_)[static_cast<size_t>(e)]) continue;
             if (has_floor_bound_) {
                 const int e2 = P_.next(e);
                 const double u_d2 = std::max(top_->u_bounds[static_cast<size_t>(e)].d2_ub,
@@ -746,6 +752,7 @@ class TypeB3 {
     double floor_sq_lb_ = 0.0;
     Stats own_;
     Stats* stats_;
+    const std::vector<char>* reached_e_ = nullptr;  // nullptr: every edge
     std::vector<LocalMaxB3> out_;
 };
 

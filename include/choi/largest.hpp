@@ -545,15 +545,21 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         for (int i = 0; i < P.size(); ++i) pts.emplace_back(Rational(P.vertex(i).x - cx).get_d(), Rational(P.vertex(i).y - cy).get_d());
         reach = raster_reach(pts);
     }
+    // The reach masks in each pass's own numbering (pass 1 is the mirror).
+    std::vector<char> tops[2], edges[2];
     const prs::SimplePolygon* passes[2] = {&P, convex ? nullptr : &Mi->polygon()};
     std::optional<EventMap> maps[2];
     if (!convex) {
         // With the raster skip, L(p, .) only for the reflex vertices whose tasks will run.
-        std::vector<char> tops[2];
         if (reach) {
             tops[0] = reach->vertex;
+            edges[0] = reach->edge;
             tops[1].resize(reach->vertex.size());
-            for (int i = 0; i < P.size(); ++i) tops[1][static_cast<size_t>(i)] = reach->vertex[static_cast<size_t>(Mi->vertex_to_original(i))];
+            edges[1].resize(reach->edge.size());
+            for (int i = 0; i < P.size(); ++i) {
+                tops[1][static_cast<size_t>(i)] = reach->vertex[static_cast<size_t>(Mi->vertex_to_original(i))];
+                edges[1][static_cast<size_t>(i)] = reach->edge[static_cast<size_t>(Mi->edge_to_original(i))];
+            }
         }
         maps[0].emplace(*passes[0], threads, has_collinear, &R, reach ? &tops[0] : nullptr);
         maps[1].emplace(*passes[1], threads, has_collinear, &*R_mirror_opt, reach ? &tops[1] : nullptr);
@@ -596,6 +602,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
                     b3_tops.push_back({pass, u, nullptr});
                     for (int v = 0; v < Q.size(); ++v) {
                         if (v == u || !Q.is_reflex(v) || !M.sees_vertex(u, v)) continue;
+                        if (reach && !tops[pass][static_cast<size_t>(v)]) continue;  // v on the right side
                         const size_t b3_cost = M.met_downward(v).size() + M.C(v, u).size() + 1u;
                         tasks.push_back({pass, u, Kind::B3, v, top_idx, b3_cost});
                     }
@@ -698,10 +705,11 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             case Kind::B3: {
                 if (task.v >= 0) {
                     const B3Top& bt = b3_tops[task.b3_top];
-                    const TypeB3 b3(M, task.u, task.v, *bt.top);
+                    const TypeB3 b3(M, task.u, task.v, *bt.top, reach ? &edges[task.pass] : nullptr);
                     offer_all("B3", b3.maxima());
                 } else {
-                    const TypeB3 b3(M, task.u);
+                    const TypeB3 b3(M, task.u, false, nullptr, nullptr, reach ? &tops[task.pass] : nullptr,
+                                    reach ? &edges[task.pass] : nullptr);
                     offer_all("B3", b3.maxima());
                 }
                 break;
