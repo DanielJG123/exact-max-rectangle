@@ -227,10 +227,6 @@ class EventMap {
     // Fast O(1) exact test: returns false if the axis-aligned bounding box of edge e lies
     // strictly outside the closed disk D(AB) with diameter AB (so no right-angle corner on the
     // circle of diameter AB can lie on closed segment e in any orientation).
-    bool edge_box_meets_disk(int e, const prs::Point& A, const prs::Point& B) const {
-        return segment_box_meets_disk(P_.vertex(e), P_.vertex(P_.next(e)), A, B);
-    }
-
     // Rotate vector (dx, dy) clockwise by q quarter turns (matches local_lin).
     static std::pair<Rational, Rational> rot_vec(const Rational& dx, const Rational& dy, int q) {
         switch (q & 3) {
@@ -333,6 +329,7 @@ class EventMap {
     void build_C() {
         // Per a, the lists C(a, b) in increasing b; inserted into C_ after all are built.
         std::vector<std::vector<std::pair<long, std::vector<CEntry>>>> rows(static_cast<size_t>(n_));
+        const ThalesScreen thales(P_);  // the disk tests below in doubles first (exact near the boundary)
         parallel_for(static_cast<size_t>(n_), threads_, [&](size_t ai, int) {
             const int a = static_cast<int>(ai);
             for (int b = 0; b < n_; ++b) {
@@ -344,15 +341,15 @@ class EventMap {
                 const prs::Point& B = P_.vertex(b);
                 for (int v = 0; v < n_; ++v) {
                     if (v == a || v == b || !vis_[a][v] || !vis_[b][v]) continue;
+                    if (!thales.edge_meets_disk(v, v, a, b)) continue;  // W outside D(ab): a one-point box
                     const prs::Point& W = P_.vertex(v);
-                    if ((W.x - A.x) * (W.x - B.x) + (W.y - A.y) * (W.y - B.y) > 0) continue;  // outside D(ab)
                     const Angle th = alignment_angle(B, W, Dir::MinusX);
                     if (upper_left(a, b, th)) list.push_back({th, v, -1});
                 }
                 const Rational abx = A.x - B.x, aby = A.y - B.y;
                 for (int e = 0; e < n_; ++e) {
                     if (pieces_[a][e].empty() || pieces_[b][e].empty()) continue;
-                    if (!edge_box_meets_disk(e, A, B)) continue;
+                    if (!thales.edge_meets_disk(e, P_.next(e), a, b)) continue;
                     for (int q = 0; q < 4; ++q) {
                         // upper_left(a, b, th) needs (dx + dy*t < 0) and (dy - dx*t > 0) for some
                         // t >= 0, which is impossible whenever dx >= 0.
