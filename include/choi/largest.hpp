@@ -25,6 +25,7 @@
 #include "choi/type_b.hpp"
 #include "choi/type_b3.hpp"
 #include "choi/type_cd.hpp"
+#include "choi/raster_bound.hpp"
 #include "choi/type_f.hpp"
 
 #include <algorithm>
@@ -545,12 +546,26 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     };
     std::vector<B3Top> b3_tops;
     std::vector<Task> tasks;
+    // Experiment (issue #186): skip the tasks of reflex vertices, and the F sets with an edge,
+    // that no rectangle with area >= the raster lower bound can touch.
+    static const bool raster_skip = std::getenv("CHOI_RASTER_SKIP") != nullptr;
+    std::optional<RasterReach> reach;
+    int reflex_count = 0;
+    for (int i = 0; i < P.size(); ++i) reflex_count += P.is_reflex(i) ? 1 : 0;
+    // Few reflex vertices: the solver is fast and the bound keeps most intervals (convex: no A-E
+    // tasks at all). shortcut: the cut-off 4 is a guess from a handful of polygons; tune it on CI.
+    if (raster_skip && reflex_count >= 4) {
+        std::vector<std::pair<double, double>> pts;
+        for (int i = 0; i < P.size(); ++i) pts.emplace_back(P.vertex(i).x.get_d(), P.vertex(i).y.get_d());
+        reach = raster_reach(pts);
+    }
     if (!convex) {
         for (int pass = 0; pass < 2; ++pass) {
             const prs::SimplePolygon& Q = *passes[pass];
             const EventMap& M = *maps[pass];
             for (int u = 0; u < Q.size(); ++u) {
                 if (!Q.is_reflex(u) || !DoubleStaircase::tangent_range(Q, u)) continue;
+                if (reach && !reach->vertex[static_cast<size_t>(pass == 1 ? Mi->vertex_to_original(u) : u)]) continue;
                 // Shared rotation cost scales with visible vertices and event count around u;
                 // pass 0 also runs B1, D, and E so weight it higher than mirror pass 1.
                 const size_t vis_cnt = M.met_leftward(u).size() + M.met_downward(u).size();
@@ -584,6 +599,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     std::vector<std::vector<Found>> found(tasks.size());
     // Type F's DSs are generated meanwhile, as one more item; they need no running best.
     TypeF f(R, has_collinear);
+    if (reach) f.skip_edges(reach->edge);
     // Order of execution (not of combination): with several threads, start F's generation
     // first, then Shared rotations sorted heaviest-first (raising the incumbent floor early
     // and avoiding tail stragglers), then fine-grained per-(pass, u, v) B3 tasks sorted
