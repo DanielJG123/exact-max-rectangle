@@ -360,6 +360,7 @@ class FamilyEngine {
         bool feasible = false;
         bool root_at_end = false;
         size_t prepared = 0;  // lazy isolation: charts whose cuts prepare() has made
+        std::vector<std::vector<std::unique_ptr<BallRootFree>>> balls;  // per chart, per condition (converted once)
     };
     struct OpenInterval {
         int count;
@@ -490,6 +491,9 @@ class FamilyEngine {
                 const int k = a.first_chart + static_cast<int>(a.conditions.size());
                 auto conds = a.family.conditions(k);
                 for (Poly& cond : conds) cond = trim(std::move(cond));
+                std::vector<std::unique_ptr<BallRootFree>> balls;
+                for (const Poly& cond : conds) balls.push_back(std::make_unique<BallRootFree>(cond));
+                a.balls.push_back(std::move(balls));
                 a.conditions.push_back(std::move(conds));
                 const Angle next_start(k + 1, Rational(0));
                 if (k + 1 <= end_.q && next_start < end_) a.cuts.push_back(next_start);
@@ -499,21 +503,21 @@ class FamilyEngine {
         // horizon (or the chart's end). True if a condition has a root at `from`.
         bool prepare(const Support& key, Active& a, const Angle& from) {
             const int q = from.q;
-            const auto& conds = a.conditions[static_cast<size_t>(q - a.first_chart)];
-            std::optional<Angle> stop;  // empty: to the end of the chart
-            if (horizon_ && horizon_->q == q) stop = *horizon_;
-            else if (!horizon_ && end_.q == q) stop = end_;
+            const size_t k = static_cast<size_t>(q - a.first_chart);
+            const auto& conds = a.conditions[k];
             const Rational lo = from.t.is_rational() ? from.t.rational_value() : rational_below(from.t);
-            std::optional<Rational> hi;
-            if (stop) hi = stop->t.is_rational() ? stop->t.rational_value() : rational_above(stop->t);
-            bool proved = true;
-            for (const Poly& g : conds)
-                if (g.size() >= 2 && !BallRootFree(g)(lo, hi) && !no_root_in(g, lo, hi)) {
-                    proved = false;
-                    break;
-                }
-            if (proved) {
-                if (stop && horizon_ && *stop == *horizon_) deferred_[key] = *stop;
+            auto above = [](const Angle& x) { return x.t.is_rational() ? x.t.rational_value() : rational_above(x.t); };
+            auto root_free = [&](const std::optional<Rational>& hi) {
+                for (size_t i = 0; i < conds.size(); ++i)
+                    if (conds[i].size() >= 2 && !(*a.balls[k][i])(lo, hi) && !no_root_in(conds[i], lo, hi)) return false;
+                return true;
+            };
+            // The rest of the chart first (to the end of the rotation in its chart): proved, the
+            // family needs nothing more until its next chart. Else up to the next structural angle.
+            const std::optional<Rational> chart_hi = end_.q == q ? std::optional<Rational>(above(end_)) : std::nullopt;
+            if (root_free(chart_hi)) return false;
+            if (horizon_ && horizon_->q == q && *horizon_ < end_ && root_free(above(*horizon_))) {
+                deferred_[key] = *horizon_;
                 return false;
             }
             bool at_from = false;
