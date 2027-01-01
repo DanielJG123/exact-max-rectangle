@@ -505,19 +505,18 @@ class FamilyEngine {
             const int q = from.q;
             const size_t k = static_cast<size_t>(q - a.first_chart);
             const auto& conds = a.conditions[k];
+            std::optional<Angle> stop;  // empty: to the end of the chart
+            if (horizon_ && horizon_->q == q) stop = *horizon_;
+            else if (!horizon_ && end_.q == q) stop = end_;
             const Rational lo = from.t.is_rational() ? from.t.rational_value() : rational_below(from.t);
-            auto above = [](const Angle& x) { return x.t.is_rational() ? x.t.rational_value() : rational_above(x.t); };
-            auto root_free = [&](const std::optional<Rational>& hi) {
-                for (size_t i = 0; i < conds.size(); ++i)
-                    if (conds[i].size() >= 2 && !(*a.balls[k][i])(lo, hi) && !no_root_in(conds[i], lo, hi)) return false;
-                return true;
-            };
-            // The rest of the chart first (to the end of the rotation in its chart): proved, the
-            // family needs nothing more until its next chart. Else up to the next structural angle.
-            const std::optional<Rational> chart_hi = end_.q == q ? std::optional<Rational>(above(end_)) : std::nullopt;
-            if (root_free(chart_hi)) return false;
-            if (horizon_ && horizon_->q == q && *horizon_ < end_ && root_free(above(*horizon_))) {
-                deferred_[key] = *horizon_;
+            std::optional<Rational> hi;
+            if (stop) hi = stop->t.is_rational() ? stop->t.rational_value() : rational_above(stop->t);
+            const BallRootFree::Ends ends(lo, hi);  // shared by the conditions' ball tests
+            bool proved = true;
+            for (size_t i = 0; i < conds.size() && proved; ++i)
+                proved = conds[i].size() < 2 || (*a.balls[k][i])(ends) || no_root_in(conds[i], lo, hi);
+            if (proved) {
+                if (stop && horizon_ && *stop == *horizon_) deferred_[key] = *stop;
                 return false;
             }
             bool at_from = false;
