@@ -548,7 +548,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     std::vector<Task> tasks;
     // Experiment (issue #186): skip the tasks of reflex vertices, and the F sets with an edge,
     // that no rectangle with area >= the raster lower bound can touch.
-    static const bool raster_skip = std::getenv("CHOI_RASTER_SKIP") != nullptr;
+    static const bool raster_skip = std::getenv("CHOI_RASTER_SKIP_OFF") == nullptr;  // on, for CI timing
     std::optional<RasterReach> reach;
     int reflex_count = 0;
     for (int i = 0; i < P.size(); ++i) reflex_count += P.is_reflex(i) ? 1 : 0;
