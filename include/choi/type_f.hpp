@@ -1082,6 +1082,8 @@ class TypeF {
     void prepare(int threads = 1) {
         if (!prepared_) prepared_ = generate(threads);
     }
+    // Experiment (issue #186): drop the sets with an edge e where reached[e] == 0.
+    void skip_edges(std::vector<char> reached) { reached_edges_ = std::move(reached); }
     std::vector<FCandidate> run(SweepStats* stats = nullptr, const RealRoot* lower = nullptr, int threads = 1) {
         // A negative lower bound prunes nothing (areas are positive); squaring it below would
         // reverse the comparison (review 4).
@@ -1089,6 +1091,13 @@ class TypeF {
         if (lower && *lower < zero) lower = &zero;
         std::set<FDS> found = prepared_ ? std::move(*prepared_) : generate(threads);
         prepared_.reset();
+        if (!reached_edges_.empty())
+            for (auto it = found.begin(); it != found.end();) {
+                bool skip = false;
+                for (int e : {it->e1, it->e2, it->el, it->er})
+                    skip = skip || (e >= 0 && !reached_edges_[static_cast<size_t>(e)]);
+                it = skip ? found.erase(it) : std::next(it);
+            }
         const auto t_evaluate = std::chrono::steady_clock::now();
         struct EvaluateTimer {  // adds the evaluation's wall time on every return below
             Stats& s;
@@ -1964,6 +1973,7 @@ class TypeF {
     GenerationTrace* generation_trace_ = nullptr;
     mutable std::map<std::pair<FDS, int>, Rect> rect_cache_;
     std::optional<std::set<FDS>> prepared_;
+    std::vector<char> reached_edges_;  // empty: keep every set
 };
 
 }  // namespace choi

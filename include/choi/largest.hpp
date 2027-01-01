@@ -25,6 +25,7 @@
 #include "choi/type_b.hpp"
 #include "choi/type_b3.hpp"
 #include "choi/type_cd.hpp"
+#include "choi/raster_bound.hpp"
 #include "choi/type_f.hpp"
 
 #include <algorithm>
@@ -520,11 +521,42 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             incumbent.offer(found_a.back().area);
         }
     }
+    // Issue #186: skip the tasks of reflex vertices, and the F sets with an edge, that no rectangle
+    // with area >= the raster lower bound can touch. A task's rectangles all touch its top vertex
+    // (the staircase's rectangles have a corner at u; B3's top side holds u), and an F set's
+    // rectangle touches its edges. CHOI_RASTER_SKIP_OFF turns it off (timing, debugging).
+    static const bool raster_skip = std::getenv("CHOI_RASTER_SKIP_OFF") == nullptr;
+    std::optional<RasterReach> reach;
+    int reflex_count = 0;
+    for (int i = 0; i < P.size(); ++i) reflex_count += P.is_reflex(i) ? 1 : 0;
+    // Few reflex vertices: the solver is fast and the bound keeps most intervals (convex: no A-E
+    // tasks at all). shortcut: the cut-off 4 is a guess; raster_reach also stops early when its
+    // coarse pass rules out nothing, so it matters little. Tune it if small polygons regress.
+    if (raster_skip && reflex_count >= 4) {
+        // Centred exactly before rounding, so each double is within u * Rmax of its value (a
+        // polygon far from the origin would otherwise round to u * |x|; raster_bound.hpp).
+        Rational x0 = P.vertex(0).x, x1 = x0, y0 = P.vertex(0).y, y1 = y0;
+        for (int i = 1; i < P.size(); ++i) {
+            x0 = std::min(x0, P.vertex(i).x), x1 = std::max(x1, P.vertex(i).x);
+            y0 = std::min(y0, P.vertex(i).y), y1 = std::max(y1, P.vertex(i).y);
+        }
+        const Rational cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        std::vector<std::pair<double, double>> pts;
+        for (int i = 0; i < P.size(); ++i) pts.emplace_back(Rational(P.vertex(i).x - cx).get_d(), Rational(P.vertex(i).y - cy).get_d());
+        reach = raster_reach(pts);
+    }
     const prs::SimplePolygon* passes[2] = {&P, convex ? nullptr : &Mi->polygon()};
     std::optional<EventMap> maps[2];
     if (!convex) {
-        maps[0].emplace(*passes[0], threads, has_collinear, &R);
-        maps[1].emplace(*passes[1], threads, has_collinear, &*R_mirror_opt);
+        // With the raster skip, L(p, .) only for the reflex vertices whose tasks will run.
+        std::vector<char> tops[2];
+        if (reach) {
+            tops[0] = reach->vertex;
+            tops[1].resize(reach->vertex.size());
+            for (int i = 0; i < P.size(); ++i) tops[1][static_cast<size_t>(i)] = reach->vertex[static_cast<size_t>(Mi->vertex_to_original(i))];
+        }
+        maps[0].emplace(*passes[0], threads, has_collinear, &R, reach ? &tops[0] : nullptr);
+        maps[1].emplace(*passes[1], threads, has_collinear, &*R_mirror_opt, reach ? &tops[1] : nullptr);
     }
     const double setup_s = since(t_setup);
     const auto t_tasks = Clock::now();
@@ -551,6 +583,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             const EventMap& M = *maps[pass];
             for (int u = 0; u < Q.size(); ++u) {
                 if (!Q.is_reflex(u) || !DoubleStaircase::tangent_range(Q, u)) continue;
+                if (reach && !reach->vertex[static_cast<size_t>(pass == 1 ? Mi->vertex_to_original(u) : u)]) continue;
                 // Shared rotation cost scales with visible vertices and event count around u;
                 // pass 0 also runs B1, D, and E so weight it higher than mirror pass 1.
                 const size_t vis_cnt = M.met_leftward(u).size() + M.met_downward(u).size();
@@ -584,6 +617,7 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     std::vector<std::vector<Found>> found(tasks.size());
     // Type F's DSs are generated meanwhile, as one more item; they need no running best.
     TypeF f(R, has_collinear);
+    if (reach) f.skip_edges(reach->edge);
     // Order of execution (not of combination): with several threads, start F's generation
     // first, then Shared rotations sorted heaviest-first (raising the incumbent floor early
     // and avoiding tail stragglers), then fine-grained per-(pass, u, v) B3 tasks sorted

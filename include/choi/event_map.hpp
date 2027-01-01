@@ -54,8 +54,10 @@ class EventMap {
     // across all MaintainedStaircases built on this map.
     // existing_rs: optional prebuilt prs::RayShooter for P (must outlive EventMap), avoiding
     // duplicate RayShooter construction in largest_all() / largest_rectangles_by_type_all().
+    // l_tops (issue #186): if given, L(p, .) is computed only for the reflex p with l_tops[p] != 0
+    // (the top vertices of the tasks that will run); the others' lists are left empty.
     explicit EventMap(const prs::SimplePolygon& P, int threads = 1, std::optional<bool> collinear_input = std::nullopt,
-                      const prs::RayShooter* existing_rs = nullptr)
+                      const prs::RayShooter* existing_rs = nullptr, const std::vector<char>* l_tops = nullptr)
         : P_(P),
           n_(P.size()),
           threads_(std::max(1, threads)),
@@ -70,7 +72,7 @@ class EventMap {
         }
         build_visibility();
         build_C();
-        build_L();
+        build_L(l_tops);
     }
 
     const prs::SimplePolygon& polygon() const { return P_; }
@@ -390,12 +392,13 @@ class EventMap {
     // the bounding box of their visible pieces, and each entry's c must lie on one.
     // t itself need not be visible from p: the ray down from the foot can pass a vertex that
     // p does not see.
-    void build_L() {
+    void build_L(const std::vector<char>* tops) {
         L_.assign(n_, {});
         std::vector<std::pair<int, int>> work;
         for (int p = 0; p < n_; ++p) {
             if (!P_.is_reflex(p)) continue;
             L_[p].assign(n_, {});
+            if (tops && !(*tops)[static_cast<size_t>(p)]) continue;
             for (int e : vis_edges_[p]) work.emplace_back(p, e);
         }
         parallel_for(work.size(), threads_, [&](size_t idx, int) {
