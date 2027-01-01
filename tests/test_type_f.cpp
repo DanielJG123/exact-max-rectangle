@@ -412,6 +412,21 @@ int main(int argc, char** argv) {
         shots_opt_compared += a.shots;
         shots_reference += b.shots;
     };
+    {
+        // PR #182 review (Codex): the left-foot alignment of vertices 4 and 3 is, up to a constant,
+        // t^2 - 3 e t + e^2 with e = 2^-1100. Both roots are positive but below the least double,
+        // and were dropped because their rounded lower bound is 0.
+        Rational e(1);
+        for (int i = 0; i < 1100; ++i) e /= 2;
+        using Q = Rational;
+        const prs::RayShooter R(std::vector<prs::Point>{{0, 0}, {Q(19, 10), 0}, {2, Q(1, 4)}, {e * e, Q(1, 2) - 3 * e},
+                                                        {1, Q(1, 2)}, {Q(9, 4), Q(3, 4)}, {Q(5, 2), Q(6, 5)}, {0, 1}});
+        choi::TypeF F(R);
+        choi::TypeF::GenerationTrace trace;
+        F.set_generation_trace(&trace);
+        const auto got = F.run();
+        compare_with_reference(R, "tiny alignment roots (PR #182 review)", F, got, std::move(trace));
+    }
     // After the generated polygons: review 4's octagon, whose largest rectangle is an F2
     // stationary maximum exactly at a chart boundary (area 16000000).
     const prs_test::Ring octagon{{-2003, -1998}, {-1997, -2002}, {1995, -2006}, {2005, -1994},

@@ -1381,7 +1381,9 @@ class TypeF {
                         for (auto& r : roots_in_quadrant(h, qq)) out.push_back({p, std::move(r.t)});
                     } else if (double lo[2], hi[2]; !has_collinear_ && quadratic_root_enclosures(h, lo, hi)) {
                         for (int k = 0; k < 2; ++k)
-                            if (lo[k] > 0) out.push_back({p, std::nullopt, h, k, lo[k], hi[k]});  // else negative
+                            // The sign is certified, and hi is rounded up: hi > 0 exactly when the root is
+                            // positive (lo rounds to 0 for a root below the least double; PR #182 review).
+                            if (hi[k] > 0) out.push_back({p, std::nullopt, h, k, lo[k], hi[k]});  // else negative
                     } else {
                         for (auto& r : fast_nonneg_roots(h)) out.push_back({p, std::move(r)});
                     }
