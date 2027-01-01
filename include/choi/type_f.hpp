@@ -543,7 +543,7 @@ class TypeF {
     // Corners on their closed edges (O(1)), then the four sides by ray shooting: from the
     // top-left corner (on e1) rightward and downward, from the top-right (on e2) downward,
     // from the bottom-left (on el) rightward. Each must reach the next corner.
-    // For irrational orientations, a 64-bit FLINT Arb filter first tests width/height, closed
+    // At every orientation, a 64-bit FLINT Arb filter first tests width/height, closed
     // edge membership, and speculative MeshWalker<ArbFilterFT> walks to reject clearly
     // infeasible candidates without exact Q(t*) arithmetic; any ambiguous ball falls back to
     // the exact FieldValue path below.
@@ -552,7 +552,7 @@ class TypeF {
         const Rect& r = rect(Z, q);
         const bool check_arb = cross_check_ || arb_cross_check_flag().load(std::memory_order_relaxed);
         bool arb_rejected = false;
-        if (!t.is_rational()) {
+        {  // rational t too: most candidates are rejected at rational orientations (issue #160)
             ArbFilterFT tx;
             t.enclosure(tx.v, ArbFilterFT::prec);
             arb_t sd_arb;
