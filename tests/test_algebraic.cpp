@@ -4,6 +4,7 @@
 // and the same order between roots of different polynomials. Without ProjectMIR, the
 // self-consistency checks still run.
 #include "choi/algebraic.hpp"
+#include "choi/families.hpp"
 #include "choi/rotation.hpp"
 
 #ifdef CHOI_CROSSCHECK_PROJECTMIR
@@ -275,6 +276,30 @@ int main() {
             }
         }
         check(corner_cases == 1600, "corner_on_line_lin: cases ran");
+    }
+    // reduced with a linear denominator (issue #160): a shared root is divided out, otherwise the
+    // fraction comes back unchanged.
+    {
+        using choi::operator*;
+        int shared = 0, kept = 0;
+        for (int trial = 0; trial < 300; ++trial) {
+            const Rational r(static_cast<long>(g() % 41) - 20, 1 + static_cast<long>(g() % 6));
+            const Rational c(static_cast<long>(g() % 9) + 1, 1 + static_cast<long>(g() % 4));
+            choi::Poly M{Rational(static_cast<long>(g() % 21) - 10, 3), Rational(static_cast<long>(g() % 21) - 10, 7), Rational(1)};
+            const choi::Poly lin{-r, Rational(1)};
+            const choi::Poly D = lin * choi::Poly{c};
+            const choi::Poly N = trial % 2 == 0 ? choi::trim(lin * M) : choi::trim(M);
+            const bool has_root = choi::b_detail::eval_poly(N, r) == 0;
+            const choi::Frac out = choi::reduced({N, D});
+            if (has_root) {
+                ++shared;
+                check(out.D.size() == 1 && choi::trim(out.N * D) == choi::trim(N * out.D), "reduced: shared linear factor not divided out");
+            } else {
+                ++kept;
+                check(out.N == N && out.D == D, "reduced: fraction without a shared factor changed");
+            }
+        }
+        check(shared > 100 && kept > 100, "reduced: both cases ran");
     }
     // Issue #165: sign_before from the derivatives at x equals the earlier sampling of p at a
     // rational between x and the nearest real root of p below it, on products with repeated
