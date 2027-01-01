@@ -291,9 +291,10 @@ class FamilyEngine {
             const std::optional<Rational> hi = q == end.q ? std::optional<Rational>(rational_above(end.t)) : std::nullopt;
             const auto r = f.rect(q);
             const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
-            auto ub = area_upper_bound(w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}, lo, hi);
+            Frac A{w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}};
+            auto ub = area_upper_bound(A.N, A.D, lo, hi);
             if (!ub) {
-                const Frac A = area(f, q);  // reduced: removes 0/0 points
+                A = reduced(A);  // removes 0/0 points; the product in hand, not area(f, q) rebuilt
                 ub = area_upper_bound(A.N, A.D, lo, hi);
             }
             if (!ub || !(*ub < fl)) return false;
