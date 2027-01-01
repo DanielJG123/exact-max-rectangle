@@ -521,31 +521,6 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
             incumbent.offer(found_a.back().area);
         }
     }
-    const prs::SimplePolygon* passes[2] = {&P, convex ? nullptr : &Mi->polygon()};
-    std::optional<EventMap> maps[2];
-    if (!convex) {
-        maps[0].emplace(*passes[0], threads, has_collinear, &R);
-        maps[1].emplace(*passes[1], threads, has_collinear, &*R_mirror_opt);
-    }
-    const double setup_s = since(t_setup);
-    const auto t_tasks = Clock::now();
-    // Tasks: per pass and top vertex u, B1/B2/C/D/E on one shared rotation, plus B3 split
-    // per visible reflex right-contact v when threads > 1 (finer granularity reduces
-    // multi-thread tail latency and refreshes incumbent between right contacts, issue #105).
-    enum class Kind { Shared, B3 };
-    struct B3Top {  // u's setup, built once and shared by its per-(u, v) B3 tasks
-        int pass, u;
-        std::unique_ptr<TypeB3::Top> top;
-    };
-    struct Task {
-        int pass, u;
-        Kind kind;
-        int v = -1;          // B3 right-contact vertex
-        size_t b3_top = 0;   // index into b3_tops
-        size_t est_cost = 0; // work estimate for heaviest-first scheduling (threads > 1)
-    };
-    std::vector<B3Top> b3_tops;
-    std::vector<Task> tasks;
     // Experiment (issue #186): skip the tasks of reflex vertices, and the F sets with an edge,
     // that no rectangle with area >= the raster lower bound can touch.
     static const bool raster_skip = std::getenv("CHOI_RASTER_SKIP_OFF") == nullptr;  // on, for CI timing
@@ -567,6 +542,38 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
         for (int i = 0; i < P.size(); ++i) pts.emplace_back(Rational(P.vertex(i).x - cx).get_d(), Rational(P.vertex(i).y - cy).get_d());
         reach = raster_reach(pts);
     }
+    const prs::SimplePolygon* passes[2] = {&P, convex ? nullptr : &Mi->polygon()};
+    std::optional<EventMap> maps[2];
+    if (!convex) {
+        // With the raster skip, L(p, .) only for the reflex vertices whose tasks will run.
+        std::vector<char> tops[2];
+        if (reach) {
+            tops[0] = reach->vertex;
+            tops[1].resize(reach->vertex.size());
+            for (int i = 0; i < P.size(); ++i) tops[1][static_cast<size_t>(i)] = reach->vertex[static_cast<size_t>(Mi->vertex_to_original(i))];
+        }
+        maps[0].emplace(*passes[0], threads, has_collinear, &R, reach ? &tops[0] : nullptr);
+        maps[1].emplace(*passes[1], threads, has_collinear, &*R_mirror_opt, reach ? &tops[1] : nullptr);
+    }
+    const double setup_s = since(t_setup);
+    const auto t_tasks = Clock::now();
+    // Tasks: per pass and top vertex u, B1/B2/C/D/E on one shared rotation, plus B3 split
+    // per visible reflex right-contact v when threads > 1 (finer granularity reduces
+    // multi-thread tail latency and refreshes incumbent between right contacts, issue #105).
+    enum class Kind { Shared, B3 };
+    struct B3Top {  // u's setup, built once and shared by its per-(u, v) B3 tasks
+        int pass, u;
+        std::unique_ptr<TypeB3::Top> top;
+    };
+    struct Task {
+        int pass, u;
+        Kind kind;
+        int v = -1;          // B3 right-contact vertex
+        size_t b3_top = 0;   // index into b3_tops
+        size_t est_cost = 0; // work estimate for heaviest-first scheduling (threads > 1)
+    };
+    std::vector<B3Top> b3_tops;
+    std::vector<Task> tasks;
     if (!convex) {
         for (int pass = 0; pass < 2; ++pass) {
             const prs::SimplePolygon& Q = *passes[pass];
