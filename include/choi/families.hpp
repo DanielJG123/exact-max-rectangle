@@ -291,6 +291,19 @@ class FamilyEngine {
             const std::optional<Rational> hi = q == end.q ? std::optional<Rational>(rational_above(end.t)) : std::nullopt;
             const auto r = f.rect(q);
             const Frac w = b_detail::frac_sub(r[2], r[0]), h = b_detail::frac_sub(r[3], r[1]);
+            // The area at a point of [lo, hi] at or above the floor rules out ub < fl: exact, and
+            // far cheaper than the range bound, which fails on most families (issue #160).
+            if (std::isfinite(fl)) {
+                using b_detail::eval_poly;
+                const Rational F(fl), step = hi ? Rational((*hi - lo) / 4) : Rational(1);
+                bool above = false;
+                for (int k = 0; k <= 4 && !above; ++k) {
+                    const Rational t = lo + step * k;
+                    const Rational den = eval_poly(w.D, t) * eval_poly(h.D, t) * (1 + t * t);
+                    above = sgn(den) != 0 && eval_poly(w.N, t) * eval_poly(h.N, t) / den >= F;
+                }
+                if (above) return false;
+            }
             auto ub = area_upper_bound(w.N * h.N, w.D * h.D * Poly{Rational(1), Rational(0), Rational(1)}, lo, hi);
             if (!ub) {
                 const Frac A = area(f, q);  // reduced: removes 0/0 points
