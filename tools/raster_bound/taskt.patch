@@ -1,0 +1,52 @@
+diff --git a/include/choi/largest.hpp b/include/choi/largest.hpp
+index f77e79e..bfc3298 100644
+--- a/include/choi/largest.hpp
++++ b/include/choi/largest.hpp
+@@ -28,6 +28,8 @@
+ #include "choi/type_f.hpp"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ #include <atomic>
+ #include <chrono>
+ #include <cmath>
+@@ -611,6 +613,8 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
+             f.prepare();
+             return;
+         }
++        struct TaskT { size_t i; int u; int pass; int kind; std::chrono::steady_clock::time_point t0; ~TaskT() { if (std::getenv("CHOI_TASKT")) std::fprintf(stderr, "TASKT %d %d %d %.6f\n", pass, u, kind, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()); } };
++        const TaskT task_t{i, tasks[i].pass == 1 ? Mi->vertex_to_original(tasks[i].u) : tasks[i].u, tasks[i].pass, static_cast<int>(tasks[i].kind), std::chrono::steady_clock::now()};
+         View& v = views[static_cast<size_t>(w)];
+         incumbent.refresh(v.best, v.seen);
+         const AreaFloorScope task_floor(v.best ? &*v.best : nullptr);
+@@ -675,6 +679,8 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
+         }
+     });
+     const double tasks_s = since(t_tasks);
++    if (std::getenv("CHOI_TASKT"))
++        for (int k = 0; k < P.size(); ++k) std::fprintf(stderr, "VTX %d %.17g %.17g\n", k, P.vertex(k).x.get_d(), P.vertex(k).y.get_d());
+     // The largest area of A to E (exact; the order of the tasks does not matter).
+     std::optional<RealRoot> top;
+     auto raise = [&](const Found& x) {
+diff --git a/include/choi/type_f.hpp b/include/choi/type_f.hpp
+index 473748c..d5a9a14 100644
+--- a/include/choi/type_f.hpp
++++ b/include/choi/type_f.hpp
+@@ -43,6 +43,8 @@
+ #include "prs/ray_shooter.hpp"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
+ #include <array>
+ #include <atomic>
+ #include <chrono>
+@@ -1149,6 +1151,7 @@ class TypeF {
+             }
+             ++stats_.evaluated;
+             ++evaluated_here;
++            struct FT { const FDS& Z; std::chrono::steady_clock::time_point t0; ~FT() { if (std::getenv("CHOI_TASKT")) std::fprintf(stderr, "FT %d %d %d %d %.6f\n", Z.e1, Z.e2, Z.el, Z.er, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()); } } ft{b.Z, std::chrono::steady_clock::now()};
+             for (auto& c : evaluate(b.Z, stats, &best, &b.charts, b.diagonal_disjoint)) {
+                 if (c.area > best) {
+                     best = c.area;

@@ -1,0 +1,9 @@
+case,n,reflex,part,seconds,area,x0,y0,x1,y1,x2,y2,x3,y3,type
+R11-office-bays28-near,28,12,largest,6.912168,330.44893341762884,42.393258242532276,6.2762710074857813,42.401298605058791,14.071402476941659,0.0096361750775400754,14.115127760520808,0.0015958125510246069,6.319996291064931,C
+R11-office-bays28-near,28,12,stage_setup,0.409795,,,,,,,,,,
+R11-office-bays28-near,28,12,stage_a_to_e,5.147162,,,,,,,,,,
+R11-office-bays28-near,28,12,stage_f_generate,0.237684,,,,,,,,,,
+R11-office-bays28-near,28,12,stage_f_evaluate,1.107513,,,,,,,,,,
+R11-office-bays28-near,28,12,counter_f_evaluated,1181.000000,,,,,,,,,,
+R11-office-bays28-near,28,12,counter_f_pruned,8879.000000,,,,,,,,,,
+R11-office-bays28-near,28,12,counter_invalid_candidates,0.000000,,,,,,,,,,

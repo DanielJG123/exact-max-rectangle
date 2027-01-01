@@ -1,0 +1,9 @@
+case,n,reflex,part,seconds,area,x0,y0,x1,y1,x2,y2,x3,y3,type
+R11-traced-outline60,60,13,largest,16.379575,649.47560307132676,-18.445341756740405,-10.697132875427249,15.1119,-9.7904,14.58932007147494,9.5497402706089289,-18.967921685265466,8.6430073951816802,F
+R11-traced-outline60,60,13,stage_setup,4.626490,,,,,,,,,,
+R11-traced-outline60,60,13,stage_a_to_e,4.472817,,,,,,,,,,
+R11-traced-outline60,60,13,stage_f_generate,1.029737,,,,,,,,,,
+R11-traced-outline60,60,13,stage_f_evaluate,6.148410,,,,,,,,,,
+R11-traced-outline60,60,13,counter_f_evaluated,6249.000000,,,,,,,,,,
+R11-traced-outline60,60,13,counter_f_pruned,77063.000000,,,,,,,,,,
+R11-traced-outline60,60,13,counter_invalid_candidates,0.000000,,,,,,,,,,
