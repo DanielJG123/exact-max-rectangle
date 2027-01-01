@@ -83,6 +83,9 @@ inline Frac reduced(const Frac& f) {
     if (f.N.empty()) return {Poly{}, Poly{Rational(1)}};
     const Poly td = trim(f.D);
     if (td.size() <= 1) return {trim(f.N), td};
+    // A linear denominator shares a factor with N only if its root is a root of N (issue #160):
+    // otherwise the gcd is 1 and the fraction is returned as the general path would.
+    if (td.size() == 2 && sgn(b_detail::eval_poly(f.N, -td[0] / td[1])) != 0) return {trim(f.N), td};
     fmpq_poly_t n, d, g;
     fmpq_poly_init(n);
     fmpq_poly_init(d);
