@@ -208,7 +208,9 @@ inline bool frac_below(const Frac& f, const RealRoot& t, const RealRoot& bound) 
     return sign_at(f.D, t) != 0 && value_at(f, t).below(bound);
 }
 // Sign of p on (t*, t* + epsilon): the sign of its first nonzero derivative at t*.
-inline int sign_after(Poly p, const RealRoot& t) {
+inline int sign_after(const Poly& p0, const RealRoot& t) {
+    if (const int s = sign_at(p0, t)) return s;  // the common case, without copying p0 (issue #160)
+    Poly p = p0;
     while (!p.empty()) {
         const int s = sign_at(p, t);
         if (s != 0) return s;
@@ -221,7 +223,9 @@ inline int sign_after(const Frac& f, const RealRoot& t) { return sign_after(f.N,
 // first nonzero derivative p^(k)(t*). No roots of p are needed (issue #165): this replaces
 // sampling p at a rational between t* and the nearest root below it, which gives the same
 // sign. A polynomial in t extends past its chart, so this also holds at t* = 0.
-inline int sign_before(Poly p, const RealRoot& t) {
+inline int sign_before(const Poly& p0, const RealRoot& t) {
+    if (const int s = sign_at(p0, t)) return s;  // the common case, without copying p0 (issue #160)
+    Poly p = p0;
     for (int k = 0; !p.empty(); ++k) {
         const int s = sign_at(p, t);
         if (s != 0) return k % 2 == 0 ? s : -s;
