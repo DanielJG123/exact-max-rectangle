@@ -29,8 +29,13 @@ K = 450, N = 400. Share of total run time skippable:
 
 The bound took 0.5–0.8 s per case. `check.py` passed on 51 polygons.
 
-## Not certified yet
+## In the solver (experiment)
 
-- Rounding is covered by a 1e-9 · R_max padding, not by a proof.
-- LB is the area of an inner-raster rectangle, computed in doubles.
+`include/choi/raster_bound.hpp` is the same bound, coarse to fine: 90 intervals on a 200-cell grid, then 5 sub-intervals on a 400-cell grid inside each coarse interval that is still live. With `CHOI_RASTER_SKIP=1`, `largest_all` skips the A–E tasks of unreached reflex vertices and the F sets with an unreached edge. It does not run the bound for polygons with fewer than 4 reflex vertices. The header explains why the 1e-9 · R_max padding covers the double rounding. That argument needs coordinates centred exactly before rounding, which `largest_all` does.
+
+## Open
+
+- The rounding argument is written out, but it is not a formal proof, and it assumes `cos` and `sin` are within 1e-12 of exact.
+- LB is the area of an inner-raster rectangle, computed in doubles. It is used only as the skip threshold, scaled by 1 − 1e-6, and never as the solver's floor.
+- The cut-off of 4 reflex vertices is a guess. On the 59-polygon realistic corpus (`spec/profile/runs/16c15cd/realistic-all-run50895414559/inputs/rings.txt`, local, 1 thread), every answer was the same and the total fell from 71.6 s to 48.9 s (−32%). The realistic plans gained 38–55%. Two polygons got slower: G2-radial8 (0.28 → 0.43 s) and S11-spiky12 (2.27 → 2.68 s). On those, most intervals stay live, so the fine pass costs more than it skips.
 - Task ownership is checked empirically, not proved. With `own.patch` and no floor, every A–E maximum touched its task's vertex: 2,800 on bays28, mild-n32 and facade36, and 6,659 on the 45 random polygons of `check.py`, across B1, B2, B3, C, D and E. Type F holds by construction: `feasible_by_rays` accepts a set only when its corners lie on the set's closed edges.
