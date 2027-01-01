@@ -555,8 +555,16 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
     // Few reflex vertices: the solver is fast and the bound keeps most intervals (convex: no A-E
     // tasks at all). shortcut: the cut-off 4 is a guess from a handful of polygons; tune it on CI.
     if (raster_skip && reflex_count >= 4) {
+        // Centred exactly before rounding, so each double is within u * Rmax of its value (a
+        // polygon far from the origin would otherwise round to u * |x|; raster_bound.hpp).
+        Rational x0 = P.vertex(0).x, x1 = x0, y0 = P.vertex(0).y, y1 = y0;
+        for (int i = 1; i < P.size(); ++i) {
+            x0 = std::min(x0, P.vertex(i).x), x1 = std::max(x1, P.vertex(i).x);
+            y0 = std::min(y0, P.vertex(i).y), y1 = std::max(y1, P.vertex(i).y);
+        }
+        const Rational cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
         std::vector<std::pair<double, double>> pts;
-        for (int i = 0; i < P.size(); ++i) pts.emplace_back(P.vertex(i).x.get_d(), P.vertex(i).y.get_d());
+        for (int i = 0; i < P.size(); ++i) pts.emplace_back(Rational(P.vertex(i).x - cx).get_d(), Rational(P.vertex(i).y - cy).get_d());
         reach = raster_reach(pts);
     }
     if (!convex) {

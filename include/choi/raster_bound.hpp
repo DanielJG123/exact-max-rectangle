@@ -8,8 +8,18 @@
 //   Lower raster: cells inside P: a real rectangle in P, so LB is at most the optimum.
 // A vertex or edge is reached if, grown by eps + eta, it meets a maximal marked rectangle with
 // area >= LB in some interval. One never reached touches no rectangle in P with area >= LB.
-// Doubles throughout: shortcut: rounding is covered by the eta padding, not proved; prove it
-// (or round outward) before this leaves the experiment.
+// Rounding. The caller centres P exactly before rounding to doubles, so every input is within
+// u * Rmax of its exact value (u = 2^-53) and every coordinate below is O(Rmax). Each computed
+// quantity is a rotation (cos m, sin m), a subtraction, an edge crossing
+// a.x + (y - a.y) (b.x - a.x) / (b.y - a.y) (a ratio in [0, 1] times |b.x - a.x|, each factor a
+// single rounding: relative error, not amplified on flat edges), a grid line y0 + r c, or a cell
+// index floor((x - x0) / c). Each is within a few u of its exact value on magnitudes of at most
+// a few Rmax, and the computed rotation is a rotation by m + O(u) scaled by 1 + O(u), which moves
+// points by O(u Rmax). So every position is within about 100 u Rmax (2e-14 Rmax) of its exact
+// value, and eta = 1e-9 Rmax pads every test in the conservative direction by far more: cells
+// that should be marked are, and the inner rectangle is inside P. Areas: the threshold is
+// LB (1 - 1e-6), far below LB's rounding. Assumes cos and sin within 1e-12 of exact, and Rmax in
+// [1e-100, 1e100] (checked: otherwise everything is reported reached).
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -167,6 +177,12 @@ inline RasterReach raster_reach(const std::vector<std::pair<double, double>>& pt
     double Rmax = 0;
     for (auto q : P) Rmax = std::max(Rmax, std::hypot(q.x - C.x, q.y - C.y));
     const double eta = 1e-9 * Rmax;
+    if (!(Rmax >= 1e-100 && Rmax <= 1e100)) {  // out of the range the rounding argument covers
+        RasterReach all;
+        all.vertex.assign(static_cast<size_t>(n), 1);
+        all.edge.assign(static_cast<size_t>(n), 1);
+        return all;
+    }
     std::vector<int> reflex;
     for (int i = 0; i < n; ++i) {
         const RPt a = P[(i + n - 1) % n], b = P[i], c = P[(i + 1) % n];
