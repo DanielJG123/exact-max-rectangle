@@ -54,7 +54,7 @@ arXiv:1910.08686), not written or reviewed by the paper's authors; any errors ar
 | --- | --- | --- |
 | PyPI / pip package | `exact-max-rectangle` | `pip install exact-max-rectangle` |
 | Python import module | `exact_max_rectangle` | `import exact_max_rectangle as emr` |
-| CMake package | `choi_exact` | `find_package(choi_exact 0.2 CONFIG REQUIRED)` |
+| CMake package | `choi_exact` | `find_package(choi_exact 0.3 CONFIG REQUIRED)` |
 | CMake target & C++ namespace | `choi::choi` / `choi` | `target_link_libraries(app PRIVATE choi::choi)` |
 
 Jump directly to [C++ usage](#using-it), [C++ installation](#installing-the-c-package),
@@ -141,11 +141,11 @@ toolchain or math library installation is required on supported platforms:
 | **macOS** Apple Silicon (`arm64`) | `macosx_<runner>_arm64` (`macos-latest`, currently macOS 26+) | Built against Homebrew bottles (FLINT 3.6.0, MPFR 4.2.2, GMP 6.3.0). Older macOS versions and Intel (`x86_64`) Macs build from the source distribution. |
 
 On platforms without a matching wheel, `python -m pip install exact-max-rectangle`
-can build from the Python source distribution on PyPI. For a downloaded `v0.2.0`
-Python source distribution, use `python -m pip install ./exact_max_rectangle-0.2.0.tar.gz`.
+can build from the Python source distribution on PyPI. For a downloaded `v0.3.0`
+Python source distribution, use `python -m pip install ./exact_max_rectangle-0.3.0.tar.gz`.
 Building that release requires FLINT 3.1 or later, MPFR, GMP/GMPXX, CMake 3.18 or
 later, and a C++17 compiler. Ubuntu 24.04 ships FLINT 3.0.1, so install a newer
-FLINT and pass its prefix in `CMAKE_PREFIX_PATH` before building `v0.2.0` there.
+FLINT and pass its prefix in `CMAKE_PREFIX_PATH` before building `v0.3.0` there.
 CMake can use an installed `pedestrian_ray_shooting` package on that prefix path
 or fetch its pinned sources.
 
@@ -265,7 +265,7 @@ package and `choi::choi` header-only target.
 ### Supported platforms & system dependencies
 
 Both paths below use a C++17 compiler, CMake 3.18 or later, Ninja, GMP with C++
-bindings (`gmpxx`), MPFR, and FLINT 3.1 or later for the published `v0.2.0`
+bindings (`gmpxx`), MPFR, and FLINT 3.1 or later for the published `v0.3.0`
 headers. Several threads require thread-safe FLINT and MPFR, which is the default.
 
 | Platform | Shell & toolchain | System dependencies | Dependency prefix |
@@ -274,7 +274,7 @@ headers. Several threads require thread-safe FLINT and MPFR, which is the defaul
 | **macOS** (Apple Silicon; Intel untested in CI) | Xcode Command Line Tools (C++17), CMake ≥ 3.18 | `brew install cmake ninja gmp mpfr flint` | `$(brew --prefix)` (typically `/opt/homebrew`) |
 | **Windows** (MSYS2 **MINGW64**)** | **MSYS2 MINGW64** shell, MinGW-w64 GCC (C++17), CMake ≥ 3.18 | `pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-gmp mingw-w64-x86_64-mpfr mingw-w64-x86_64-flint` | `C:/msys64/mingw64` |
 
-\* Ubuntu 24.04 ships FLINT 3.0.1. To use the `v0.2.0` archive or build that tag on
+\* Ubuntu 24.04 ships FLINT 3.0.1. To use the `v0.3.0` archive or build that tag on
 Ubuntu 24.04, install [FLINT 3.1 or later](https://flintlib.org/downloads.html)
 separately and set `DEP_PREFIX` to its installation prefix. Install the other
 Linux prerequisites from the table.
@@ -317,7 +317,7 @@ directory as step 1. It verifies the checksum for the named C++ archive before
 extracting it.
 
 ```sh
-choi_version=0.2.0
+choi_version=0.3.0
 choi_archive="exact-max-rectangle-${choi_version}.tar.gz"
 choi_release="https://github.com/DanielJG123/exact-max-rectangle/releases/download/v${choi_version}"
 
@@ -342,7 +342,7 @@ curl -fLO "$choi_release/$choi_archive" &&
 cmake_minimum_required(VERSION 3.18)
 project(rectangle_example LANGUAGES CXX)
 
-find_package(choi_exact 0.2 CONFIG REQUIRED)
+find_package(choi_exact 0.3 CONFIG REQUIRED)
 
 add_executable(rectangle_example main.cpp)
 target_link_libraries(rectangle_example PRIVATE choi::choi)
@@ -363,7 +363,7 @@ if command -v cygpath >/dev/null 2>&1; then
   package_root="$(cygpath -am "$package_root")"
 fi
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="$package_root/exact-max-rectangle-${choi_version:-0.2.0};$package_root/pedestrian-ray-shooting-0.2.1${DEP_PREFIX:+;$DEP_PREFIX}"
+  -DCMAKE_PREFIX_PATH="$package_root/exact-max-rectangle-${choi_version:-0.3.0};$package_root/pedestrian-ray-shooting-0.2.1${DEP_PREFIX:+;$DEP_PREFIX}"
 cmake --build build
 ./build/rectangle_example
 ```
