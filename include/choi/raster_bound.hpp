@@ -193,7 +193,10 @@ inline RasterReach raster_reach(const std::vector<std::pair<double, double>>& pt
     // interval with UB below the threshold holds no such rectangle, so it adds nothing below.
     struct Frame { RPoly Pr; double x0, y0, c, eps; int nx, ny; std::vector<char> up; };
     const double PI = std::acos(-1.0);
-    auto build = [&](double m, double D, int grid, double& lb) {  // interval [m - D, m + D]
+    // A frame of the interval [m - D, m + D], with its inner raster (lb given: raises *lb) or its
+    // upper raster (lb null). Each pass finds its lower bound first, then builds, covers and drops
+    // one upper raster at a time, so only one grid is held (PR #199 review: 58 MiB otherwise).
+    auto build = [&](double m, double D, int grid, double* lb) {
         Frame f;
         f.eps = Rmax * D;  // arc bound: |p(theta) - p(m)| <= |p - C| |theta - m|
         const double co = std::cos(m), si = std::sin(m);
@@ -209,20 +212,22 @@ inline RasterReach raster_reach(const std::vector<std::pair<double, double>>& pt
         f.x0 = a0 - pad, f.y0 = b0 - pad;
         f.nx = static_cast<int>(std::ceil((a1 - a0 + 2 * pad) / f.c)) + 1;
         f.ny = static_cast<int>(std::ceil((b1 - b0 + 2 * pad) / f.c)) + 1;
-        std::vector<char> g;
-        lower(f.Pr, f.x0, f.y0, f.c, f.nx, f.ny, eta, g);
-        lb = std::max(lb, largest(g, f.nx, f.ny, 0, nullptr) * f.c * f.c);
-        upper(f.Pr, f.x0, f.y0, f.c, f.nx, f.ny, f.eps + eta, f.up);
+        if (lb) {
+            std::vector<char> g;
+            lower(f.Pr, f.x0, f.y0, f.c, f.nx, f.ny, eta, g);
+            *lb = std::max(*lb, largest(g, f.nx, f.ny, 0, nullptr) * f.c * f.c);
+        } else {
+            upper(f.Pr, f.x0, f.y0, f.c, f.nx, f.ny, f.eps + eta, f.up);
+        }
         return f;
     };
     std::vector<char> cov;
-    // Intervals of frames in which each reflex vertex and edge is reached, at threshold T.
-    auto cover = [&](const std::vector<Frame>& frames, double T, std::vector<int>& vcount, std::vector<int>& ecount) {
-        vcount.assign(reflex.size(), 0);
-        ecount.assign(static_cast<size_t>(n), 0);
-        for (const Frame& f : frames) {
+    // Counts the reflex vertices and edges reached in one frame at threshold T; false if the frame
+    // holds no rectangle with area >= T (the interval is not live).
+    auto cover = [&](const Frame& f, double T, std::vector<int>& vcount, std::vector<int>& ecount) {
+        {
             const double Tc = T * (1 - 1e-9) / (f.c * f.c);
-            if (largest(f.up, f.nx, f.ny, Tc, &cov) < Tc) continue;  // no rectangle with area >= T in this interval
+            if (largest(f.up, f.nx, f.ny, Tc, &cov) < Tc) return false;
             const double g = f.eps + eta;
             auto hits = [&](double x, double y, double rad) {  // a cov cell meets the square (x, y) +- rad
                 const int i0 = std::max(0, static_cast<int>(std::floor((x - rad - f.x0) / f.c))),
@@ -247,15 +252,17 @@ inline RasterReach raster_reach(const std::vector<std::pair<double, double>>& pt
                     }
             }
         }
+        return true;
     };
     const int split = 5, Kc = std::max(1, K / split);
     const double Dc = 0.25 * PI / Kc, Df = Dc / split;
+    const int gc = std::max(1, N / 2);
     double LB = 0;
-    std::vector<Frame> coarse;
-    for (int k = 0; k < Kc; ++k) coarse.push_back(build((2 * k + 1) * Dc, Dc, std::max(1, N / 2), LB));
+    for (int k = 0; k < Kc; ++k) build((2 * k + 1) * Dc, Dc, gc, &LB);
     const double Tcoarse = LB * (1 - 1e-6);
-    std::vector<int> vcount, ecount;
-    cover(coarse, Tcoarse, vcount, ecount);
+    std::vector<int> vcount(reflex.size(), 0), ecount(static_cast<size_t>(n), 0), live;
+    for (int k = 0; k < Kc; ++k)
+        if (cover(build((2 * k + 1) * Dc, Dc, gc, nullptr), Tcoarse, vcount, ecount)) live.push_back(k);
     // The coarse pass is looser than the fine one, so if it rules out nothing the fine pass rarely
     // pays for itself (G2-radial8, S11-spiky12 on issue #186): report everything reached.
     if (std::all_of(vcount.begin(), vcount.end(), [](int c) { return c > 0; }) &&
@@ -266,16 +273,15 @@ inline RasterReach raster_reach(const std::vector<std::pair<double, double>>& pt
         all.edge.assign(static_cast<size_t>(n), 1);
         return all;
     }
-    std::vector<Frame> fr;
-    for (int k = 0; k < Kc; ++k) {
-        Frame& f = coarse[k];
-        const bool live = largest(f.up, f.nx, f.ny, 0, nullptr) * f.c * f.c >= Tcoarse * (1 - 1e-9);
-        f.up.clear();
-        f.up.shrink_to_fit();
-        if (!live) continue;
-        for (int j = 0; j < split; ++j) fr.push_back(build(2 * k * Dc + (2 * j + 1) * Df, Df, N, LB));
-    }
-    cover(fr, LB * (1 - 1e-6), vcount, ecount);  // below the inner rectangle's area, with room for rounding
+    // Only the live coarse intervals are refined: the others hold no rectangle with area >= Tcoarse,
+    // and the fine threshold is at least Tcoarse.
+    for (int k : live)
+        for (int j = 0; j < split; ++j) build(2 * k * Dc + (2 * j + 1) * Df, Df, N, &LB);
+    const double T = LB * (1 - 1e-6);  // below the inner rectangle's area, with room for rounding
+    vcount.assign(reflex.size(), 0);
+    ecount.assign(static_cast<size_t>(n), 0);
+    for (int k : live)
+        for (int j = 0; j < split; ++j) cover(build(2 * k * Dc + (2 * j + 1) * Df, Df, N, nullptr), T, vcount, ecount);
     RasterReach out;
     out.lb = LB;
     out.vertex.assign(static_cast<size_t>(n), 1);
