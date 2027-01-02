@@ -471,6 +471,9 @@ class TypeB2 {
         Family f;
         // Preserve the original interval key, including the conditions for the placement.
         f.id = {k.kind, k.p, k.q, k.v, k.edge, k.cut, k.upper, k.left_edge};
+        // q on the bottom, p (kind 2) or v on the left or right side, a corner on `edge`.
+        f.touches_v = {k.q, k.kind == 2 ? k.p : k.v};
+        f.touches_e = {k.edge};
         f.anchors = {vertex_anchor(k.kind == 1 ? StaircaseSide::Right : StaircaseSide::Low, k.q)};
         f.rect = [H, u, k](int c) {
             const Frac T = H.Y(u, c), B = H.Y(k.q, c);

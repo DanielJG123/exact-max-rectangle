@@ -692,7 +692,8 @@ inline std::vector<Rectangle> largest_all(const prs::SimplePolygon& P, LargestSt
                 TypeB1 b1(M, task.u, DeferredFamilies{});
                 std::vector<RotationListener> listeners;
                 if (!mirror) listeners.push_back(b1.listener());
-                const auto outs = FamilyEngine::run_shared(M, task.u, parts, listeners);
+                const auto outs = FamilyEngine::run_shared(M, task.u, parts, listeners, reach ? &tops[task.pass] : nullptr,
+                                                           reach ? &edges[task.pass] : nullptr);
                 if (!mirror) offer_all("B1", b1.maxima());
                 offer_all("B2", outs[0]);
                 offer_all("C", c.accept(M, outs[1]));
