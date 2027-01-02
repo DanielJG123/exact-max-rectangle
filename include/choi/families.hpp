@@ -11,6 +11,7 @@
 #include "choi/sweep_stats.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 #include <atomic>
 #include <optional>
 #include <functional>
@@ -143,6 +144,9 @@ inline FamilyAnchor last_step_anchor(StaircaseSide side) {
 
 struct Family {
     std::vector<int> id;                                   // identity: type, contacts, edges
+    // Issue #186: vertices and edges that every rectangle of the family touches (negative
+    // entries ignored; none listed: the family is never dropped by the raster skip).
+    std::vector<int> touches_v, touches_e;
     std::function<std::array<Frac, 4>(int)> rect;          // left, bottom, right, top in chart c
     std::function<std::vector<Poly>(int)> conditions;      // each >= 0 within the window
     std::vector<FamilyAnchor> anchors;
@@ -265,8 +269,17 @@ class FamilyEngine {
     // same angles as in a run of its own, so its maxima are the same.
     static std::vector<std::vector<LocalMaxF>> run_shared(const EventMap& M, int u,
                                                           const std::vector<std::pair<Generator, Updater>>& parts,
-                                                          const std::vector<RotationListener>& listeners = {}) {
+                                                          const std::vector<RotationListener>& listeners = {},
+                                                          const std::vector<char>* reached_v = nullptr,
+                                                          const std::vector<char>* reached_e = nullptr) {
         FamilyEngine engine(M, nullptr);
+        // Issue #186: families touching a vertex or edge marked 0 are dropped. One entry per vertex
+        // (edge i runs from vertex i to next(i)) of M's polygon; std::invalid_argument otherwise.
+        for (const auto* mask : {reached_v, reached_e})
+            if (mask && mask->size() != static_cast<size_t>(M.polygon().size()))
+                throw std::invalid_argument("choi: FamilyEngine::run_shared needs one reach entry per polygon vertex");
+        engine.reached_v_ = reached_v;
+        engine.reached_e_ = reached_e;
         std::vector<std::vector<LocalMaxF>> outs(parts.size());
         DoubleStaircase ds(M, u);
         engine.incremental_shared(ds, parts, outs, listeners);
@@ -278,6 +291,23 @@ class FamilyEngine {
 
    private:
     FamilyEngine(const EventMap& map, SweepStats* stats) : map_(map), stats_(stats) {}
+
+    // Drops the families that touch a vertex or edge no rectangle with area >= the raster lower
+    // bound can touch: none of their rectangles can be an optimum (issue #186).
+    void drop_unreached(std::vector<Family>& families) const {
+        if (!reached_v_ && !reached_e_) return;
+        auto unreached = [](const std::vector<char>* mask, const std::vector<int>& ids) {
+            if (mask)
+                for (int i : ids)
+                    if (i >= 0 && !(*mask)[static_cast<size_t>(i)]) return true;
+            return false;
+        };
+        families.erase(std::remove_if(families.begin(), families.end(),
+                                      [&](const Family& f) {
+                                          return unreached(reached_v_, f.touches_v) || unreached(reached_e_, f.touches_e);
+                                      }),
+                       families.end());
+    }
     // Pruned mode: true if every rectangle of f with orientation in [at, end] has an area
     // below floor, by area_upper_bound on each chart piece (fails open: false if any piece
     // cannot be bounded). Sound for the maximum: f is then skipped, and a feasible interval
@@ -719,6 +749,7 @@ class FamilyEngine {
             sweeps.push_back(std::make_unique<Sweep>(*this, ds.end(), &outs[i]));
             FamilyChanges init;
             parts[i].first(ds, sample_after(ds.start()), init.families);
+            drop_unreached(init.families);
             sweeps[i]->set_horizon(ds.peek());
             sweeps[i]->apply(std::move(init), ds.start(), true);
         }
@@ -747,6 +778,7 @@ class FamilyEngine {
                 if (update_families) parts[i].second(ds, sample_after(*structural), changes);
                 const auto c = sweeps[i]->next_cut();
                 sweeps[i]->set_horizon(ds.peek());
+                drop_unreached(changes.families);
                 if (update_families || (c && *c == *structural)) sweeps[i]->apply(std::move(changes), *structural, true);
                 sweeps[i]->advance(*structural);
             }
@@ -911,6 +943,8 @@ class FamilyEngine {
     }
 
     const EventMap& map_;
+    const std::vector<char>* reached_v_ = nullptr;  // run_shared's reach masks (issue #186)
+    const std::vector<char>* reached_e_ = nullptr;
     SweepStats* stats_;
     std::map<std::vector<int>, Family> families_;
     std::map<std::vector<int>, b_detail::Intervals> feasible_;

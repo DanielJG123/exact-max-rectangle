@@ -159,6 +159,7 @@ class TypeC {
                 };
                 Family f;
                 f.id = {cd_detail::C1, -1, ep, e};
+                f.touches_e = {ep, e};  // the corner on ep, the top-right corner on e
                 f.anchors = {step_anchor(StaircaseSide::Low, ls), foot};
                 f.rect = rect_with_corner(corner);
                 f.conditions = [corner, up_x, low_y](int c) {
@@ -171,6 +172,8 @@ class TypeC {
                 auto corner = [H, up, ep](int c) { return std::make_pair(H.X(up, c), H.y_on(ep, c, H.X(up, c))); };
                 Family f;
                 f.id = {cd_detail::C2, up, ep, e};
+                f.touches_v = {up};
+                f.touches_e = {ep, e};
                 f.anchors = {step_anchor(StaircaseSide::Low, ls), foot};
                 f.rect = rect_with_corner(corner);
                 f.conditions = [](int) { return std::vector<Poly>{}; };
@@ -180,6 +183,8 @@ class TypeC {
                 auto corner = [H, lo, ep](int c) { return std::make_pair(H.x_on(ep, c, H.Y(lo, c)), H.Y(lo, c)); };
                 Family f;
                 f.id = {cd_detail::C3, lo, ep, e};
+                f.touches_v = {lo};
+                f.touches_e = {ep, e};
                 f.anchors = {step_anchor(StaircaseSide::Low, ls), foot};
                 f.rect = rect_with_corner(corner);
                 f.conditions = [](int) { return std::vector<Poly>{}; };
@@ -190,6 +195,8 @@ class TypeC {
             auto corner = [H, w](int c) { return std::make_pair(H.X(w, c), H.Y(w, c)); };
             Family f;
             f.id = {cd_detail::C1, w, -1, e};
+            f.touches_v = {w};
+            f.touches_e = {e};
             f.anchors = {vertex_anchor(StaircaseSide::Low, w), foot};
             f.rect = rect_with_corner(corner);
             f.conditions = [](int) { return std::vector<Poly>{}; };
@@ -206,6 +213,8 @@ class TypeC {
                 auto up_x = [H, u, up, le](int c) { return up >= 0 ? H.X(up, c) : H.x_on(le, c, H.Y(u, c)); };
                 Family f;
                 f.id = {cd_detail::C3, v, ep, e};
+                f.touches_v = {v};
+                f.touches_e = {ep, e};
                 f.anchors = {vertex_anchor(StaircaseSide::Right, v), foot};
                 f.rect = rect_with_corner(corner);
                 f.conditions = [corner, up_x](int c) { return std::vector<Poly>{Charts::ge(corner(c).first, up_x(c))}; };
@@ -329,6 +338,10 @@ class TypeD {
         };
         auto family = [&](std::vector<int> id, std::function<Frac(int)> bottom, std::function<std::vector<Poly>(int)> cond) {
             Family f;
+            // The top corners on le and re; D1: a bottom corner on id[4]; D2: the vertex id[1] on the bottom.
+            f.touches_e = {le, re};
+            if (id[0] == cd_detail::D1) f.touches_e.push_back(id[4]);
+            else f.touches_v = {id[1]};
             f.id = std::move(id);
             f.anchors = {step_anchor(StaircaseSide::Low, fl), last_step_anchor(StaircaseSide::Right)};
             f.rect = [H, u, L, R, bottom](int c) { return std::array<Frac, 4>{L(c), bottom(c), R(c), H.Y(u, c)}; };
@@ -506,10 +519,16 @@ class TypeE {
             const Frac up_x = g.b >= 0 ? H.X(g.b, c) : H.x_on(re, c, H.Y(u, c));
             return std::vector<Poly>{Charts::ge(y, lo_y), Charts::ge(up_x, cx)};
         };
+        // touches: the family's other contacts besides the bottom corners on el and er.
         auto add = [&](std::vector<int> id, std::function<Frac(int)> B, int el, int er, const Step& L, const Step& R,
-                       std::function<std::vector<Poly>(int)> extra) {
+                       std::function<std::vector<Poly>(int)> extra, std::vector<int> touches_v = {},
+                       std::vector<int> touches_e = {}) {
             Family f;
             f.id = std::move(id);
+            f.touches_v = std::move(touches_v);
+            f.touches_e = std::move(touches_e);
+            f.touches_e.push_back(el);
+            f.touches_e.push_back(er);
             f.anchors = {step_anchor(StaircaseSide::Low, L), step_anchor(StaircaseSide::Right, R)};
             f.rect = [H, u, B, el, er](int c) {
                 const Frac y = B(c);
@@ -555,20 +574,20 @@ class TypeE {
                 if (reflex(L.a) && !incident(el, L.a)) {  // E2: the left contact p = L.a
                     const int p = L.a;
                     auto B = [H, p, el](int c) { return H.y_on(el, c, H.X(p, c)); };
-                    add({52, 0, p, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
+                    add({52, 0, p, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); }, {p});
                 }
                 if (reflex(R.b) && !incident(er, R.b)) {  // E2: the right contact v = R.b
                     const int v = R.b;
                     auto B = [H, v, er](int c) { return H.y_on(er, c, H.X(v, c)); };
-                    add({52, 1, v, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
+                    add({52, 1, v, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); }, {v});
                 }
                 if (L.a < 0 && el != le) {  // E3: the left side through eta-bar(u)
                     auto B = [H, u, el, le](int c) { return H.y_on(el, c, H.x_on(le, c, H.Y(u, c))); };
-                    add({53, 0, le, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
+                    add({53, 0, le, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); }, {}, {le});
                 }
                 if (R.b < 0 && er != re) {  // E3: the right side through lambda-bar(u)
                     auto B = [H, u, er, re](int c) { return H.y_on(er, c, H.x_on(re, c, H.Y(u, c))); };
-                    add({53, 1, re, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); });
+                    add({53, 1, re, el, er}, B, el, er, L, R, [B, both](int c) { return both(c, B(c)); }, {}, {re});
                 }
             }
         // E1 with a corner on a vertex: the bottom side at that vertex's height.
@@ -582,6 +601,8 @@ class TypeE {
                 const int er = R.oblique;
                 Family f;
                 f.id = {51, 1, w, er};
+                f.touches_v = {w};  // the bottom-left corner at w, the bottom-right corner on er
+                f.touches_e = {er};
                 f.anchors = {vertex_anchor(StaircaseSide::Low, w), step_anchor(StaircaseSide::Right, R)};
                 f.rect = [H, u, w, er](int c) {
                     const Frac y = H.Y(w, c);
@@ -600,6 +621,8 @@ class TypeE {
                 const int el = L.oblique;
                 Family f;
                 f.id = {51, 2, el, w};
+                f.touches_v = {w};  // the bottom-right corner at w, the bottom-left corner on el
+                f.touches_e = {el};
                 f.anchors = {step_anchor(StaircaseSide::Low, L), vertex_anchor(StaircaseSide::Right, w)};
                 f.rect = [H, u, w, el](int c) {
                     const Frac y = H.Y(w, c);
