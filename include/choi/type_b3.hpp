@@ -45,6 +45,8 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <stdexcept>
+#include <string>
 
 namespace choi {
 
@@ -76,11 +78,15 @@ class TypeB3 {
     // procedure keeps no state between orientations, so there is one mode.
     // reached_v, reached_e (issue #186): if given, only the reflex v and edges e marked nonzero
     // are tried. A B3 rectangle has v on its right side and its bottom-left corner on e, so one
-    // that no rectangle as large as the optimum can touch cannot give it.
+    // that no rectangle as large as the optimum can touch cannot give it. Each mask has one entry
+    // per vertex of M's polygon (edge i runs from vertex i to next(i)); std::invalid_argument
+    // otherwise.
     TypeB3(const EventMap& M, int u, bool /*recompute*/ = false, SweepStats* sweep_stats = nullptr,
            Stats* stats = nullptr, const std::vector<char>* reached_v = nullptr,
            const std::vector<char>* reached_e = nullptr)
         : M_(M), P_(M.polygon()), u_(u), stats_(stats ? stats : &own_), reached_e_(reached_e) {
+        check_mask(reached_v, "reached_v");
+        check_mask(reached_e, "reached_e");
         own_top_ = std::make_unique<Top>(M, u);
         top_ = own_top_.get();
         init_bounds();
@@ -97,6 +103,7 @@ class TypeB3 {
     // tasks (issue #105).
     TypeB3(const EventMap& M, int u, int v, const Top& top, const std::vector<char>* reached_e = nullptr)
         : M_(M), P_(M.polygon()), u_(u), top_(&top), stats_(&own_), reached_e_(reached_e) {
+        check_mask(reached_e, "reached_e");
         if (v != u && P_.is_reflex(v) && M.sees_vertex(u, v)) {
             init_bounds();
             run_for_v(v);
@@ -230,6 +237,11 @@ class TypeB3 {
         floor_lb_ = lower_double(*floor);
         floor_sq_lb_ = lower_sq_double(*floor);
         has_floor_bound_ = std::isfinite(floor_sq_lb_) && floor_sq_lb_ > 0.0;
+    }
+
+    void check_mask(const std::vector<char>* mask, const char* name) const {
+        if (mask && mask->size() != static_cast<size_t>(P_.size()))
+            throw std::invalid_argument(std::string("choi: TypeB3 ") + name + " needs one entry per polygon vertex");
     }
 
     void run_for_v(int v) {

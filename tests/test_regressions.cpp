@@ -457,6 +457,31 @@ int main() {
             check(std::abs(z.angle() - std::atan(0.75)) < 1e-12, "review 4 follow-up: Rectangle::angle at an extreme scale");
         }
     }
+    // Codex review of #200: a reach mask of the wrong length is refused, not read out of bounds.
+    {
+        const std::vector<prs::Point> ring{{0, 0}, {4, 0}, {4, 4}, {2, 1}, {0, 4}};  // vertex 3 reflex
+        const prs::SimplePolygon P(ring);
+        const std::vector<char> empty;
+        auto refused = [](auto f) {
+            try {
+                f();
+            } catch (const std::invalid_argument&) {
+                return true;
+            }
+            return false;
+        };
+        check(refused([&] { (void)choi::EventMap(P, 1, std::nullopt, nullptr, &empty); }), "EventMap takes a short l_tops");
+        const choi::EventMap M(P);
+        check(refused([&] { (void)choi::TypeB3(M, 3, false, nullptr, nullptr, &empty); }), "TypeB3 takes a short reached_v");
+        check(refused([&] { (void)choi::TypeB3(M, 3, false, nullptr, nullptr, nullptr, &empty); }),
+              "TypeB3 takes a short reached_e");
+        const choi::TypeB3::Top top(M, 3);
+        check(refused([&] { (void)choi::TypeB3(M, 3, 0, top, &empty); }), "TypeB3 (u, v) takes a short reached_e");
+        const prs::RayShooter R(ring);
+        choi::TypeF F(R);
+        check(refused([&] { F.skip_edges(std::vector<char>(2, 1)); }), "TypeF::skip_edges takes a short mask");
+        check(!refused([&] { F.skip_edges({}); }), "TypeF::skip_edges refuses the empty (keep all) mask");
+    }
     std::cout << "test_regressions: " << checks << " checks, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

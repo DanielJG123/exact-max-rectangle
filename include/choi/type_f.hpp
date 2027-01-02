@@ -52,6 +52,7 @@
 #include <set>
 #include <tuple>
 #include <vector>
+#include <stdexcept>
 
 namespace choi {
 
@@ -1082,8 +1083,14 @@ class TypeF {
     void prepare(int threads = 1) {
         if (!prepared_) prepared_ = generate(threads);
     }
-    // Experiment (issue #186): drop the sets with an edge e where reached[e] == 0.
-    void skip_edges(std::vector<char> reached) { reached_edges_ = std::move(reached); }
+    // Issue #186: drop the sets with an edge e where reached[e] == 0. `reached` is empty (keep every
+    // set) or has one entry per edge (edge i runs from vertex i to next(i)); std::invalid_argument
+    // otherwise.
+    void skip_edges(std::vector<char> reached) {
+        if (!reached.empty() && reached.size() != static_cast<size_t>(n_))
+            throw std::invalid_argument("choi: TypeF::skip_edges needs one entry per polygon edge");
+        reached_edges_ = std::move(reached);
+    }
     std::vector<FCandidate> run(SweepStats* stats = nullptr, const RealRoot* lower = nullptr, int threads = 1) {
         // A negative lower bound prunes nothing (areas are positive); squaring it below would
         // reverse the comparison (review 4).

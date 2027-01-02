@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 
 namespace choi {
 
@@ -55,7 +56,8 @@ class EventMap {
     // existing_rs: optional prebuilt prs::RayShooter for P (must outlive EventMap), avoiding
     // duplicate RayShooter construction in largest_all() / largest_rectangles_by_type_all().
     // l_tops (issue #186): if given, L(p, .) is computed only for the reflex p with l_tops[p] != 0
-    // (the top vertices of the tasks that will run); the others' lists are left empty.
+    // (the top vertices of the tasks that will run); the others' lists are left empty. It has one
+    // entry per vertex of P; std::invalid_argument otherwise.
     explicit EventMap(const prs::SimplePolygon& P, int threads = 1, std::optional<bool> collinear_input = std::nullopt,
                       const prs::RayShooter* existing_rs = nullptr, const std::vector<char>* l_tops = nullptr)
         : P_(P),
@@ -393,6 +395,8 @@ class EventMap {
     // t itself need not be visible from p: the ray down from the foot can pass a vertex that
     // p does not see.
     void build_L(const std::vector<char>* tops) {
+        if (tops && tops->size() != static_cast<size_t>(n_))
+            throw std::invalid_argument("choi: EventMap l_tops needs one entry per polygon vertex");
         L_.assign(n_, {});
         std::vector<std::pair<int, int>> work;
         for (int p = 0; p < n_; ++p) {
